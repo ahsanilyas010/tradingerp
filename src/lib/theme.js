@@ -11,6 +11,7 @@ export const THEMES = {
   wholesale:    { dark: "#6D28D9", sidebar: "#2E1065", sidebar2: "#5B21B6", accent: "#F472B6", pale: "#F5F3FF", border: "#DDD6FE", bg: "#F8F6FF", glow: "#A78BFA" },
   services:     { dark: "#0F766E", sidebar: "#042F2E", sidebar2: "#115E59", accent: "#2DD4BF", pale: "#F0FDFA", border: "#99F6E4", bg: "#F2FBFA", glow: "#5EEAD4" },
   manufacturing:{ dark: "#B91C1C", sidebar: "#450A0A", sidebar2: "#991B1B", accent: "#FB923C", pale: "#FEF2F2", border: "#FECACA", bg: "#FFF6F6", glow: "#F87171" },
+  automotive:   { dark: "#1E3A8A", sidebar: "#0F172A", sidebar2: "#1E293B", accent: "#FACC15", pale: "#EEF2FF", border: "#C7D2FE", bg: "#F5F7FF", glow: "#FDE047" },
 };
 
 export function applyTheme(key) {

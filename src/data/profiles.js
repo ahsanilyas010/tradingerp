@@ -161,6 +161,29 @@ export const PROFILES = {
     expenseCats: ["Electricity","Gas","Direct Labour","Salaries","Machine Maintenance","Freight","Rent","Safety & Consumables","Misc"],
     payTerms: ["Advance 50%","NET 15","NET 30","NET 45"],
   },
+  automotive: {
+    key: "automotive",
+    label: "Automotive",
+    title: "Automotive Manufacturer",
+    blurb: "Vehicle & parts production with chassis/VIN tracking, quality inspections, warranty claims and a dealer network.",
+    icon: "car",
+    accent: "#1E40AF",
+    riderHub: false,
+    company: { name: "Indus Auto Industries (Pvt) Ltd", tagline: "Motorcycles · Auto Parts · OEM Supply", address: "Plot 9-B, Sector 23, Korangi Industrial Area, Karachi", phone: "+92 21 35100000", email: "sales@indusauto.demo", ntn: "4455667-8", strn: "17-00-6677-889-90" },
+    customerWord: "Dealer", customerWordPlural: "Dealers & OEMs",
+    custPrefixes: ["Pak Wheels Assembly","Crescent Motors Dealership","Highway Auto Parts","Indus Fleet Services","National Transport Co.","Metro Taxi Fleet","Al-Haj Spare Parts","Royal Bikes Showroom","City Autos","Karachi Rickshaw Works","Gulf Export Trading","Punjab Tractor Dealers"],
+    areas: ["Korangi","SITE Area","Port Qasim","Kot Lakhpat (LHR)","Sundar (LHR)","Faisalabad","Multan","Peshawar","Islamabad","Gujranwala","Sialkot","Hyderabad","Quetta","Sukkur"], cityOf: a => a.includes("LHR") ? "Lahore" : ["Korangi","SITE Area","Port Qasim"].includes(a) ? "Karachi" : a, custCount: 34,
+    vendors: [["Pakistan Steel Supplies","Steel"],["Al-Noor Aluminium Smelters","Aluminium"],["Service Rubber Industries","Rubber"],["Auto Coatings Ltd","Paint"],["Precision Bearings Pvt Ltd","Bearings"],["Fastener Masters","Fasteners"],["Copper Wire Industries","Electrical"],["FoamTech Pakistan","Seating"],["KE Industrial Power","Power"],["Port Qasim Logistics","Freight"]],
+    products: [
+      ["70cc Motorcycle (assembled)","Finished Goods",165000,8],["Alloy Wheel 15\" (set of 4)","Finished Goods",48000,20],["Brake Pad Set (front)","Finished Goods",2400,150],
+      ["Radiator Assembly","Finished Goods",14500,30],["Shock Absorber (pair)","Finished Goods",7800,60],["Seat Assembly","Finished Goods",9500,40],
+      ["Exhaust Muffler","Finished Goods",6200,50],["Wiring Harness","Finished Goods",11000,40],["Door Panel (RH)","Finished Goods",18500,25],
+      ["CR Steel Coil (kg)","Raw Material",310,8000],["Aluminium Ingot (kg)","Raw Material",780,3000],["Rubber Compound (kg)","Raw Material",420,2000],["Automotive Paint (litre)","Raw Material",1650,400],
+      ["Ball Bearing 6203 (pc)","Raw Material",180,3000],["Fasteners Kit (pc)","Raw Material",45,10000],["Copper Wire (kg)","Raw Material",2400,500],["Foam Block (pc)","Raw Material",650,800],
+    ],
+    expenseCats: ["Electricity","Gas","Direct Labour","Salaries","Machine Maintenance","Tooling & Dies","Freight","Safety & Consumables","Misc"],
+    payTerms: ["Advance 30%","NET 15","NET 30","NET 60","LC at Sight"],
+  },
 };
 
 export const PROFILE_LIST = Object.values(PROFILES);

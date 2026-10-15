@@ -267,12 +267,34 @@ export function buildSeed(profile) {
     db.retainers = customers.slice(0, 9).map((c, i) => ({ id: `RET-${pad(i + 1, 3)}`, cust_id: c.id, cust_name: c.name, service: pick(["SEO Retainer", "Bookkeeping", "Social Media Mgmt", "Call Center 3 Seats", "Paid Ads Mgmt"]), monthly_fee: int(35, 250) * 1000, start: ymd(daysAgo(int(60, 400))), next_invoice: ymd(daysAgo(-int(1, 28))), status: i === 7 ? "Paused" : "Active", hours_included: pick([20, 40, 60, 0]) }));
   }
 
-  if (profile.key === "manufacturing") {
+  if (profile.key === "manufacturing" || profile.key === "automotive") {
     const fin = db.products.filter(p => p.type === "finished"); const raw = db.products.filter(p => p.type === "raw");
-    db.work_centers = [{ id: "WC-1", name: "Injection Line A", capacity_hrs: 20, status: "Running" }, { id: "WC-2", name: "Injection Line B", capacity_hrs: 20, status: "Running" }, { id: "WC-3", name: "Blow Moulding", capacity_hrs: 16, status: "Maintenance" }, { id: "WC-4", name: "Extrusion (Bags)", capacity_hrs: 20, status: "Running" }];
+    db.work_centers = profile.key === "automotive"
+      ? [{ id: "WC-1", name: "Press Shop", capacity_hrs: 20, status: "Running" }, { id: "WC-2", name: "Weld Line", capacity_hrs: 20, status: "Running" }, { id: "WC-3", name: "Paint Shop", capacity_hrs: 16, status: "Maintenance" }, { id: "WC-4", name: "Assembly Line 1", capacity_hrs: 20, status: "Running" }, { id: "WC-5", name: "Final Inspection", capacity_hrs: 16, status: "Running" }]
+      : [{ id: "WC-1", name: "Injection Line A", capacity_hrs: 20, status: "Running" }, { id: "WC-2", name: "Injection Line B", capacity_hrs: 20, status: "Running" }, { id: "WC-3", name: "Blow Moulding", capacity_hrs: 16, status: "Maintenance" }, { id: "WC-4", name: "Extrusion (Bags)", capacity_hrs: 20, status: "Running" }];
     fin.forEach((f, i) => { const r1 = raw[i % 4], r2 = raw[4 + (i % 2)], r3 = raw[6]; const mat = f.trade_price * (0.5 + rnd() * 0.12); db.boms.push({ id: `BOM-${pad(i + 1, 3)}`, product_id: f.id, product_name: f.name, output_qty: 1, components: [{ product_id: r1.id, product_name: r1.name, qty: Math.max(0.1, Math.round(mat * 0.8 / r1.trade_price * 10) / 10) }, { product_id: r2.id, product_name: r2.name, qty: Math.max(0.01, Math.round(mat * 0.12 / r2.trade_price * 100) / 100) }, { product_id: r3.id, product_name: r3.name, qty: Math.max(1, Math.round(mat * 0.08 / r3.trade_price)) }], labour_cost: Math.round(f.trade_price * (0.08 + rnd() * 0.06)), overhead_cost: Math.round(f.trade_price * (0.05 + rnd() * 0.05)), scrap_pct: int(1, 4) }); });
     for (let i = 0; i < 20; i++) { const b = pick(db.boms); const qty = int(20, 300); const age = int(-10, 45); const status = age < 0 ? "Planned" : age < 4 ? "In Progress" : age < 6 ? "QC" : "Completed"; const produced = status === "Completed" ? qty : status === "QC" ? qty : status === "In Progress" ? int(1, qty - 1) : 0; db.production_orders.push({ id: `MO-${pad(i + 1, 3)}`, bom_id: b.id, product_id: b.product_id, product_name: b.product_name, qty, produced, scrap: status === "Completed" ? int(0, Math.round(qty * 0.04)) : 0, work_center: pick(db.work_centers).name, start: ymd(daysAgo(age)), due: ymd(daysAgo(age - 5)), status, priority: pick(["Normal", "Normal", "High", "Low"]) }); }
     db.production_orders.sort((a, b) => b.start.localeCompare(a.start));
+  }
+
+  db.vehicles = []; db.qc_inspections = []; db.warranty_claims = [];
+  if (profile.key === "automotive") {
+    const models = [["IA-70 Standard", 165000], ["IA-70 Deluxe", 178000], ["IA-100 Sport", 215000], ["IA Cargo Loader", 245000]];
+    const colours = ["Red", "Black", "Blue", "Silver", "Green"];
+    const vstat = ["In Production", "QC", "Ready", "Shipped", "Delivered", "Delivered", "Delivered"];
+    for (let i = 0; i < 64; i++) {
+      const age = Math.floor(Math.pow(rnd(), 1.3) * 60); const [model, price] = pick(models);
+      const status = age < 2 ? pick(["In Production", "In Production", "QC"]) : age < 5 ? pick(["QC", "Ready", "Ready"]) : pick(vstat);
+      const dealer = status === "Shipped" || status === "Delivered" ? pick(customers) : null;
+      db.vehicles.push({ id: `VH-${pad(i + 1, 3)}`, vin: `PK7IA${model.includes("100") ? "1" : model.includes("Cargo") ? "3" : "7"}${int(10, 99)}${String(2026)}${pad(int(100000, 999999), 6)}`, model, colour: pick(colours), engine_no: `E70-${int(100000, 999999)}`, mo_id: pick(db.production_orders)?.id || null, status, dealer_id: dealer?.id || null, dealer_name: dealer?.name || "", built_on: ymd(daysAgo(age)), shipped_on: dealer ? ymd(daysAgo(Math.max(0, age - 3))) : "", price });
+    }
+    db.vehicles.sort((a, b) => b.built_on.localeCompare(a.built_on));
+    const stations = ["Press", "Weld", "Paint", "Assembly", "Final"]; const inspectors = ["QC Lead Asif", "Inspector Nabeel", "Inspector Sadia", "Inspector Hamid"];
+    const defects = ["Paint run", "Weld spatter", "Panel gap", "Scratch", "Loose fastener", "Wiring misroute", "Brake noise", "Alignment off", "Missing label"];
+    for (let i = 0; i < 90; i++) { const v = pick(db.vehicles); const r = rnd(); const result = r < 0.82 ? "Pass" : r < 0.95 ? "Rework" : "Fail"; db.qc_inspections.push({ id: `QC-${pad(i + 1, 3)}`, vehicle_id: v.id, vin: v.vin, model: v.model, station: pick(stations), date: ymd(daysAgo(int(0, 45))), inspector: pick(inspectors), result, defects: result === "Pass" ? [] : [pick(defects), ...(chance(0.3) ? [pick(defects)] : [])], notes: result === "Pass" ? "" : pick(["Sent back to station", "Rework completed same shift", "Hold for supervisor"]) }); }
+    db.qc_inspections.sort((a, b) => b.date.localeCompare(a.date));
+    const issues = ["Engine overheating", "Brake pad premature wear", "Paint peeling", "Electrical fault (horn/lights)", "Shock absorber leak", "Seat stitching", "Chain tensioner", "Carburettor tuning", "Exhaust rattle"];
+    db.vehicles.filter(v => v.status === "Delivered").slice(0, 18).forEach((v, i) => { const age = int(1, 60); db.warranty_claims.push({ id: `WC-${pad(i + 1, 3)}`, vehicle_id: v.id, vin: v.vin, model: v.model, dealer_id: v.dealer_id, dealer_name: v.dealer_name, issue: pick(issues), claim_date: ymd(daysAgo(age)), amount: int(2, 45) * 500, status: age < 7 ? "Open" : age < 20 ? pick(["Open", "Approved", "Rejected"]) : pick(["Paid", "Paid", "Rejected", "Approved"]), km: int(300, 18000) }); });
   }
 
   return db;

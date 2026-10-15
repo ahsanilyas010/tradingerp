@@ -16,6 +16,7 @@ const FEATURES = {
   wholesale: ["Quotations → sales orders → invoices", "Credit limits & buyer ledgers", "Price lists & bulk pricing", "Godown stock & dispatch challans"],
   services: ["Clients, projects & jobs", "Timesheets & time billing", "Retainers & recurring invoices", "Staff utilisation & profitability"],
   manufacturing: ["Bills of material (BOM)", "Production orders & work centres", "Raw material planning (MRP)", "Yield, scrap & unit cost"],
+  automotive: ["Chassis / VIN register & dispatch", "Quality inspections & defect Pareto", "Warranty claims workflow", "Dealer network, BOMs & production"],
 };
 
 const PAINS = [
@@ -60,7 +61,7 @@ const Counter = ({ to, suffix = "", prefix = "" }) => {
 };
 const Mark = ({ v }) => v === "yes" ? <span style={{ color: "#4ADE80", display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700 }}><CheckCircle2 size={16} /> Yes</span> : v === "no" ? <span style={{ color: "#F87171", display: "inline-flex", alignItems: "center", gap: 5 }}><XCircle size={16} /> No</span> : v === "partial" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Partial</span> : v === "add-on" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Paid add-on</span> : <span style={{ opacity: 0.85 }}>{v}</span>;
 
-const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers"];
+const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto makers"];
 
 export default function Landing({ onPick }) {
   const reduce = useReducedMotion();
@@ -110,7 +111,7 @@ export default function Landing({ onPick }) {
             <motion.a whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} href={waLink("Hi, I would like a TradeDesk ERP demo for my business.")} target="_blank" rel="noreferrer" style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff", fontWeight: 700, fontSize: 15, padding: "14px 22px", borderRadius: 12, cursor: "pointer", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} color="#4ADE80" /> Book a free walkthrough</motion.a>
           </motion.div>
           <motion.div initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6, duration: 0.8 }} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, maxWidth: 820, margin: "44px auto 0" }}>
-            {[[6, "", "business editions"], [40, "+", "modules & reports"], [3, " days", "typical go-live"], [100, "%", "runs on your phone"]].map(([n, s, l], i) => <div key={i} style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, padding: "14px 10px" }}><div style={{ fontSize: 28, fontWeight: 800, background: "linear-gradient(90deg,#22D3EE,#A78BFA)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}><Counter to={n} suffix={s} /></div><div style={{ fontSize: 11, opacity: 0.7, fontWeight: 600 }}>{l}</div></div>)}
+            {[[7, "", "business editions"], [40, "+", "modules & reports"], [3, " days", "typical go-live"], [100, "%", "runs on your phone"]].map(([n, s, l], i) => <div key={i} style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, padding: "14px 10px" }}><div style={{ fontSize: 28, fontWeight: 800, background: "linear-gradient(90deg,#22D3EE,#A78BFA)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}><Counter to={n} suffix={s} /></div><div style={{ fontSize: 11, opacity: 0.7, fontWeight: 600 }}>{l}</div></div>)}
           </motion.div>
         </Section>
         {/* marquee */}

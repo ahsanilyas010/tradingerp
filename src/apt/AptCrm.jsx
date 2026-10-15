@@ -10,7 +10,7 @@ import {
   Boxes, Link2, Map as MapIcon, FileBarChart, Settings, Menu, RefreshCw,
   Banknote, Undo2, ArrowLeftRight, Landmark, BookOpen, Percent, ShieldCheck, History, Bell,
   Ship, Globe, Container, FileSignature, Coins, Monitor, Clock, Building2, Gift, Tags, PackageCheck,
-  FolderKanban, Timer, Repeat, Layers, Hammer, Cog, Sliders, Quote, Receipt as ReceiptIcon,
+  FolderKanban, Timer, Repeat, Layers, Hammer, Cog, Sliders, Quote, Receipt as ReceiptIcon, Car, ClipboardCheck, Wrench,
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
@@ -65,6 +65,10 @@ export const NAV_ICONS = {
   production:    { Icon: Hammer,          color: "#C62828" },
   "raw-materials":{ Icon: Boxes,          color: "#E07B00" },
   "work-centers":{ Icon: Cog,             color: "#607D8B" },
+  vin:           { Icon: Car,             color: "#1E40AF" },
+  quality:       { Icon: ClipboardCheck,  color: "#0E9F6E" },
+  warranty:      { Icon: Wrench,          color: "#DC2626" },
+  dealers:       { Icon: Building2,       color: "#F59E0B" },
   dashboard:     { Icon: LayoutDashboard, color: "#4CAF50" },
   customers:     { Icon: Users,           color: "#1565C0" },
   invoices:      { Icon: FileText,        color: "#00897B" },
