@@ -16,7 +16,7 @@ const FEATURES = {
   wholesale: ["Quotations → sales orders → invoices", "Credit limits & buyer ledgers", "Price lists & bulk pricing", "Godown stock & dispatch challans"],
   services: ["Clients, projects & jobs", "Timesheets & time billing", "Retainers & recurring invoices", "Staff utilisation & profitability"],
   manufacturing: ["Bills of material (BOM)", "Production orders & work centres", "Raw material planning (MRP)", "Yield, scrap & unit cost"],
-  automotive: ["Chassis / VIN register & dispatch", "Quality inspections & defect Pareto", "Warranty claims workflow", "Dealer network, BOMs & production"],
+  automotive: ["Lot / batch traceability & dispatch", "Incoming QC, PPM & defect Pareto", "Customer complaints, rejections & 8D", "Tooling & dies register, BOMs & production"],
 };
 
 const PAINS = [
@@ -61,7 +61,7 @@ const Counter = ({ to, suffix = "", prefix = "" }) => {
 };
 const Mark = ({ v }) => v === "yes" ? <span style={{ color: "#4ADE80", display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700 }}><CheckCircle2 size={16} /> Yes</span> : v === "no" ? <span style={{ color: "#F87171", display: "inline-flex", alignItems: "center", gap: 5 }}><XCircle size={16} /> No</span> : v === "partial" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Partial</span> : v === "add-on" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Paid add-on</span> : <span style={{ opacity: 0.85 }}>{v}</span>;
 
-const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto makers"];
+const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto-parts makers"];
 
 export default function Landing({ onPick }) {
   const reduce = useReducedMotion();
