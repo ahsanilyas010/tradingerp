@@ -11,6 +11,7 @@ import {
   Banknote, Undo2, ArrowLeftRight, Landmark, BookOpen, Percent, ShieldCheck, History, Bell,
   Ship, Globe, Container, FileSignature, Coins, Monitor, Clock, Building2, Gift, Tags, PackageCheck,
   FolderKanban, Timer, Repeat, Layers, Hammer, Cog, Sliders, Quote, Receipt as ReceiptIcon, Car, ClipboardCheck, Wrench,
+  ScrollText, HandCoins, Weight, Route, Calculator,
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
@@ -70,6 +71,13 @@ export const NAV_ICONS = {
   complaints:    { Icon: Wrench,          color: "#DC2626" },
   oem:           { Icon: Building2,       color: "#F59E0B" },
   tooling:       { Icon: Hammer,          color: "#6A1B9A" },
+  "vendor-invoices":{ Icon: ScrollText,   color: "#BE185D" },
+  advances:      { Icon: HandCoins,       color: "#6A1B9A" },
+  "freight-rates":{ Icon: Weight,         color: "#E07B00" },
+  consignments:  { Icon: PackageCheck,    color: "#1565C0" },
+  "local-delivery":{ Icon: Route,         color: "#0E7C7B" },
+  "landed-cost": { Icon: Calculator,      color: "#C62828" },
+  "idr-pkr":     { Icon: ArrowLeftRight,  color: "#F59E0B" },
   dashboard:     { Icon: LayoutDashboard, color: "#4CAF50" },
   customers:     { Icon: Users,           color: "#1565C0" },
   invoices:      { Icon: FileText,        color: "#00897B" },
@@ -3087,6 +3095,7 @@ function CrmApp({ user, onLogout, vertical }) {
             <h1 style={{margin:0,fontSize:isMobile?15:17,fontWeight:800,color:G.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{NAV_GROUPS.flatMap(g=>g.items).find(n=>n.id===tab)?.label}</h1>
           </div>
           <div style={{display:"flex",gap:8,alignItems:"center",flexShrink:0}}>
+            {vertical.TopBarExtra&&<vertical.TopBarExtra ctx={ctx}/>}
             <TopSearch G={G} isMobile={isMobile} onOpen={()=>setPaletteOpen(true)}/>
             <QuickNew G={G} isMobile={isMobile} actions={QUICK_ACTIONS}/>
             <BellButton G={G} isMobile={isMobile} count={alertCount} onClick={()=>setTab("alerts")}/>

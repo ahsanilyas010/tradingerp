@@ -1,6 +1,7 @@
 // Deterministic dummy-data generator. Produces a complete in-memory database for a
 // business profile. Everything is fictional. Seeded PRNG keeps data stable per profile.
 import { OWNER_NAMES, RIDER_NAMES, STAFF } from "./profiles.js";
+import { makeExporterSeed } from "./seedExporter.js";
 
 function mulberry32(a) { return function () { let t = (a += 0x6D2B79F5); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const DAY = 86400000;
@@ -30,7 +31,7 @@ export function buildSeed(profile) {
     customers.push({
       id: `C-${pad(i + 1, 3)}`, name: `${prefix}${suffix}`, city: profile.cityOf(area), area,
       owner_name: pick(OWNER_NAMES), mobile: phone(), open_bal: chance(0.2) ? int(5, 60) * 1000 : 0,
-      notes: "", email: "", credit_limit: int(2, 12) * (profile.key === "wholesale" ? 400000 : profile.key === "importer" ? 1500000 : profile.key === "manufacturing" ? 300000 : 50000), category: pick(["A", "A", "B", "B", "C"]),
+      notes: "", email: "", credit_limit: int(2, 12) * (profile.key === "wholesale" ? 400000 : profile.key === "importer" ? 1500000 : profile.key === "manufacturing" ? 300000 : profile.key === "exporter" ? 600000 : 50000), category: pick(["A", "A", "B", "B", "C"]),
       created_at: iso(daysAgo(int(120, 540))),
     });
   }
@@ -47,21 +48,22 @@ export function buildSeed(profile) {
     id: `VEN-${pad(i + 1, 3)}`, name, category, contact: pick(OWNER_NAMES), mobile: phone(),
     open_bal: chance(0.3) ? int(10, 200) * 1000 : 0, notes: "",
     country: category.includes("·") ? category.split("·")[0].trim() : "Pakistan",
-    currency: category.includes("China") ? "USD" : category.includes("Turkey") ? "EUR" : category.includes("UAE") ? "AED" : category.includes("Malaysia") ? "USD" : "PKR",
+    currency: category.includes("Indonesia") ? "IDR" : category.includes("China") ? "USD" : category.includes("Turkey") ? "EUR" : category.includes("UAE") ? "AED" : category.includes("Malaysia") ? "USD" : "PKR",
   }));
 
   // ── Products ──
-  db.products = profile.products.map(([name, category, price, minStock], i) => {
+  db.products = profile.products.map(([name, category, price, minStock, weightKg, perCarton], i) => {
     const trade = Number(price);
     const isRaw = category === "Raw Material";
     const isService = profile.key === "services";
     return {
       id: `P-${pad(i + 1, 3)}`, name, category, trade_price: trade,
       retail_price: Math.round(trade * (profile.key === "retail" ? 1.18 : 1.25)),
-      cost_price: Math.round(trade * 0.78), current_stock: isService ? 0 : int(minStock, minStock * 4 + 10),
+      cost_price: Math.round(trade * (profile.key === "exporter" ? 0.55 : 0.78)), current_stock: isService ? 0 : int(minStock, minStock * 4 + 10),
       min_stock: minStock, active: true, barcode: `880${pad(int(1000000, 9999999), 7)}${pad(i, 2)}`,
       unit: isRaw ? "kg" : isService ? "unit" : "pc", type: isRaw ? "raw" : isService ? "service" : "finished",
       created_at: iso(daysAgo(300)),
+      ...(weightKg != null ? { weight_kg: weightKg, per_carton: perCarton || 1 } : {}),
     };
   });
   // make a few low / out of stock
@@ -73,6 +75,7 @@ export function buildSeed(profile) {
   // ── Invoices + items + receipts ──
   const invoices = [], invoice_items = [], payments = [];
   let invNo = 1000, payNo = 1, itemId = 1;
+  const exporter = profile.key === "exporter" ? makeExporterSeed({ profile, db, rnd, pick, int, chance, pad, now, DAY, ymd, iso, payments, nextPayId: () => `PAY-${pad(payNo++)}`, nextItemId: () => itemId++ }) : null;
   const invCount = profile.key === "retail" ? 130 : 170;
   for (let i = 0; i < invCount; i++) {
     const age = Math.floor(Math.pow(rnd(), 1.4) * 180); // skew towards recent
@@ -83,7 +86,7 @@ export function buildSeed(profile) {
     const used = new Set();
     for (let k = 0; k < nItems; k++) {
       const p = pick(sellable); if (used.has(p.id)) continue; used.add(p.id);
-      const qty = profile.key === "wholesale" ? int(5, 60) : profile.key === "services" ? int(1, 3) : profile.key === "importer" ? (p.trade_price > 50000 ? int(1, 4) : int(2, 15)) : int(1, 24);
+      const qty = profile.key === "wholesale" ? int(5, 60) : profile.key === "services" ? int(1, 3) : profile.key === "importer" ? (p.trade_price > 50000 ? int(1, 4) : int(2, 15)) : profile.key === "exporter" ? int(8, 90) : int(1, 24);
       const rate = p.trade_price; const line = qty * rate; total += line;
       invoice_items.push({ id: itemId++, invoice_id: id, product_id: p.id, product_name: p.name, qty, rate, total: line, notes: "" });
     }
@@ -100,7 +103,7 @@ export function buildSeed(profile) {
 
   // ── Purchases + items + payments made ──
   const purchases = [], purchase_items = [];
-  const purCount = 38;
+  const purCount = exporter ? 0 : 38; // the exporter edition raises its own Rupiah invoices below
   const buyable = profile.key === "services" ? db.products : db.products.filter(p => p.type !== "service");
   for (let i = 0; i < purCount; i++) {
     const age = int(2, 175);
@@ -118,6 +121,7 @@ export function buildSeed(profile) {
     const paidFrac = age > 40 ? (chance(0.8) ? 1 : 0.5) : age > 15 ? (chance(0.5) ? 1 : chance(0.5) ? 0.5 : 0) : (chance(0.2) ? 1 : 0);
     if (paidFrac > 0) payments.push({ id: `PAY-${pad(payNo++)}`, date: ymd(daysAgo(Math.max(0, age - int(0, 12)))), type: "Made", party_id: v.id, ref_id: id, amount: Math.round(total * paidFrac), notes: paidFrac === 1 ? "Full settlement" : "Part payment", method: "Bank Transfer" });
   }
+  if (exporter) exporter.purchases(purchases, purchase_items);
   purchases.sort((a, b) => b.date.localeCompare(a.date));
   payments.sort((a, b) => b.date.localeCompare(a.date));
   db.vendors_purchases = purchases; db.purchase_items = purchase_items; db.payments = payments;
@@ -148,6 +152,7 @@ export function buildSeed(profile) {
     { id: "BA-4", name: "JazzCash Merchant", bank: "JazzCash", account_no: "0300-0000000", type: "Wallet", opening_balance: 64000, currency: "PKR" },
   ];
   if (profile.key === "importer") db.bank_accounts.push({ id: "BA-5", name: "USD Import Account", bank: "Standard Chartered", account_no: "PK55SCBL0000998877665544", type: "Bank", opening_balance: 42000, currency: "USD" });
+  if (profile.key === "exporter") db.bank_accounts.push({ id: "BA-5", name: "Rupiah Sourcing Account", bank: "Bank Niaga Nusantara (Jakarta)", account_no: "ID-0098-7766-5544-01", type: "Bank", opening_balance: 850000000, currency: "IDR" });
   const bankTx = [];
   for (let i = 0; i < 60; i++) {
     const acc = pick(db.bank_accounts.filter(a => a.currency === "PKR"));
@@ -276,6 +281,9 @@ export function buildSeed(profile) {
     for (let i = 0; i < 20; i++) { const b = pick(db.boms); const qty = int(20, 300); const age = int(-10, 45); const status = age < 0 ? "Planned" : age < 4 ? "In Progress" : age < 6 ? "QC" : "Completed"; const produced = status === "Completed" ? qty : status === "QC" ? qty : status === "In Progress" ? int(1, qty - 1) : 0; db.production_orders.push({ id: `MO-${pad(i + 1, 3)}`, bom_id: b.id, product_id: b.product_id, product_name: b.product_name, qty, produced, scrap: status === "Completed" ? int(0, Math.round(qty * 0.04)) : 0, work_center: pick(db.work_centers).name, start: ymd(daysAgo(age)), due: ymd(daysAgo(age - 5)), status, priority: pick(["Normal", "Normal", "High", "Low"]) }); }
     db.production_orders.sort((a, b) => b.start.localeCompare(a.start));
   }
+
+  db.fx_history = []; db.freight_carriers = []; db.freight_rates = []; db.local_rates = []; db.consignments = [];
+  if (exporter) exporter.ops();
 
   db.batches = []; db.qc_inspections = []; db.complaints = []; db.tooling = [];
   if (profile.key === "automotive") {
