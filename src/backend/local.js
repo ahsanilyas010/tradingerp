@@ -1,7 +1,7 @@
 // Local demo backend: accounts, tenants and data live in this browser's localStorage. It mirrors the
 // Supabase backend so the whole sign-up, workspace and founder flow can be tried with no setup.
 // NOT secure and NOT shared between devices. Production uses Supabase (see supabase.js).
-const K = { users: "td.local.users", tenants: "td.local.tenants", members: "td.local.members", founders: "td.local.founders", session: "td.local.session", data: id => `td.local.data.${id}` };
+const K = { invites: "td.local.invites", users: "td.local.users", tenants: "td.local.tenants", members: "td.local.members", founders: "td.local.founders", session: "td.local.session", data: id => `td.local.data.${id}` };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -46,7 +46,11 @@ export async function createLocalBackend() {
   await init();
 
   const sessionUser = () => { const id = localStorage.getItem(K.session); return id ? read(K.users, []).find(u => u.id === id) || null : null; };
-  const tenantStatsFor = t => { const snap = read(K.data(t.id), null); if (!snap) return t.stats || { invoices: 0, customers: 0, data_kb: 0 }; return { invoices: snap.db?.invoices?.length || 0, customers: snap.db?.customers?.length || 0, data_kb: Math.round(JSON.stringify(snap).length / 1024) }; };
+  const readData = id => { const d = read(K.data(id), null); return d ? (d.snapshot ? d : { snapshot: d, version: 1 }) : null; };   // older entries were a bare snapshot
+  const tenantStatsFor = t => { const snap = readData(t.id)?.snapshot; if (!snap) return t.stats || { invoices: 0, customers: 0, data_kb: 0 }; return { invoices: snap.db?.invoices?.length || 0, customers: snap.db?.customers?.length || 0, data_kb: Math.round(JSON.stringify(snap).length / 1024) }; };
+  const myMembership = () => { const me = sessionUser(); const mem = me && read(K.members, []).find(m => m.user_id === me.id); if (!mem) throw new Error("not authorized"); return { me, mem }; };
+  const INVITE_BAD = "This invitation is invalid, has expired, or was sent to a different email address.";
+  const findInvite = (token, email) => read(K.invites, []).find(i => i.token === token && !i.accepted_at && new Date(i.expires_at) > new Date() && norm(i.email) === norm(email));
   const isOpen = t => t.status === "active" || (t.status === "trial" && new Date(t.trial_ends_at) > new Date());
 
   return {
@@ -58,9 +62,18 @@ export async function createLocalBackend() {
       const { notes, stats, demo, last_seen_hours, ...pub } = t || {};
       return { user: { id: u.id, email: u.email, name: m?.full_name || u.name || u.email }, tenant: t ? { ...pub, open: isOpen(t) } : null, role: m?.role || null, isFounder: read(K.founders, []).includes(u.id) };
     },
-    async signUp({ email, password, fullName, company, edition, phone, country, seedMode }) {
+    async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       email = norm(email); const users = read(K.users, []);
       if (users.some(u => u.email === email)) throw new Error("An account with this email already exists. Sign in instead.");
+      if (inviteToken) {
+        const inv = findInvite(inviteToken, email); if (!inv) throw new Error(INVITE_BAD);
+        const salt = uid(), id = uid(), now = new Date().toISOString();
+        write(K.users, [...users, { id, email, name: fullName, salt, hash: await hash(password, salt) }]);
+        write(K.members, [...read(K.members, []), { tenant_id: inv.tenant_id, user_id: id, email, full_name: fullName, role: inv.role, created_at: now, last_seen_at: now }]);
+        write(K.invites, read(K.invites, []).map(i => (i.id === inv.id ? { ...i, accepted_at: now } : i)));
+        localStorage.setItem(K.session, id); emit("SIGNED_IN");
+        return { needsConfirm: false };
+      }
       const salt = uid(), id = uid(), tid = uid(), now = new Date().toISOString();
       write(K.users, [...users, { id, email, name: fullName, salt, hash: await hash(password, salt) }]);
       write(K.tenants, [...read(K.tenants, []), { id: tid, name: company, edition, seed_mode: seedMode || "sample", plan: "trial", status: "trial", trial_ends_at: new Date(Date.now() + 14 * DAY).toISOString(), created_at: now, country: country || "", phone: phone || "", notes: "" }]);
@@ -77,10 +90,58 @@ export async function createLocalBackend() {
     async resetPassword() { throw new Error("Password reset emails need the Supabase backend. In local demo mode, create a new account instead."); },
     async updatePassword() { throw new Error("Not available in local demo mode."); },
     onChange(cb) { subs.add(cb); return () => subs.delete(cb); },
-    async loadSnapshot(tid) { return read(K.data(tid), null); },
-    async saveSnapshot(tid, snap) {
+    async loadSnapshot(tid) { return readData(tid); },
+    async saveSnapshot(tid, snap, expected) {
       const t = read(K.tenants, []).find(x => x.id === tid); if (!t || !isOpen(t)) throw new Error("This workspace is not open for writing.");
-      try { write(K.data(tid), snap); } catch { throw new Error("Browser storage is full. Local demo mode keeps data in this browser only."); }
+      const cur = readData(tid), have = cur ? cur.version : 0;
+      if ((expected || 0) !== have) { const e = new Error("A colleague saved changes to this workspace."); e.conflict = true; throw e; }
+      try { write(K.data(tid), { snapshot: snap, version: have + 1 }); } catch { throw new Error("Browser storage is full. Local demo mode keeps data in this browser only."); }
+      return have + 1;
+    },
+    async snapshotVersion(tid) { return readData(tid)?.version ?? null; },
+    async inviteInfo(token) { const i = read(K.invites, []).find(x => x.token === token && !x.accepted_at && new Date(x.expires_at) > new Date()); const t = i && read(K.tenants, []).find(x => x.id === i.tenant_id); return i && t ? { valid: true, company: t.name, email: i.email, role: i.role } : { valid: false }; },
+    async acceptInvite(token) {
+      const u = sessionUser(); if (!u) throw new Error("Sign in first.");
+      if (read(K.members, []).some(m => m.user_id === u.id)) throw new Error("This login already belongs to a workspace.");
+      const inv = findInvite(token, u.email); if (!inv) throw new Error(INVITE_BAD);
+      const now = new Date().toISOString();
+      write(K.members, [...read(K.members, []), { tenant_id: inv.tenant_id, user_id: u.id, email: u.email, full_name: u.name, role: inv.role, created_at: now, last_seen_at: now }]);
+      write(K.invites, read(K.invites, []).map(i => (i.id === inv.id ? { ...i, accepted_at: now } : i)));
+    },
+    async listTeam() {
+      const { me, mem } = myMembership(); const ms = read(K.members, []).filter(m => m.tenant_id === mem.tenant_id);
+      const admin = mem.role === "owner" || mem.role === "admin";
+      return { me: me.id, role: mem.role, members: ms.sort((a, b) => (b.role === "owner") - (a.role === "owner") || a.created_at.localeCompare(b.created_at)).map(({ tenant_id, ...m }) => m), invites: admin ? read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date()).sort((a, b) => b.created_at.localeCompare(a.created_at)) : [] };
+    },
+    async createInvite(email, role) {
+      const { mem } = myMembership(); const em = norm(email);
+      if (mem.role !== "owner" && mem.role !== "admin") throw new Error("not authorized");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) throw new Error("Enter a valid email address.");
+      if (role !== "admin" && role !== "member") throw new Error("Choose a role.");
+      if (role === "admin" && mem.role !== "owner") throw new Error("Only the owner can invite an admin.");
+      if (read(K.members, []).some(m => norm(m.email) === em)) throw new Error("That email already belongs to a workspace.");
+      const open = read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date());
+      if (read(K.members, []).filter(m => m.tenant_id === mem.tenant_id).length + open.length >= 25) throw new Error("Team size limit reached.");
+      const inv = { id: uid(), tenant_id: mem.tenant_id, email: em, role, token: (uid() + uid()).replace(/-/g, ""), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * DAY).toISOString(), accepted_at: null };
+      write(K.invites, [...read(K.invites, []).filter(i => !(i.tenant_id === mem.tenant_id && norm(i.email) === em && !i.accepted_at)), inv]);
+      return { id: inv.id, email: em, role, token: inv.token, expires_at: inv.expires_at };
+    },
+    async revokeInvite(id) {
+      const { mem } = myMembership(); const inv = read(K.invites, []).find(i => i.id === id && !i.accepted_at);
+      if (!inv || inv.tenant_id !== mem.tenant_id || (mem.role !== "owner" && mem.role !== "admin")) throw new Error("not authorized");
+      write(K.invites, read(K.invites, []).filter(i => i.id !== id));
+    },
+    async removeMember(userId) {
+      const { me, mem } = myMembership(); if (mem.role !== "owner" && mem.role !== "admin") throw new Error("not authorized");
+      const tm = read(K.members, []).find(m => m.tenant_id === mem.tenant_id && m.user_id === userId);
+      if (!tm) throw new Error("That person is not in your team."); if (userId === me.id) throw new Error("You cannot remove yourself.");
+      if (tm.role === "owner") throw new Error("The owner cannot be removed."); if (tm.role === "admin" && mem.role !== "owner") throw new Error("Only the owner can remove an admin.");
+      write(K.members, read(K.members, []).filter(m => !(m.tenant_id === mem.tenant_id && m.user_id === userId)));
+    },
+    async setMemberRole(userId, role) {
+      const { mem } = myMembership(); if (mem.role !== "owner") throw new Error("Only the owner can change roles.");
+      if (role !== "admin" && role !== "member") throw new Error("Choose a role.");
+      write(K.members, read(K.members, []).map(m => (m.tenant_id === mem.tenant_id && m.user_id === userId && m.role !== "owner" ? { ...m, role } : m)));
     },
     async touch() { const u = sessionUser(); if (!u) return; write(K.members, read(K.members, []).map(m => (m.user_id === u.id ? { ...m, last_seen_at: new Date().toISOString() } : m))); },
     async founderOverview() {

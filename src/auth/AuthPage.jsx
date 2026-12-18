@@ -5,24 +5,24 @@ import { VERTICAL_LIST } from "../verticals/index.js";
 import { THEMES } from "../lib/theme.js";
 import { LOCAL_FOUNDER } from "../backend/local.js";
 
-const wrap = { minHeight: "100vh", background: "radial-gradient(1200px 600px at 20% -10%, #1E1B4B 0%, #0B1020 55%, #060912 100%)", color: "#fff", fontFamily: "'DM Sans',system-ui,sans-serif", display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 16px 48px", position: "relative", overflow: "hidden" };
-const card = { width: "100%", maxWidth: 520, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 20, padding: 26, backdropFilter: "blur(10px)", position: "relative" };
+export const wrap = { minHeight: "100vh", background: "radial-gradient(1200px 600px at 20% -10%, #1E1B4B 0%, #0B1020 55%, #060912 100%)", color: "#fff", fontFamily: "'DM Sans',system-ui,sans-serif", display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 16px 48px", position: "relative", overflow: "hidden" };
+export const card = { width: "100%", maxWidth: 520, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 20, padding: 26, backdropFilter: "blur(10px)", position: "relative" };
 const lbl = { fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", opacity: 0.75, marginBottom: 5, display: "block" };
-const inp = { width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.08)", border: "1.5px solid rgba(255,255,255,0.16)", borderRadius: 10, padding: "11px 13px", fontSize: 14, color: "#fff", outline: "none", fontFamily: "inherit" };
-const btn = { width: "100%", background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "13px 18px", borderRadius: 12, cursor: "pointer", fontFamily: "inherit" };
-const link = { background: "none", border: "none", color: "#67E8F9", cursor: "pointer", fontWeight: 700, fontSize: 13, padding: 0, fontFamily: "inherit" };
+export const inp = { width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.08)", border: "1.5px solid rgba(255,255,255,0.16)", borderRadius: 10, padding: "11px 13px", fontSize: 14, color: "#fff", outline: "none", fontFamily: "inherit" };
+export const btn = { width: "100%", background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "13px 18px", borderRadius: 12, cursor: "pointer", fontFamily: "inherit" };
+export const link = { background: "none", border: "none", color: "#67E8F9", cursor: "pointer", fontWeight: 700, fontSize: 13, padding: 0, fontFamily: "inherit" };
 const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
 
-const Field = ({ label, children, hint }) => <div style={{ marginBottom: 14 }}><label style={lbl}>{label}</label>{children}{hint && <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{hint}</div>}</div>;
-const Err = ({ children }) => children ? <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(248,113,113,0.14)", border: "1px solid rgba(248,113,113,0.4)", color: "#FECACA", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div> : null;
+export const Field = ({ label, children, hint }) => <div style={{ marginBottom: 14 }}><label style={lbl}>{label}</label>{children}{hint && <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{hint}</div>}</div>;
+export const Err = ({ children }) => children ? <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(248,113,113,0.14)", border: "1px solid rgba(248,113,113,0.4)", color: "#FECACA", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div> : null;
 const Ok = ({ children }) => <div role="status" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", color: "#BBF7D0", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div>;
 
-const PasswordInput = ({ value, onChange, id, autoComplete, placeholder }) => {
+export const PasswordInput = ({ value, onChange, id, autoComplete, placeholder }) => {
   const [show, setShow] = useState(false);
   return <div style={{ position: "relative" }}><input id={id} type={show ? "text" : "password"} value={value} onChange={e => onChange(e.target.value)} autoComplete={autoComplete} placeholder={placeholder} style={{ ...inp, paddingRight: 42 }} /><button type="button" onClick={() => setShow(s => !s)} aria-label={show ? "Hide password" : "Show password"} style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "#fff", opacity: 0.7, cursor: "pointer", padding: 4 }}>{show ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>;
 };
 
-const Shell = ({ backend, onHome, children }) => (
+export const Shell = ({ backend, onHome, children }) => (
   <div style={wrap}>
     <div className="td-aurora" />
     <div style={{ width: "100%", maxWidth: 520, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 22, position: "relative" }}>
@@ -114,6 +114,6 @@ export function SetPassword({ backend, onDone }) {
 }
 
 export function Notice({ title, children, actions }) {
-  return <div style={wrap}><div className="td-aurora" /><div style={{ ...card, marginTop: 80, textAlign: "center" }}><h1 style={{ fontSize: 24, margin: "0 0 10px" }}>{title}</h1><div style={{ opacity: 0.8, lineHeight: 1.65, fontSize: 14, marginBottom: 18 }}>{children}</div><div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>{actions}</div></div></div>;
+  return <div style={wrap}><div className="td-aurora" /><div style={{ ...card, marginTop: 80, textAlign: "center" }}><h1 style={{ fontSize: 24, margin: "0 0 10px" }}>{title}</h1>{children && <div style={{ opacity: 0.8, lineHeight: 1.65, fontSize: 14, marginBottom: 18 }}>{children}</div>}<div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>{actions}</div></div></div>;
 }
 export const NoticeBtn = ({ children, onClick, primary }) => <button onClick={onClick} style={{ ...(primary ? btn : { ...btn, background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.2)" }), width: "auto", padding: "11px 20px", fontSize: 14 }}>{children}</button>;

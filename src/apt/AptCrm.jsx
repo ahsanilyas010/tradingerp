@@ -71,6 +71,7 @@ export const NAV_ICONS = {
   complaints:    { Icon: Wrench,          color: "#DC2626" },
   oem:           { Icon: Building2,       color: "#F59E0B" },
   tooling:       { Icon: Hammer,          color: "#6A1B9A" },
+  team:          { Icon: Users,           color: "#7C3AED" },
   "vendor-invoices":{ Icon: ScrollText,   color: "#BE185D" },
   advances:      { Icon: HandCoins,       color: "#6A1B9A" },
   "freight-rates":{ Icon: Weight,         color: "#E07B00" },
@@ -740,6 +741,7 @@ function CrmApp({ user, onLogout, vertical }) {
     {group:"Administration",items:[
       {id:"alerts",    label:"Alerts", badge:(lowStock.length+unpaidInv.filter(i=>(ageDaysOf(i)||0)>30).length)||null},
       {id:"users",     label:"Users & Roles"},
+      ...(CONFIG.tenant?[{id:"team",label:"Team"}]:[]),
       {id:"audit",     label:"Audit Log"},
       {id:"settings",  label:"Settings"},
     ]},
@@ -760,7 +762,7 @@ function CrmApp({ user, onLogout, vertical }) {
     { label: "Expenses", color: G.amber, values: trendMonths.map(k => expenses.filter(e => String(e.date).slice(0, 7) === k).reduce((s, e) => s + Number(e.amount || 0), 0)) },
   ];
   // Shared context handed to TradeDesk extension pages
-  const ctx = { vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
+  const ctx = { company: CONFIG.company, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
     totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, unpaidInv, lowStock,
     notify, setTab, setModal, closeModal, exportCsv, loadData, loadSupabase, pushUndo, dataVersion, bump:()=>setDataVersion(v=>v+1), resetDemo, isMobile, search, setSearch, markPaid, savePayment, saveExpense, savePurchase, addCustomer, pdfCache, cachePdf };
 

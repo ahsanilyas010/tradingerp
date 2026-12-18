@@ -33,12 +33,16 @@ Customers register at `#register` and each gets a private workspace (their own b
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql` in the SQL editor.
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, in the SQL editor (in that order).
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
 
-How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one login per workspace (staff invites are not built yet), last write wins if the same account is open in two places, and the snapshot approach suits thousands of records per tenant, not millions. Plan prices used for the revenue estimate are placeholders in `src/founder/Founder.jsx`.
+Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. Emails are not sent automatically yet: share the link by WhatsApp, email or copy. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
+
+Several people can use one workspace, but the data is a single snapshot, so every save carries the version it started from. If a colleague saved first, the database refuses the late save and the app asks the person to reload instead of silently overwriting; an idle tab is told when a colleague has saved newer data. Two people editing at the same moment will therefore sometimes have to reload and redo an edit. True simultaneous editing needs per-record tables, which is the next architectural step.
+
+How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one workspace per login, concurrent edits are detected but not merged (see above), and the snapshot approach suits thousands of records per tenant, not millions. Plan prices used for the revenue estimate are placeholders in `src/founder/Founder.jsx`.
 
 ## Run locally
 

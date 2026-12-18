@@ -13,11 +13,15 @@ import { startPersistence } from "./lib/persist.js";
 import Landing from "./Landing.jsx";
 import AuthPage, { SetPassword, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
 import Founder from "./founder/Founder.jsx";
+import JoinPage from "./auth/JoinPage.jsx";
+import TeamPage from "./team/TeamPage.jsx";
+import { setRuntime } from "./lib/runtime.js";
 import { applyTheme } from "./lib/theme.js";
 import { getBackend } from "./backend/index.js";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
 const readHash = () => (typeof window !== "undefined" && window.location.hash.replace("#", "").split("&")[0].split("=")[0]) || "";
+const readToken = () => (typeof window !== "undefined" && (window.location.hash.match(/join=([A-Za-z0-9]+)/) || [])[1]) || "";
 const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
 const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
@@ -45,7 +49,8 @@ function TenantApp({ backend, ws, onSignOut }) {
       try {
         const profile = PROFILES[t.edition] || PROFILES.distribution;
         const owner = { name: ws.user.name, email: ws.user.email };
-        const snap = await backend.loadSnapshot(t.id);
+        const loaded = await backend.loadSnapshot(t.id);
+        const snap = loaded?.snapshot || null;
         const base = buildBlank(profile, owner);
         const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
         const db = snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample();
@@ -55,11 +60,13 @@ function TenantApp({ backend, ws, onSignOut }) {
         setCompany(company);
         setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
         setCurrentUser({ email: owner.email, displayName: owner.name });
-        const p = startPersistence(backend, t.id, (s, m) => setSave({ s, m }));
+        setRuntime({ backend, ws });
+        const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }));
         persist.current = p;
         if (!snap) await p.save();                       // first visit: store the starting workspace
         backend.touch().catch(() => {});
-        setState({ phase: "ready", vertical: getVertical(t.edition) });
+        const vertical = getVertical(t.edition); vertical.pages = { ...vertical.pages, team: TeamPage };
+        setState({ phase: "ready", vertical });
       } catch (e) { if (!dead) setState({ phase: "error", msg: e.message }); }
     })();
     return () => { dead = true; persist.current?.stop(); persist.current = null; };
@@ -68,10 +75,11 @@ function TenantApp({ backend, ws, onSignOut }) {
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
-  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"] }[save.s];
+  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], stale: ["Updated by a colleague. Click to refresh", "#E07B00"] }[save.s];
+  const onChip = () => (save.s === "conflict" || save.s === "stale" ? window.location.reload() : persist.current?.save());
   return <>
     <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
-    <button onClick={() => persist.current?.save()} title="Click to save now" style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${chip[1]}`, color: chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 260 }}>{chip[0]}</button>
+    <button onClick={onChip} title={save.s === "conflict" || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${chip[1]}`, color: chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{chip[0]}</button>
   </>;
 }
 
@@ -79,6 +87,7 @@ export default function App() {
   const [backend, setBackend] = useState(null);
   const [ws, setWs] = useState(undefined);          // undefined = checking, null = signed out
   const [route, setRoute] = useState(readHash);
+  const [joinToken, setJoinToken] = useState(readToken);
   const [recovery, setRecovery] = useState(false);
   const [bootErr, setBootErr] = useState("");
 
@@ -86,7 +95,7 @@ export default function App() {
     if (h) window.location.hash = h; else history.replaceState(null, "", window.location.pathname + window.location.search);
     setRoute(h); window.scrollTo(0, 0);
   }, []);
-  useEffect(() => { const on = () => setRoute(readHash()); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
+  useEffect(() => { const on = () => { setRoute(readHash()); setJoinToken(readToken()); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
 
   const refresh = useCallback(async b => { try { setWs(await b.getWorkspace()); } catch (e) { setBootErr(e.message); setWs(null); } }, []);
   useEffect(() => {
@@ -103,12 +112,14 @@ export default function App() {
 
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
   if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
+  const joinDone = async () => { await refresh(backend); go(""); };
+  if (route === "join" && joinToken) return <JoinPage key={joinToken} backend={backend} token={joinToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;
   if (recovery) return <SetPassword backend={backend} onDone={() => { setRecovery(false); go(""); }} />;
 
   if (ws) {
     const t = ws.tenant;
     if (route === "founder" && ws.isFounder) return <Founder backend={backend} ws={ws} onSignOut={signOut} onWorkspace={() => go("")} />;
-    if (!t) return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} /> : <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business yet. Please contact support.</Notice>;
+    if (!t) return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} /> : <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business. If you were removed from a team, ask the owner to invite you again, then open the new link.</Notice>;
     if (!t.open) {
       const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
       return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => go("founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
