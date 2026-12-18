@@ -25,14 +25,24 @@ function createUnconfiguredBackend() {
     signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, updatePassword: no, acceptInvite: no };
 }
 
-let cached = null;
-export function getBackend() {
-  if (!cached) {
-    const url = import.meta.env.VITE_SUPABASE_URL, key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    const demoOk = import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === "1";
-    cached = url && key ? import("./supabase.js").then(m => m.createSupabaseBackend(url, key))
-      : demoOk ? import("./local.js").then(m => m.createLocalBackend())
-      : Promise.resolve(createUnconfiguredBackend());
-  }
-  return cached;
+// Chooses and loads the backend for a given environment (kept separate from import.meta.env so it can be tested).
+export function pickBackend(env, load = {
+  supabase: (u, k) => import("./supabase.js").then(m => m.createSupabaseBackend(u, k)),
+  local: () => import("./local.js").then(m => m.createLocalBackend()),
+  none: async () => createUnconfiguredBackend(),
+}) {
+  const url = env.VITE_SUPABASE_URL, key = env.VITE_SUPABASE_ANON_KEY;
+  const demoOk = env.DEV || env.VITE_DEMO_MODE === "1";
+  return url && key ? load.supabase(url, key) : demoOk ? load.local() : load.none();
 }
+
+// The backend is loaded once and shared, but a failed load (for example a dropped connection while fetching the
+// Supabase chunk) is not remembered: the next call tries again.
+export function makeGetBackend(pick) {
+  let cached = null;
+  return () => {
+    if (!cached) { const p = pick(); cached = p; p.catch(() => { if (cached === p) cached = null; }); }
+    return cached;
+  };
+}
+export const getBackend = makeGetBackend(() => pickBackend(import.meta.env));

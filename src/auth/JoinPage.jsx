@@ -6,14 +6,15 @@ import { Notice, NoticeBtn, Shell, Field, Err, PasswordInput, inp, btn, link, ca
 
 export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut }) {
   const [info, setInfo] = useState(undefined); const [mode, setMode] = useState("create");
-  const [f, setF] = useState({ fullName: "", password: "", agree: false }); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ fullName: "", password: "", agree: false }); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [confirm, setConfirm] = useState(false);
   useEffect(() => { let on = true; backend.inviteInfo(token).then(i => on && setInfo(i)).catch(() => on && setInfo({ valid: false })); return () => { on = false; }; }, [backend, token]);
   if (info === undefined) return <Notice title="Checking your invitation…" />;
   if (!info.valid) return <Notice title="This invitation is not valid" actions={<NoticeBtn primary onClick={onHome}>Go to home</NoticeBtn>}>It may have expired, been cancelled, or already been used. Ask the person who invited you to send a new link.</Notice>;
   if (ws?.tenant && !busy) return <Notice title="You already have a workspace" actions={<><NoticeBtn primary onClick={onDone}>Continue</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>This login already belongs to a workspace. To accept the invitation to {info.company}, sign out and use the email {info.email}.</Notice>;
 
+  if (confirm) return <Notice title="Check your email" actions={<NoticeBtn primary onClick={onHome}>Go to sign in</NoticeBtn>}>We sent a confirmation link to {info.email}. Open it, then sign in and you will land in the {info.company} workspace.</Notice>;
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
-  const run = async fn => { setErr(""); setBusy(true); try { await fn(); await onDone(); } catch (x) { setErr(x.message); } finally { setBusy(false); } };
+  const run = async fn => { setErr(""); setBusy(true); try { if ((await fn()) === "confirm") { setConfirm(true); return; } await onDone(); } catch (x) { setErr(x.message); } finally { setBusy(false); } };
   const submit = e => {
     e.preventDefault();
     if (ws) return run(() => backend.acceptInvite(token));                       // signed in with no workspace
@@ -21,7 +22,7 @@ export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut
       if (f.fullName.trim().length < 2) return setErr("Please enter your full name.");
       if (f.password.length < 8) return setErr("Use a password of at least 8 characters.");
       if (!f.agree) return setErr("Please accept the terms to continue.");
-      return run(async () => { const r = await backend.signUp({ email: info.email, password: f.password, fullName: f.fullName.trim(), inviteToken: token }); if (r.needsConfirm) throw new Error("Check your email to confirm your address, then sign in. You will land in the workspace."); });
+      return run(async () => { const r = await backend.signUp({ email: info.email, password: f.password, fullName: f.fullName.trim(), inviteToken: token }); return r.needsConfirm ? "confirm" : undefined; });
     }
     if (!f.password) return setErr("Enter your password.");
     return run(async () => { await backend.signIn(info.email, f.password); await backend.acceptInvite(token); });
