@@ -2,7 +2,10 @@
 export async function createSupabaseBackend(url, anonKey, clientFactory) {
   const createClient = clientFactory || (await import("@supabase/supabase-js")).createClient;
   const sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
-  const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+  // A login the server no longer accepts (revoked, deleted, expired for good) is not a network problem: mark it so the
+  // app can sign the person out instead of retrying forever.
+  const isAuthError = (error) => error?.status === 401 || error?.code === "PGRST301" || error?.code === "PGRST303" || /jwt|invalid token|not authenticated|user from sub claim|user not found/i.test(String(error?.message || ""));
+  const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) { const e = new Error(error.message); e.auth = isAuthError(error); throw e; } return data; };
   const friendly = e => { const m = String(e?.message || e); return /invalid login credentials/i.test(m) ? "Wrong email or password." : /email not confirmed/i.test(m) ? "Please confirm your email first. Check your inbox for the link." : /already registered/i.test(m) ? "An account with this email already exists. Sign in instead." : /database error saving new user/i.test(m) ? "We could not create the account. If you were invited, the invitation may have expired or been sent to a different email address." : /rate limit/i.test(m) ? "Too many attempts. Please wait a minute and try again." : m; };
   const NO_EMAIL = "Email delivery is not set up on the server yet. Share the invite link instead.";
   // Calls the edge function as the signed-in user. { missing: true } means it is not deployed or unreachable.

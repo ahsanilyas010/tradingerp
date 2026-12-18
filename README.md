@@ -36,7 +36,7 @@ If you already deploy previews (for example on Vercel) without Supabase settings
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, in the SQL editor (in that order).
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, in the SQL editor (in that order).
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`

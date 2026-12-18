@@ -94,6 +94,7 @@ export async function createLocalBackend() {
     async loadSnapshot(tid) { return readData(tid); },
     async saveSnapshot(tid, snap, expected) {
       const t = read(K.tenants, []).find(x => x.id === tid); if (!t || !isOpen(t)) throw new Error("This workspace is not open for writing.");
+      const who = sessionUser(); if (read(K.members, []).some(m => m.tenant_id === tid && who && m.user_id === who.id && m.role === "viewer")) throw new Error("Viewers have read-only access.");
       const cur = readData(tid), have = cur ? cur.version : 0;
       if ((expected || 0) !== have) { const e = new Error("A colleague saved changes to this workspace."); e.conflict = true; throw e; }
       try { write(K.data(tid), { snapshot: snap, version: have + 1 }); } catch { throw new Error("Browser storage is full. Local demo mode keeps data in this browser only."); }
@@ -123,7 +124,11 @@ export async function createLocalBackend() {
       if (read(K.members, []).some(m => m.tenant_id === mem.tenant_id && norm(m.email) === em)) throw new Error("That person is already in your team.");   // only your own team: never reveal accounts elsewhere
       const open = read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date());
       if (read(K.members, []).filter(m => m.tenant_id === mem.tenant_id).length + open.length >= 25) throw new Error("Team size limit reached.");
-      const inv = { id: uid(), tenant_id: mem.tenant_id, email: em, role, token: (uid() + uid()).replace(/-/g, ""), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * DAY).toISOString(), accepted_at: null };
+      // The same address again keeps its link (it may already be in an email); only the role and the 7 days change.
+      const live = read(K.invites, []).find(i => i.tenant_id === mem.tenant_id && norm(i.email) === em && !i.accepted_at && new Date(i.expires_at) > new Date());
+      if (live && mem.role !== "owner" && (live.role === "admin" || role === "admin")) throw new Error("Only the owner can change an admin invitation.");
+      const inv = live ? { ...live, role, expires_at: new Date(Date.now() + 7 * DAY).toISOString() }
+        : { id: uid(), tenant_id: mem.tenant_id, email: em, role, token: (uid() + uid()).replace(/-/g, ""), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * DAY).toISOString(), accepted_at: null };
       write(K.invites, [...read(K.invites, []).filter(i => !(i.tenant_id === mem.tenant_id && norm(i.email) === em && !i.accepted_at)), inv]);
       return { id: inv.id, email: em, role, token: inv.token, expires_at: inv.expires_at };
     },

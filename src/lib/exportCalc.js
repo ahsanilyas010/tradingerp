@@ -107,7 +107,7 @@ export function pickFreightRate(rates, { carrier_id, mode, city, goods, kg }) {
   const set = (own.length ? own : pool.filter(r => r.goods === "General")).slice().sort((a, b) => a.min_kg - b.min_kg);
   if (!set.length) return null;
   const w = num(kg);
-  const row = set.find(r => w >= r.min_kg && (r.max_kg == null || w < r.max_kg)) || (w < set[0].min_kg ? set[0] : set[set.length - 1]);
+  const row = set.find(r => w >= r.min_kg && (r.max_kg == null || w < r.max_kg)) || (w < set[0].min_kg ? set[0] : [...set].reverse().find(r => w >= r.min_kg));   // a gap between slabs uses the slab below it
   return { ...row, usedGeneral: !own.length && goods !== "General", floorKg: set[0].min_kg };
 }
 export const rateInIdr = (row, fx) => (row.currency === "PKR" ? toIdr(row.rate, fx) : num(row.rate));

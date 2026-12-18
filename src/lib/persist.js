@@ -16,7 +16,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     dirty = false; onStatus("saving");
     saving = backend.saveSnapshot(tenantId, makeSnapshot(), version)
       .then(v => { version = v; onStatus("saved"); })
-      .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else { dirty = true; onStatus("error", e.message); } });
+      .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else { dirty = true; onStatus("error", e.message); clearTimeout(timer); timer = setTimeout(run, 5000); } });
     await saving; saving = null;
   };
   // Once saving is blocked (a colleague saved newer data) an edit cannot be kept: say so, do not drop it silently.

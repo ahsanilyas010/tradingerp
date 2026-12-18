@@ -113,7 +113,11 @@ export default function App() {
   const refresh = useCallback(async function again(b) {
     clearTimeout(retry.current);
     try { setWs(await b.getWorkspace()); setLoadErr(""); }
-    catch (e) { setLoadErr(e.message || "connection problem"); retry.current = setTimeout(() => again(b), 8000); }
+    catch (e) {
+      // The server says this login is no longer valid: sign out locally so the person can sign in again.
+      if (e.auth) { try { await b.signOut(); } catch { /* the session is unusable anyway */ } setWs(null); setLoadErr(""); return; }
+      setLoadErr(e.message || "connection problem"); retry.current = setTimeout(() => again(b), 8000);
+    }
   }, []);
   useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
@@ -129,7 +133,7 @@ export default function App() {
   const signOut = useCallback(async () => { await backend.signOut(); setWs(null); go(""); }, [backend, go]);
 
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
-  if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn>}>{loadErr}</Notice>;
+  if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<><NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn><NoticeBtn onClick={async () => { try { await backend.signOut(); } catch { /* ignore */ } setLoadErr(""); setWs(null); }}>Sign out</NoticeBtn></>}>{loadErr}</Notice>;
   if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
   const joinDone = async () => { await refresh(backend); go(""); };
   if (route === "join" && joinToken) return <JoinPage key={joinToken} backend={backend} token={joinToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;

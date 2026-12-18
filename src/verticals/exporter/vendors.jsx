@@ -37,6 +37,11 @@ export async function applyAdvance(adv, inv, amountFc) {
   return booked;
 }
 
+// Money actions run one at a time: a second click (or Enter) while one is still saving is ignored, so a payment or an
+// advance can never be recorded twice from the same screen.
+let inflight = false;
+const guard = async fn => { if (inflight) return; inflight = true; try { return await fn(); } finally { inflight = false; } };
+
 // ── Vendor invoices ──
 export const VendorInvoicesPage = ({ ctx }) => {
   const fx = useFx(ctx); const [p] = usePrimary(); const ledger = useLedger(ctx, fx);
@@ -95,18 +100,18 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
   const adv = open.find(a => a.id === advId) || open[0];
   const payFc = pay.fc === "" ? inv.balanceFc : Number(pay.fc);
   const payRate = Number(pay.rateK) / 1000;
-  const settle = async () => {
+  const settle = () => guard(async () => {
     if (!(payFc > 0) || payFc > inv.balanceFc + 0.5) return ctx.notify("Enter an amount up to the balance", "err");
     if (!(payRate > 0)) return ctx.notify("Enter the rate paid", "err");
     setBusy(true);
     await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: pay.date, type: "Made", party_id: inv.vendorId, ref_id: inv.id, amount: bookPaymentPkr(invDoc(inv), payFc, inv.paidFc, inv.paidPkr), notes: payFc >= inv.balanceFc - 0.5 ? "Balance settled" : "Part payment", method: pay.method, currency: "IDR", amount_fc: payFc, fx_rate: payRate, kind: "Settlement", bank_ref: pay.bank_ref } });
     await refresh(ctx); ctx.notify(`✅ ${fmtIdr(payFc)} paid against ${inv.id}`); setPay(s => ({ ...s, fc: "" })); setBusy(false);
-  };
-  const useAdvance = async () => {
+  });
+  const useAdvance = () => guard(async () => {
     if (!adv) return; setBusy(true);
     const used = Math.min(adv.fc, inv.balanceFc);
     await applyAdvance(adv, inv, used); await refresh(ctx); ctx.notify(`✅ Advance ${fmtIdr(used)} applied to ${inv.id}`); setBusy(false);
-  };
+  });
   const print = () => openPrintable(`Vendor Invoice ${inv.vendor_inv_no || inv.id}`, `<p><b>Vendor:</b> ${esc(inv.vendorName)} · <b>Our ref:</b> ${esc(inv.id)} · <b>Date:</b> ${esc(inv.date)} · <b>Due:</b> ${esc(inv.due_date || "—")}</p><p class="muted">Booked at Rp 1,000 = PKR ${perK(inv.rate)} · today Rp 1,000 = PKR ${perK(fx.rate)}</p><table><tr><th>#</th><th>Particulars</th><th class="r">Qty</th><th>Unit</th><th class="r">Unit price (Rp)</th><th class="r">Amount (Rp)</th><th class="r">Amount (PKR)</th></tr>${(items || []).map((it, n) => `<tr><td>${n + 1}</td><td>${esc(it.product_name)}</td><td class="r">${it.qty}</td><td>${esc(it.unit || "pcs")}</td><td class="r">${fmtIdr(it.rate_fc ?? it.rate / inv.rate)}</td><td class="r">${fmtIdr(it.total_fc ?? it.total / inv.rate)}</td><td class="r">${fmt(it.total)}</td></tr>`).join("")}<tr><td colspan="5"><b>Total</b></td><td class="r"><b>${fmtIdr(inv.fc)}</b></td><td class="r"><b>${fmt(inv.total)}</b></td></tr></table><h2>Payments</h2><table><tr><th>Date</th><th>Type</th><th class="r">Amount (Rp)</th><th class="r">Rate paid</th><th class="r">PKR paid</th></tr>${inv.payments.map(x => `<tr><td>${esc(x.date)}</td><td>${esc(x.kind || "Payment")}</td><td class="r">${fmtIdr(x.fc)}</td><td class="r">${perK(x.rate)}</td><td class="r">${fmt(x.fc * x.rate)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No payments yet</td></tr>`}<tr><td colspan="2"><b>Balance</b></td><td class="r"><b>${fmtIdr(inv.balanceFc)}</b></td><td></td><td class="r"><b>${fmt(toPkr(inv.balanceFc, fx.rate))} at today's rate</b></td></tr></table>`);
   return (
     <BigModal title={`🧾 ${inv.vendor_inv_no || inv.id} — ${inv.vendorName}`} onClose={onClose} width={900}>
@@ -158,7 +163,7 @@ const InvoiceForm = ({ ctx, fx, ledger, onClose, onSaved }) => {
   const totalFc = good.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0);
   const row = ledger.find(l => l.vendor.id === f.vendor_id);
   const openFc = row?.openAdvanceFc || 0;
-  const save = async () => {
+  const save = () => guard(async () => {
     if (!f.vendor_id) return ctx.notify("Select the vendor", "err");
     if (!good.length) return ctx.notify("Add at least one line with quantity and unit price", "err");
     if (!(rate > 0)) return ctx.notify("Enter the exchange rate", "err");
@@ -178,7 +183,7 @@ const InvoiceForm = ({ ctx, fx, ledger, onClose, onSaved }) => {
       applied = paidFc;
     }
     await refresh(ctx); ctx.notify(`✅ ${id} saved${applied ? ` · advance ${fmtIdr(applied)} applied` : ""}`); onSaved(id);
-  };
+  });
   return (
     <BigModal title="🧾 New Vendor Invoice" onClose={onClose} width={920}>
       <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
@@ -285,7 +290,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
   const unpaid = (row?.invoices || []).filter(i => i.balanceFc > 0);
   const inv = unpaid.find(i => i.id === f.inv_id);
   const rate = Number(f.rateK) / 1000, fc = Number(f.fc);
-  const save = async () => {
+  const save = () => guard(async () => {
     if (!f.vendor_id) return ctx.notify("Select the vendor", "err");
     if (!validNum(f.fc) || !(fc > 0)) return ctx.notify("Enter the amount in Rupiah", "err");
     if (!(rate > 0)) return ctx.notify("Enter the rate paid", "err");
@@ -293,7 +298,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
     setBusy(true);
     await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: f.date, type: "Made", party_id: f.vendor_id, ref_id: inv ? inv.id : null, amount: inv ? bookPaymentPkr(invDoc(inv), fc, inv.paidFc, inv.paidPkr) : Math.round(fc * rate), notes: f.notes || (inv ? `Advance against ${inv.id}` : "Advance on account, invoice awaited"), method: f.method, currency: "IDR", amount_fc: fc, fx_rate: rate, kind: "Advance", bank_ref: f.bank_ref } });
     await refresh(ctx); ctx.notify(`✅ Advance ${fmtIdr(fc)} recorded`); onClose();
-  };
+  });
   return (
     <Modal title="💸 Record Advance to Vendor" onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -322,11 +327,11 @@ const ApplyForm = ({ ctx, fx, adv, row, onClose }) => {
   const inv = unpaid.find(i => i.id === invId);
   const max = inv ? Math.min(adv.fc, inv.balanceFc) : 0;
   const useFc = amt === "" ? max : Number(amt);
-  const go = async () => {
+  const go = () => guard(async () => {
     if (!inv) return ctx.notify("Select an invoice", "err");
     if (!(useFc > 0) || useFc > max + 0.5) return ctx.notify(`Enter an amount up to ${fmtIdr(max)}`, "err");
     setBusy(true); await applyAdvance(adv, inv, useFc); await refresh(ctx); ctx.notify(`✅ ${fmtIdr(useFc)} applied to ${inv.id}`); onClose();
-  };
+  });
   return (
     <Modal title={`🔗 Apply advance ${adv.id}`} onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

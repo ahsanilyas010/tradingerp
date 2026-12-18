@@ -1,6 +1,6 @@
 // Exporter edition: consignments from Indonesia to Pakistan. Each line can travel with a different
 // freight company and be forwarded to a different city; the cost sheet shows landed cost per unit.
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { G, Inp, Sel, Btn, TblWrap, todayStr } from "../../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, useTable } from "../shared.jsx";
 import { sbPost } from "../../data/mockApi.js";
@@ -21,6 +21,7 @@ export const ConsignmentsPage = ({ ctx }) => {
   const [rows, reload] = useTable("consignments", [ctx.dataVersion]);
   const [carriers] = useTable("freight_carriers", [ctx.dataVersion]); const [fr] = useTable("freight_rates", [ctx.dataVersion]); const [lr] = useTable("local_rates", [ctx.dataVersion]);
   const [q, setQ] = useState(""); const [stage, setStage] = useState("All"); const [viewId, setViewId] = useState(null); const [form, setForm] = useState(null);
+  const moving_ = useRef(new Set());                      // consignments being moved right now (blocks a double click)
   const costed = useMemo(() => rows.map(c => ({ c, r: costConsignment(c, { freightRates: fr, localRates: lr }) })).sort((a, b) => String(b.c.booked_on).localeCompare(String(a.c.booked_on))), [rows, fr, lr]);
   if (!fx.ready) return <Loading />;
   const name = id => carriers.find(x => x.id === id)?.name || id;
@@ -28,14 +29,26 @@ export const ConsignmentsPage = ({ ctx }) => {
   const moving = costed.filter(({ c }) => MOVING.includes(c.status));
   const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
   const allKg = sum(costed, x => x.r.totals.kg), allFreight = sum(costed, x => x.r.totals.freightIdr);
-  const advance = async c => {
-    const next = nextStage(c); if (!next) return;
-    await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, status: next, ...(next === "Delivered" ? { delivered_on: todayStr() } : {}) } });
-    if (next === "Delivered") {
-      for (const l of c.lines || []) await sbPost("adjust_stock", { pid: l.product_id, delta: Number(l.qty) }).catch(() => {});
-      await ctx.loadData(true); ctx.notify(`📦 ${c.id} delivered · ${(c.lines || []).length} products received into stock`); celebrate();
-    } else ctx.notify(`✅ ${c.id} → ${next}`);
-    reload();
+  const advance = async c0 => {
+    if (moving_.current.has(c0.id)) return;
+    moving_.current.add(c0.id);
+    try {
+      const c = (await sbPost("list", { table: "consignments" }))?.find?.(x => x.id === c0.id) || c0;   // the latest stage, not the one on screen
+      const next = nextStage(c); if (!next) return;
+      // Receive the stock first, line by line, and only mark the consignment Delivered if every line went in.
+      if (next === "Delivered") {
+        const known = new Set(((await sbPost("list", { table: "products" })) || []).map(p => p.id));
+        const missing = (c.lines || []).filter(l => !known.has(l.product_id)).map(l => l.product_name || l.product_id);
+        if (missing.length) return ctx.notify(`Not marked delivered: ${missing.join(", ")} no longer exist in Products. Nothing was received into stock.`, "err");
+        const failed = [];
+        for (const l of c.lines || []) { try { await sbPost("adjust_stock", { pid: l.product_id, delta: Number(l.qty) }); } catch { failed.push(l.product_name || l.product_id); } }
+        if (failed.length) { await ctx.loadData(true); return ctx.notify(`Not marked delivered: stock could not be updated for ${failed.join(", ")}. Fix it and check the stock of the lines before it.`, "err"); }
+      }
+      await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, status: next, ...(next === "Delivered" ? { delivered_on: todayStr() } : {}) } });
+      if (next === "Delivered") { await ctx.loadData(true); ctx.notify(`📦 ${c.id} delivered · ${(c.lines || []).length} products received into stock`); celebrate(); }
+      else ctx.notify(`✅ ${c.id} → ${next}`);
+      reload();
+    } finally { moving_.current.delete(c0.id); }
   };
   const view = viewId ? rows.find(c => c.id === viewId) : null;
   return (
