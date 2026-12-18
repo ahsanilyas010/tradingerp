@@ -16,6 +16,7 @@ import Founder from "./founder/Founder.jsx";
 import JoinPage from "./auth/JoinPage.jsx";
 import TeamPage from "./team/TeamPage.jsx";
 import { setRuntime } from "./lib/runtime.js";
+import { isReadOnly, ROLES } from "./lib/access.js";
 import { applyTheme } from "./lib/theme.js";
 import { getBackend } from "./backend/index.js";
 
@@ -58,10 +59,10 @@ function TenantApp({ backend, ws, onSignOut }) {
         if (dead) return;
         applyTheme(t.edition); loadDb(db, t.edition);
         setCompany(company);
-        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
+        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
         setCurrentUser({ email: owner.email, displayName: owner.name });
         setRuntime({ backend, ws });
-        const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }));
+        const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }), { readOnly: isReadOnly(ws.role) });
         persist.current = p;
         if (!snap) await p.save();                       // first visit: store the starting workspace
         backend.touch().catch(() => {});
@@ -76,10 +77,11 @@ function TenantApp({ backend, ws, onSignOut }) {
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
   const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], stale: ["Updated by a colleague. Click to refresh", "#E07B00"] }[save.s];
+  const ro = isReadOnly(ws.role) && save.s !== "stale" && save.s !== "conflict";
   const onChip = () => (save.s === "conflict" || save.s === "stale" ? window.location.reload() : persist.current?.save());
   return <>
     <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
-    <button onClick={onChip} title={save.s === "conflict" || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${chip[1]}`, color: chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{chip[0]}</button>
+    <button onClick={onChip} title={save.s === "conflict" || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
 

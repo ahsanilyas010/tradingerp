@@ -16,6 +16,7 @@ import {
 import { sbPost, initDb } from "../data/mockApi.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
 import { CONFIG, fmt } from "../lib/config.js";
+import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
 
@@ -699,7 +700,9 @@ function CrmApp({ user, onLogout, vertical }) {
 
   // ── NAV ───────────────────────────────────────────────────
   const pendingRiderOrders = sbData.orders.filter(o => o.status === "Pending").length;
-  const NAV_GROUPS = [
+  const role = CONFIG.tenant?.role || null;               // signed-in customer role; null in the public demo
+  const showFin = canDo(role, "finance"), showSales = canDo(role, "sales");
+  const NAV_ALL = [
     {group:"Operations",items:[
       {id:"dashboard", label:"Dashboard"},
       {id:"customers", label:CWP, badge:customers.length},
@@ -739,22 +742,24 @@ function CrmApp({ user, onLogout, vertical }) {
       {id:"rider-commission",label:"Commission"},
     ]}]:[]),
     {group:"Administration",items:[
-      {id:"alerts",    label:"Alerts", badge:(lowStock.length+unpaidInv.filter(i=>(ageDaysOf(i)||0)>30).length)||null},
+      {id:"alerts",    label:"Alerts", badge:((canDo(role,"stock")?lowStock.length:0)+(canDo(role,"sales")?unpaidInv.filter(i=>(ageDaysOf(i)||0)>30).length:0))||null},
       {id:"users",     label:"Users & Roles"},
       ...(CONFIG.tenant?[{id:"team",label:"Team"}]:[]),
       {id:"audit",     label:"Audit Log"},
       {id:"settings",  label:"Settings"},
     ]},
   ];
+  // Only the screens this role may open (see lib/access.js).
+  const NAV_GROUPS = NAV_ALL.map(g => ({ ...g, items: g.items.filter(n => canOpen(role, n.id)) })).filter(g => g.items.length);
   const QUICK_ACTIONS = [
-    { label: "New invoice", icon: QUICK_ICONS.invoice, color: G.dark, run: () => setModal({ t: "newInvoice" }) },
-    { label: "Collect payment", icon: QUICK_ICONS.payment, color: G.mid, run: () => setModal({ t: "recordPayment" }) },
-    { label: "Add expense", icon: QUICK_ICONS.expense, color: G.red, run: () => setModal({ t: "addExpense" }) },
-    { label: `Add ${CW.toLowerCase()}`, icon: QUICK_ICONS.customer, color: G.blue, run: () => setModal({ t: "addCustomer" }) },
-    { label: "New purchase", icon: QUICK_ICONS.purchase, color: G.purple, run: () => setModal({ t: "newPurchase" }) },
-  ];
+    { cat: "sales", label: "New invoice", icon: QUICK_ICONS.invoice, color: G.dark, run: () => setModal({ t: "newInvoice" }) },
+    { cat: "sales", label: "Collect payment", icon: QUICK_ICONS.payment, color: G.mid, run: () => setModal({ t: "recordPayment" }) },
+    { cat: "finance", label: "Add expense", icon: QUICK_ICONS.expense, color: G.red, run: () => setModal({ t: "addExpense" }) },
+    { cat: "sales", label: `Add ${CW.toLowerCase()}`, icon: QUICK_ICONS.customer, color: G.blue, run: () => setModal({ t: "addCustomer" }) },
+    { cat: "purchasing", label: "New purchase", icon: QUICK_ICONS.purchase, color: G.purple, run: () => setModal({ t: "newPurchase" }) },
+  ].filter(a => canDo(role, a.cat));
   const NAV_FLAT = NAV_GROUPS.flatMap(g => g.items.map(n => ({ ...n, group: g.group })));
-  const alertCount = lowStock.length + unpaidInv.filter(i => (ageDaysOf(i) || 0) > 30).length;
+  const alertCount = (canDo(role, "stock") ? lowStock.length : 0) + (showSales ? unpaidInv.filter(i => (ageDaysOf(i) || 0) > 30).length : 0);
   const trendMonths = (() => { const o = []; const d = new Date(); for (let i = 5; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); o.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); } return o; })();
   const trendSeries = [
     { label: "Invoiced", color: G.dark, values: trendMonths.map(k => invoices.filter(i => i.status !== "VOIDED" && String(i.date).slice(0, 7) === k).reduce((s, i) => s + Number(i.total || 0), 0)) },
@@ -783,12 +788,12 @@ function CrmApp({ user, onLogout, vertical }) {
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         {QUICK_ACTIONS.map(a=><motion.button key={a.label} whileHover={{y:-2,scale:1.02}} whileTap={{scale:0.97}} onClick={a.run} style={{display:"inline-flex",alignItems:"center",gap:8,background:G.card,border:`1.5px solid ${G.border}`,borderRadius:12,padding:"9px 14px",fontSize:12,fontWeight:700,color:G.ink,cursor:"pointer",boxShadow:"0 2px 10px rgba(15,23,42,0.06)"}}><span style={{width:26,height:26,borderRadius:8,background:`${a.color}1A`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}><a.icon size={14} color={a.color}/></span>{a.label}</motion.button>)}
       </div>
-      {vertical.DashboardExtra&&<vertical.DashboardExtra ctx={ctx}/>}
-      {lowStock.length>0&&<div onClick={()=>setTab("inventory")} style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:700,color:G.amber,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      {vertical.DashboardExtra&&(showFin||canDo(role,"purchasing"))&&<vertical.DashboardExtra ctx={ctx}/>}
+      {canDo(role,"stock")&&lowStock.length>0&&<div onClick={()=>setTab("inventory")} style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:700,color:G.amber,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
         <span>⚠️ {lowStock.length} product{lowStock.length>1?"s":""} at/below minimum stock — {lowStock.filter(p=>p.stock===0).length} out of stock</span>
         <span style={{fontSize:11,textDecoration:"underline"}}>View inventory →</span>
       </div>}
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>
+      {showFin&&<><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>
         <Kpi label="Total Invoiced"  value={fmt(totalRevenue)}  sub={`${invoices.length} invoices`}    color={G.mid}    trend="up" icon={FileText}/>
         <Kpi label="Total Received"  value={fmt(totalReceived)} sub="Cash collected"                   color={G.light}  trend="up" icon={CreditCard}/>
         <Kpi label="AR Outstanding"  value={fmt(totalAR)}       sub={`${unpaidInv.length} unpaid`}      color={G.amber}  icon={Scale}/>
@@ -799,9 +804,9 @@ function CrmApp({ user, onLogout, vertical }) {
       <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
         <div style={{background:G.dark,padding:"11px 16px",display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>📈 Six-month trend — invoiced vs collected vs expenses</span><Btn sm v="secondary" onClick={()=>setTab("cashflow")}>Cash flow →</Btn></div>
         <div style={{padding:"14px 16px"}}><TrendChart G={G} months={trendMonths} series={trendSeries} fmt={fmt}/></div>
-      </div>
-      <div style={{display:"grid",gridTemplateColumns:"1.5fr 1fr",gap:16}}>
-        <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
+      </div></>}
+      <div style={{display:"grid",gridTemplateColumns:showFin&&showSales?"1.5fr 1fr":"1fr",gap:16}}>
+        {showSales&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <span style={{color:G.white,fontWeight:700,fontSize:13}}>Latest Invoices</span>
             <Btn sm v="secondary" onClick={()=>setTab("invoices")}>View All</Btn>
@@ -821,8 +826,8 @@ function CrmApp({ user, onLogout, vertical }) {
               </div>
             </div>
           ))}
-        </div>
-        <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
+        </div>}
+        {showFin&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>P&L Snapshot</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
             {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods",v:-totalPurchases,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
@@ -832,9 +837,9 @@ function CrmApp({ user, onLogout, vertical }) {
               </div>
             ))}
           </div>
-        </div>
+        </div>}
       </div>
-      {unpaidInv.length>0&&(
+      {showSales&&unpaidInv.length>0&&(
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:"#B71C1C",padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>⚠ Outstanding AR — {fmt(totalAR)}</span></div>
           <TblWrap compact heads={["Invoice","Customer","Total","Status","PDF","Action"]}
@@ -3113,8 +3118,8 @@ function CrmApp({ user, onLogout, vertical }) {
         <UndoHost ref={undoRef} notify={notify}/>
 
 
-        <div style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{PAGES[tab]}</PageTransition></div>
-        <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={customers} invoices={invoices} products={products} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
+        <div style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{canOpen(role,tab)?PAGES[tab]:<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>Your role cannot open this screen</div><div style={{fontSize:12}}>You are signed in as <b>{roleInfo(role)?.label||role}</b>. Ask the owner or an admin if you need access.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>}</PageTransition></div>
+        <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={showSales?customers:[]} invoices={showSales?invoices:[]} products={showSales||canDo(role,"stock")?products:[]} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
       </div>
 
       {renderModal()}

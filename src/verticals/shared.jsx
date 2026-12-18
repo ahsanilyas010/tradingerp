@@ -6,6 +6,7 @@ import { sbPost } from "../data/mockApi.js";
 import { CONFIG, fmt, setCompany, setConfig } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
+import { canOpen } from "../lib/access.js";
 import { Landmark, AlertTriangle, Bell, Wallet } from "lucide-react";
 
 export const Card = ({ title, color = G.dark, right, children, style }) => (
@@ -228,6 +229,7 @@ export const AlertsPage = ({ ctx }) => {
   const sevC = { high: [G.red, G.pink], med: [G.amber, "#FFF4E5"], low: [G.blue, G.sky] };
   const order = { high: 0, med: 1, low: 2 };
   alerts.sort((a, b) => order[a.sev] - order[b.sev]);
+  for (let i = alerts.length - 1; i >= 0; i--) if (!canOpen(CONFIG.tenant?.role || null, alerts[i].tab)) alerts.splice(i, 1);   // only alerts for screens this role can open
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <Grid cols={3} mb={0}><Stat l="Critical" v={alerts.filter(a => a.sev === "high").length} c={G.red} /><Stat l="Warnings" v={alerts.filter(a => a.sev === "med").length} c={G.amber} /><Stat l="Info" v={alerts.filter(a => a.sev === "low").length} c={G.blue} /></Grid>
@@ -248,6 +250,7 @@ export const UsersPage = ({ ctx }) => {
   const allowed = (role, p) => role.startsWith("Owner") ? true : role.startsWith("Accounts") ? !["Settings"].includes(p) : role.startsWith("Sales") ? ["Dashboard", "Customers", "Invoices", "Payments", "Reports"].includes(p) : role.startsWith("Store") ? ["Dashboard", "Inventory", "Purchases"].includes(p) : ["Dashboard", "Reports"].includes(p);
   const save = async () => { if (!f.name || !f.email.includes("@")) return ctx.notify("Enter name and a valid email", "err"); await sbPost("upsert", { table: "users", prefix: "U", label: "User", row: { ...f, status: "Invited", last_login: "", modules: "per role" } }); ctx.notify("✅ Invitation sent (demo)"); setModal(false); reload(); };
   const toggle = async u => { await sbPost("upsert", { table: "users", label: "User", row: { ...u, status: u.status === "Active" ? "Disabled" : "Active" } }); reload(); };
+  if (CONFIG.tenant) return <Card title="Users & Roles"><div style={{ padding: 20, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted, maxWidth: 520, lineHeight: 1.6 }}>Real logins, invitations and roles (Staff, Accounts, Sales, Store keeper, Viewer, Admin) are managed under <b>Team</b>, together with a table of what each role can open.</div><Btn onClick={() => ctx.setTab("team")}>Open Team →</Btn></div></Card>;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <Toolbar><div style={{ flex: 1 }} />{CONFIG.tenant ? <Btn sm onClick={() => ctx.setTab("team")}>Invite real logins in Team →</Btn> : <Btn sm onClick={() => setModal(true)}>+ Invite User</Btn>}</Toolbar>

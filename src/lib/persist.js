@@ -7,7 +7,7 @@ import { CONFIG, onConfigChange } from "./config.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate } });
 
-export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000 } = {}) {
+export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, readOnly = false } = {}) {
   let timer = null, dirty = false, saving = null, stopped = false, blocked = false, version = version0 || 0;
   const run = async () => {
     if (stopped || blocked || !dirty) return;
@@ -18,7 +18,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else { dirty = true; onStatus("error", e.message); } });
     await saving; saving = null;
   };
-  const schedule = () => { if (blocked) return; dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
+  const schedule = () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
   const hidden = () => { if (document.visibilityState === "hidden") { clearTimeout(timer); run(); } };
   // Notice a colleague's newer save while this person has nothing waiting to be saved.
   const watch = poll ? setInterval(async () => {
@@ -28,7 +28,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const offDb = onDbChange(schedule), offCfg = onConfigChange(schedule);
   document.addEventListener("visibilitychange", hidden);
   return {
-    save: async () => { if (blocked) return; dirty = true; clearTimeout(timer); await run(); },   // save now
+    save: async () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); await run(); },   // save now
     flush: async () => { clearTimeout(timer); await run(); },                                    // save only if something changed
     stop() { stopped = true; clearTimeout(timer); clearInterval(watch); offDb(); offCfg(); document.removeEventListener("visibilitychange", hidden); },
   };

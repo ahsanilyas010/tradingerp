@@ -1,6 +1,7 @@
 // Opened from an invite link (#join=TOKEN): create a login for the invited email, or sign in with an existing one.
 import { useState, useEffect } from "react";
 import { ShieldCheck } from "lucide-react";
+import { ROLES } from "../lib/access.js";
 import { Notice, NoticeBtn, Shell, Field, Err, PasswordInput, inp, btn, link, card } from "./AuthPage.jsx";
 
 export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut }) {
@@ -29,7 +30,7 @@ export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut
     <Shell backend={backend} onHome={onHome}>
       <form onSubmit={submit} style={card} noValidate>
         <h1 style={{ fontSize: 26, margin: "0 0 4px", letterSpacing: "-0.02em" }}>Join {info.company}</h1>
-        <p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>You have been invited as <b>{info.role}</b>.</p>
+        <p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>You have been invited as <b>{ROLES[info.role]?.label || info.role}</b>.</p>
         <Err>{err}</Err>
         <Field label="Email (from your invitation)"><input style={{ ...inp, opacity: 0.7 }} value={info.email} readOnly /></Field>
         {ws ? <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 14 }}>You are signed in as {ws.user.email}. {ws.user.email.toLowerCase() === info.email.toLowerCase() ? "Accept to join." : "This invitation was sent to a different email, so it will not work with this login."}</p> : <>

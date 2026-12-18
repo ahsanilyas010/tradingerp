@@ -7,6 +7,7 @@ const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 const norm = e => String(e || "").trim().toLowerCase();
 const DAY = 864e5;
+const ROLE_IDS = ["admin", "member", "accounts", "sales", "storekeeper", "viewer"];   // assignable roles (see lib/access.js)
 
 export const LOCAL_FOUNDER = { email: "founder@tradedesk.demo", password: "Founder#2026" };
 
@@ -117,7 +118,7 @@ export async function createLocalBackend() {
       const { mem } = myMembership(); const em = norm(email);
       if (mem.role !== "owner" && mem.role !== "admin") throw new Error("not authorized");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) throw new Error("Enter a valid email address.");
-      if (role !== "admin" && role !== "member") throw new Error("Choose a role.");
+      if (!ROLE_IDS.includes(role)) throw new Error("Choose a role.");
       if (role === "admin" && mem.role !== "owner") throw new Error("Only the owner can invite an admin.");
       if (read(K.members, []).some(m => norm(m.email) === em)) throw new Error("That email already belongs to a workspace.");
       const open = read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date());
@@ -139,9 +140,12 @@ export async function createLocalBackend() {
       write(K.members, read(K.members, []).filter(m => !(m.tenant_id === mem.tenant_id && m.user_id === userId)));
     },
     async setMemberRole(userId, role) {
-      const { mem } = myMembership(); if (mem.role !== "owner") throw new Error("Only the owner can change roles.");
-      if (role !== "admin" && role !== "member") throw new Error("Choose a role.");
-      write(K.members, read(K.members, []).map(m => (m.tenant_id === mem.tenant_id && m.user_id === userId && m.role !== "owner" ? { ...m, role } : m)));
+      const { mem } = myMembership(); if (mem.role !== "owner" && mem.role !== "admin") throw new Error("Only the owner or an admin can change roles.");
+      if (!ROLE_IDS.includes(role)) throw new Error("Choose a role.");
+      const tm = read(K.members, []).find(m => m.tenant_id === mem.tenant_id && m.user_id === userId);
+      if (!tm) throw new Error("That person is not in your team."); if (tm.role === "owner") throw new Error("The owner role cannot be changed.");
+      if (mem.role === "admin" && (tm.role === "admin" || role === "admin")) throw new Error("Only the owner can add or change admins.");
+      write(K.members, read(K.members, []).map(m => (m.tenant_id === mem.tenant_id && m.user_id === userId ? { ...m, role } : m)));
     },
     async touch() { const u = sessionUser(); if (!u) return; write(K.members, read(K.members, []).map(m => (m.user_id === u.id ? { ...m, last_seen_at: new Date().toISOString() } : m))); },
     async founderOverview() {
