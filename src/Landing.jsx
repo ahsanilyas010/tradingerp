@@ -64,7 +64,7 @@ const Mark = ({ v }) => v === "yes" ? <span style={{ color: "#4ADE80", display: 
 
 const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto-parts makers", "exporters"];
 
-export default function Landing({ onPick }) {
+export default function Landing({ onPick, onSignIn, onRegister }) {
   const reduce = useReducedMotion();
   const [word, setWord] = useState(0); const [faq, setFaq] = useState(0); const [hover, setHover] = useState(null);
   useEffect(() => { const t = setInterval(() => setWord(w => (w + 1) % WORDS.length), 2200); return () => clearInterval(t); }, []);
@@ -83,7 +83,8 @@ export default function Landing({ onPick }) {
             {[["Why TradeDesk", "why"], ["Compare", "compare"], ["Editions", "editions"], ["How it works", "how"], ["FAQ", "faq"]].map(([l, id]) => <button key={id} onClick={() => go(id)} style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, opacity: 0.85, padding: 0 }}>{l}</button>)}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer", boxShadow: "0 8px 24px rgba(34,211,238,0.35)" }}>Try the live demo</motion.button>
+            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={onSignIn} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.2)", color: "#fff", fontWeight: 700, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer" }}>Sign in</motion.button>
+            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={onRegister} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer", boxShadow: "0 8px 24px rgba(34,211,238,0.35)" }}>Start free trial</motion.button>
           </div>
         </div>
       </div>
@@ -108,7 +109,8 @@ export default function Landing({ onPick }) {
             Invoices, receivables, purchasing, stock, cash, cheques, riders and reports in one place. Stop stitching Excel, WhatsApp and a diary together: see today's real numbers in seconds.
           </motion.p>
           <motion.div initial={reduce ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.3 }} style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 24px", borderRadius: 12, cursor: "pointer", boxShadow: "0 12px 36px rgba(99,102,241,0.45)", display: "inline-flex", alignItems: "center", gap: 8 }}><Rocket size={18} /> Open the demo</motion.button>
+            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={onRegister} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 24px", borderRadius: 12, cursor: "pointer", boxShadow: "0 12px 36px rgba(99,102,241,0.45)", display: "inline-flex", alignItems: "center", gap: 8 }}><Rocket size={18} /> Start your free trial</motion.button>
+            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff", fontWeight: 700, fontSize: 15, padding: "14px 22px", borderRadius: 12, cursor: "pointer" }}>Try the live demo</motion.button>
             <motion.a whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} href={waLink("Hi, I would like a TradeDesk ERP demo for my business.")} target="_blank" rel="noreferrer" style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff", fontWeight: 700, fontSize: 15, padding: "14px 22px", borderRadius: 12, cursor: "pointer", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} color="#4ADE80" /> Book a free walkthrough</motion.a>
           </motion.div>
           <motion.div initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6, duration: 0.8 }} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, maxWidth: 820, margin: "44px auto 0" }}>

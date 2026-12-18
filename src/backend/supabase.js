@@ -1,0 +1,36 @@
+// Supabase backend. All isolation is enforced in the database (row-level security), not here.
+export async function createSupabaseBackend(url, anonKey) {
+  const { createClient } = await import("@supabase/supabase-js");
+  const sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+  const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+  const friendly = e => { const m = String(e?.message || e); return /invalid login credentials/i.test(m) ? "Wrong email or password." : /email not confirmed/i.test(m) ? "Please confirm your email first. Check your inbox for the link." : /already registered/i.test(m) ? "An account with this email already exists. Sign in instead." : /rate limit/i.test(m) ? "Too many attempts. Please wait a minute and try again." : m; };
+  return {
+    mode: "supabase",
+    async getWorkspace() {
+      const { data } = await sb.auth.getSession();
+      const session = data?.session;
+      if (!session) return null;
+      const w = await rpc("my_workspace");
+      const u = session.user;
+      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder };
+    },
+    async signUp({ email, password, fullName, company, edition, phone, country, seedMode }) {
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { full_name: fullName, company, edition, phone, country, seed_mode: seedMode } } });
+      if (error) throw new Error(friendly(error));
+      // An existing email returns a user with no identities when email confirmation is on.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error(friendly("already registered"));
+      return { needsConfirm: !data.session };
+    },
+    async signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(friendly(error)); },
+    async signOut() { await sb.auth.signOut(); },
+    async resetPassword(email) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin }); if (error) throw new Error(friendly(error)); },
+    async updatePassword(password) { const { error } = await sb.auth.updateUser({ password }); if (error) throw new Error(friendly(error)); },
+    // Do not call back into Supabase from inside this callback; the app defers its work.
+    onChange(cb) { const { data } = sb.auth.onAuthStateChange((event) => cb(event)); return () => data.subscription.unsubscribe(); },
+    async loadSnapshot(tenantId) { const { data, error } = await sb.from("tenant_data").select("snapshot").eq("tenant_id", tenantId).maybeSingle(); if (error) throw new Error(error.message); return data?.snapshot || null; },
+    async saveSnapshot(tenantId, snapshot) { const { error } = await sb.from("tenant_data").upsert({ tenant_id: tenantId, snapshot, updated_at: new Date().toISOString() }, { onConflict: "tenant_id" }); if (error) throw new Error(error.message); },
+    async touch() { await rpc("touch_member"); },
+    async founderOverview() { return rpc("founder_overview"); },
+    async founderSetTenant(id, p) { await rpc("founder_set_tenant", { p_tenant: id, p_status: p.status ?? null, p_plan: p.plan ?? null, p_trial_ends: p.trial_ends_at ?? null, p_notes: p.notes ?? null }); },
+  };
+}

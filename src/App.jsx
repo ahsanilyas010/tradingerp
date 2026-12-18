@@ -1,23 +1,122 @@
-import { useState, useEffect } from "react";
+// App shell. Routes by URL hash:
+//   (none)            marketing landing page            #login / #register   account screens
+//   #<edition>        public sample-data demo           #founder             founder dashboard
+// A signed-in customer always lands in their own workspace (their edition, their data).
+import { useState, useEffect, useRef, useCallback } from "react";
 import CrmApp from "./apt/AptCrm.jsx";
 import { getVertical, VERTICAL_LIST } from "./verticals/index.js";
-import { initDb, setCurrentUser } from "./data/mockApi.js";
-import { setCompany, setConfig } from "./lib/config.js";
+import { initDb, loadDb, setCurrentUser } from "./data/mockApi.js";
+import { buildSeed, buildBlank } from "./data/seed.js";
+import { PROFILES } from "./data/profiles.js";
+import { setCompany, setConfig, CONFIG } from "./lib/config.js";
+import { startPersistence } from "./lib/persist.js";
 import Landing from "./Landing.jsx";
+import AuthPage, { SetPassword, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
+import Founder from "./founder/Founder.jsx";
 import { applyTheme } from "./lib/theme.js";
+import { getBackend } from "./backend/index.js";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
+const readHash = () => (typeof window !== "undefined" && window.location.hash.replace("#", "").split("&")[0].split("=")[0]) || "";
+const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
+const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
-export default function App() {
-  const [vkey, setVkey] = useState(() => { const h = (typeof window !== "undefined" && window.location.hash.replace("#", "")) || ""; return VERTICAL_LIST.some(v => v.key === h) ? h : null; });
+// Public sample-data demo (no account).
+function PublicDemo({ vkey, onExit }) {
   const [vertical, setVertical] = useState(null);
   useEffect(() => {
-    if (!vkey) { setVertical(null); if (window.location.hash) history.replaceState(null, "", window.location.pathname); window.scrollTo(0, 0); return; }
     const v = getVertical(vkey);
-    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", vertical: vkey }); setCurrentUser(DEMO_USER);
-    window.location.hash = vkey;
+    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
     setVertical(v);
   }, [vkey]);
-  if (!vkey || !vertical) return <Landing onPick={setVkey} />;
-  return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} onLogout={() => setVkey(null)} />;
+  if (!vertical) return null;
+  return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} onLogout={onExit} />;
+}
+
+// A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
+function TenantApp({ backend, ws, onSignOut }) {
+  const [state, setState] = useState({ phase: "loading" });
+  const [save, setSave] = useState({ s: "saved" });
+  const persist = useRef(null);
+  const t = ws.tenant;
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        const profile = PROFILES[t.edition] || PROFILES.distribution;
+        const owner = { name: ws.user.name, email: ws.user.email };
+        const snap = await backend.loadSnapshot(t.id);
+        const base = buildBlank(profile, owner);
+        const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
+        const db = snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample();
+        const company = { ...profile.company, name: t.name, ...(snap?.company || {}) };
+        if (dead) return;
+        applyTheme(t.edition); loadDb(db, t.edition);
+        setCompany(company);
+        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
+        setCurrentUser({ email: owner.email, displayName: owner.name });
+        const p = startPersistence(backend, t.id, (s, m) => setSave({ s, m }));
+        persist.current = p;
+        if (!snap) await p.save();                       // first visit: store the starting workspace
+        backend.touch().catch(() => {});
+        setState({ phase: "ready", vertical: getVertical(t.edition) });
+      } catch (e) { if (!dead) setState({ phase: "error", msg: e.message }); }
+    })();
+    return () => { dead = true; persist.current?.stop(); persist.current = null; };
+  }, [backend, t.id]); // eslint-disable-line
+  const out = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
+
+  if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
+  if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
+  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"] }[save.s];
+  return <>
+    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
+    <button onClick={() => persist.current?.save()} title="Click to save now" style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${chip[1]}`, color: chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 260 }}>{chip[0]}</button>
+  </>;
+}
+
+export default function App() {
+  const [backend, setBackend] = useState(null);
+  const [ws, setWs] = useState(undefined);          // undefined = checking, null = signed out
+  const [route, setRoute] = useState(readHash);
+  const [recovery, setRecovery] = useState(false);
+  const [bootErr, setBootErr] = useState("");
+
+  const go = useCallback(h => {
+    if (h) window.location.hash = h; else history.replaceState(null, "", window.location.pathname + window.location.search);
+    setRoute(h); window.scrollTo(0, 0);
+  }, []);
+  useEffect(() => { const on = () => setRoute(readHash()); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
+
+  const refresh = useCallback(async b => { try { setWs(await b.getWorkspace()); } catch (e) { setBootErr(e.message); setWs(null); } }, []);
+  useEffect(() => {
+    let off = () => {}, dead = false;
+    getBackend().then(b => {
+      if (dead) return;
+      setBackend(b); refresh(b);
+      off = b.onChange(ev => { if (ev === "PASSWORD_RECOVERY") setRecovery(true); setTimeout(() => refresh(b), 0); });
+    }).catch(e => { setBootErr(e.message); setWs(null); });
+    return () => { dead = true; off(); };
+  }, [refresh]);
+
+  const signOut = useCallback(async () => { await backend.signOut(); setWs(null); go(""); }, [backend, go]);
+
+  if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
+  if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
+  if (recovery) return <SetPassword backend={backend} onDone={() => { setRecovery(false); go(""); }} />;
+
+  if (ws) {
+    const t = ws.tenant;
+    if (route === "founder" && ws.isFounder) return <Founder backend={backend} ws={ws} onSignOut={signOut} onWorkspace={() => go("")} />;
+    if (!t) return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} /> : <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business yet. Please contact support.</Notice>;
+    if (!t.open) {
+      const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
+      return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => go("founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
+    }
+    return <TenantApp key={t.id} backend={backend} ws={ws} onSignOut={signOut} />;
+  }
+
+  if (route === "login" || route === "register" || route === "founder") return <AuthPage backend={backend} mode={route === "register" ? "register" : route === "forgot" ? "forgot" : "login"} forFounder={route === "founder"} onMode={m => go(m === "forgot" ? "login" : m)} onHome={() => go("")} />;
+  if (isEdition(route)) return <PublicDemo key={route} vkey={route} onExit={() => go("")} />;
+  return <Landing onPick={go} onSignIn={() => go("login")} onRegister={() => go("register")} />;
 }

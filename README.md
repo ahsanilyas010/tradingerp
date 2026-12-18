@@ -21,6 +21,25 @@ payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Tre
 forecast, general ledger with trial balance and balance sheet, sales tax) and Administration (alerts, users & roles,
 audit log, settings).
 
+## Accounts, tenants and the founder dashboard
+
+Customers register at `#register` and each gets a private workspace (their own business type and their own data). You, the founder, get a dashboard at `#founder` listing every customer: plan, status, trial days left, users, invoices, last activity, sign-ups per week, needs-attention list, and controls to suspend, change plan, extend a trial and keep private notes.
+
+| Mode | When | Notes |
+|---|---|---|
+| **Local demo** | `VITE_SUPABASE_*` not set | Accounts live in this browser only and are **not secure**. Founder login is shown on the sign-in page. For trying the flow. |
+| **Supabase** | `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set | Real multi-tenant database with row-level security. This is the one to sell. |
+
+Set up Supabase:
+
+1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
+2. Run `supabase/migrations/001_multitenant.sql` in the SQL editor.
+3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
+4. Register in the app with your own email, then in the SQL editor make yourself the founder:
+   `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
+
+How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one login per workspace (staff invites are not built yet), last write wins if the same account is open in two places, and the snapshot approach suits thousands of records per tenant, not millions. Plan prices used for the revenue estimate are placeholders in `src/founder/Founder.jsx`.
+
 ## Run locally
 
 ```bash
@@ -39,6 +58,10 @@ src/
   data/profiles.js        per-edition vocabulary, company profile, catalogues
   data/seed.js            deterministic dummy-data generator
   data/seedExporter.js    Exporter edition sample data (Rupiah invoices, rate cards, consignments)
+  backend/                Supabase backend + local demo backend (same interface)
+  auth/AuthPage.jsx       sign in, register, reset password
+  founder/Founder.jsx     founder dashboard
+  lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/config.js           runtime settings (company, currency, tax)
   lib/invoiceDoc.js       in-browser invoice / printable documents
@@ -48,4 +71,4 @@ src/
   verticals/exporter/     Exporter edition screens
 ```
 
-All data is fictional and resets on reload.
+In the public demo, all data is fictional and resets on reload. Signed-in workspaces are saved.

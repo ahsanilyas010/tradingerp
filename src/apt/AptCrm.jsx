@@ -310,7 +310,7 @@ function CrmApp({ user, onLogout, vertical }) {
   const [tab, setTab]         = useState("dashboard");
   const [dataVersion, setDataVersion] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [showWelcome, setShowWelcome] = useState(true);
+  const [showWelcome, setShowWelcome] = useState(!CONFIG.tenant);
   useEffect(() => { const h = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(o => !o); } }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const isMobile              = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -687,6 +687,7 @@ function CrmApp({ user, onLogout, vertical }) {
   };
 
   const resetDemo = async () => {
+    if(CONFIG.tenant) return; // a customer workspace holds real data: never reset it from here
     if(!confirm("Reset all demo data to the original sample dataset?")) return;
     initDb(vertical.key); setPdfCache({});
     await loadData(true); await loadSupabase(true); setDataVersion(v=>v+1);
@@ -769,10 +770,10 @@ function CrmApp({ user, onLogout, vertical }) {
       <div style={{background:G.pale,borderRadius:8,padding:"9px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",border:`1px solid ${G.border}`}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
           <div style={{width:8,height:8,borderRadius:"50%",background:G.light,boxShadow:`0 0 6px ${G.light}`}}/>
-          <span style={{fontSize:11,color:G.muted,fontWeight:600}}>{CONFIG.company.name} · Demo dataset (in-memory){lastSync?` · ${lastSync.toLocaleTimeString()}`:""}</span>
+          <span style={{fontSize:11,color:G.muted,fontWeight:600}}>{CONFIG.company.name} · {CONFIG.tenant?"Your workspace":"Demo dataset (in-memory)"}{lastSync?` · ${lastSync.toLocaleTimeString()}`:""}</span>
         </div>
         <div style={{display:"flex",gap:6}}>
-          <Btn sm v="ghost" onClick={resetDemo}>↺ Reset demo data</Btn>
+          {!CONFIG.tenant&&<Btn sm v="ghost" onClick={resetDemo}>↺ Reset demo data</Btn>}
           <Btn sm v="secondary" onClick={()=>loadData(true)}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
         </div>
       </div>
@@ -3082,8 +3083,8 @@ function CrmApp({ user, onLogout, vertical }) {
               <div style={{fontSize:8,color:"rgba(255,255,255,0.28)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{user.email}</div>
             </div>
           </div>
-          <div style={{fontSize:9,color:"rgba(255,255,255,0.4)",marginBottom:6,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>🏢 {CONFIG.company.name}</div>
-          <button onClick={onLogout} style={{width:"100%",background:"rgba(255,255,255,0.08)",border:"none",borderRadius:6,padding:"7px 8px",color:"rgba(255,255,255,0.6)",fontSize:10,fontWeight:700,cursor:"pointer",textAlign:"center"}}>⇄ Switch Business Type</button>
+          <div style={{fontSize:9,color:"rgba(255,255,255,0.4)",marginBottom:6,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>🏢 {CONFIG.company.name}{CONFIG.tenant?.status==="trial"&&CONFIG.tenant.daysLeft!=null?` · trial ${CONFIG.tenant.daysLeft>0?CONFIG.tenant.daysLeft+"d left":"ended"}`:""}</div>
+          <button onClick={onLogout} style={{width:"100%",background:"rgba(255,255,255,0.08)",border:"none",borderRadius:6,padding:"7px 8px",color:"rgba(255,255,255,0.6)",fontSize:10,fontWeight:700,cursor:"pointer",textAlign:"center"}}>{CONFIG.tenant?"⎋ Sign out":"⇄ Switch Business Type"}</button>
         </div>
       </div>
 

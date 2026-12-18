@@ -311,3 +311,15 @@ export function buildSeed(profile) {
 
   return db;
 }
+
+// A real customer's workspace: same structure and reference tables as the sample data, but none of
+// the fictional business records. `owner` ({ name, email }) becomes the first user.
+const KEEP_TABLES = new Set(["fx_rates", "fx_history", "app_settings"]);
+export function buildBlank(profile, owner) {
+  const db = buildSeed(profile);
+  for (const k of Object.keys(db)) if (Array.isArray(db[k]) && !KEEP_TABLES.has(k)) db[k] = [];
+  const email = owner?.email || "";
+  db.users = owner ? [{ id: "U-1", name: owner.name || email, email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }] : [];
+  db.app_settings = db.app_settings.map(s => (s.key === "email_notification_recipients" ? { ...s, value: JSON.stringify(email ? [email] : []) } : s));
+  return db;
+}
