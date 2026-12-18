@@ -127,6 +127,9 @@ export async function createLocalBackend() {
       write(K.invites, [...read(K.invites, []).filter(i => !(i.tenant_id === mem.tenant_id && norm(i.email) === em && !i.accepted_at)), inv]);
       return { id: inv.id, email: em, role, token: inv.token, expires_at: inv.expires_at };
     },
+    // Demo mode cannot send email: the invite is created and the link is shared by hand.
+    async inviteAndSend(email, role) { return { invite: await this.createInvite(email, role), emailed: false, error: "Demo mode: no email is sent. Share the invite link instead." }; },
+    async resendInvite() { throw new Error("Demo mode: no email is sent. Share the invite link instead."); },
     async revokeInvite(id) {
       const { mem } = myMembership(); const inv = read(K.invites, []).find(i => i.id === id && !i.accepted_at);
       if (!inv || inv.tenant_id !== mem.tenant_id || (mem.role !== "owner" && mem.role !== "admin")) throw new Error("not authorized");

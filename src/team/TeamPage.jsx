@@ -25,8 +25,9 @@ export default function TeamPage({ ctx }) {
   const act = async (fn, ok) => { try { await fn(); if (ok) ctx.notify(ok); await load(); } catch (e) { ctx.notify(e.message, "err"); } };
   const invite = async e => {
     e.preventDefault(); setBusy(true); setFresh(null);
-    try { setFresh(await backend.createInvite(email, role)); setEmail(""); await load(); } catch (x) { ctx.notify(x.message, "err"); } finally { setBusy(false); }
+    try { const r = await backend.inviteAndSend(email, role); setFresh({ ...r.invite, emailed: r.emailed, mailError: r.error }); setEmail(""); await load(); } catch (x) { ctx.notify(x.message, "err"); } finally { setBusy(false); }
   };
+  const resend = async i => { try { const r = await backend.resendInvite(i.id); ctx.notify(r.emailed ? `✅ Email sent to ${i.email}` : `Email not sent: ${r.error}`, r.emailed ? "ok" : "err"); await load(); } catch (e) { ctx.notify(e.message, "err"); } };
   const copy = async link => { try { await navigator.clipboard.writeText(link); ctx.notify("✅ Invite link copied"); } catch { window.prompt("Copy this invite link:", link); } };
   const msg = (inv, company) => `You have been invited to join ${company} on TradeDesk ERP as ${inv.role}. Open this link to create your login (it works once, for ${inv.email}): ${inviteLink(inv.token)}`;
 
@@ -50,9 +51,10 @@ export default function TeamPage({ ctx }) {
             <Sel label="Role" value={role} onChange={e => setRole(e.target.value)} style={{ width: 170 }}>{ASSIGNABLE.filter(r => isOwner || r !== "admin").map(r => <option key={r} value={r}>{ROLES[r].label}</option>)}</Sel>
             <Btn disabled={busy || !email}>{busy ? "Creating…" : "Create invite link"}</Btn>
           </div>
-          <div style={{ fontSize: 10, color: G.muted, marginTop: 8 }}>{ROLES[role]?.desc}. Admins can invite, remove and change the role of non-admins; only the owner can add or change admins. Emails are not sent automatically yet: you share the link yourself.</div>
+          <div style={{ fontSize: 10, color: G.muted, marginTop: 8 }}>{ROLES[role]?.desc}. Admins can invite, remove and change the role of non-admins; only the owner can add or change admins. We email the invitation; you can also copy the link and share it yourself.</div>
           {fresh && <div style={{ background: G.pale, border: `1.5px solid ${G.border}`, borderRadius: 10, padding: 12, marginTop: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Invite ready for {fresh.email} ({fresh.role})</div>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Invite ready for {fresh.email} ({ROLES[fresh.role]?.label || fresh.role})</div>
+            <div role="status" style={{ fontSize: 11, fontWeight: 700, marginBottom: 8, color: fresh.emailed ? G.mid : G.amber }}>{fresh.emailed ? `✓ Email sent to ${fresh.email}` : `Email not sent: ${fresh.mailError || "unknown reason"}`}</div>
             <input readOnly value={inviteLink(fresh.token)} onFocus={e => e.target.select()} style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${G.border}`, borderRadius: 8, padding: "8px 10px", fontSize: 12, background: G.white }} />
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
               <Btn sm type="button" onClick={() => copy(inviteLink(fresh.token))}><span style={{ display: "inline-flex", gap: 5, alignItems: "center" }}><Copy size={12} /> Copy link</span></Btn>
@@ -79,9 +81,9 @@ export default function TeamPage({ ctx }) {
       </Card>
 
       {canManage && team.invites.length > 0 && <Card title={`Pending invites (${team.invites.length})`} color={G.amber}>
-        <TblWrap compact heads={["Email", "Role", "Expires", ""]} rows={team.invites.map(i => [
-          <b style={{ fontSize: 12 }}>{i.email}</b>, <RolePill r={i.role} />, <span style={{ fontSize: 10, color: G.muted }}>{String(i.expires_at).slice(0, 10)}</span>,
-          <div style={{ display: "flex", gap: 6 }}><Btn sm v="secondary" onClick={() => copy(inviteLink(i.token))}>Copy link</Btn><Btn sm v="danger" onClick={() => act(() => backend.revokeInvite(i.id), "Invite cancelled")}>Cancel</Btn></div>,
+        <TblWrap compact heads={["Email", "Role", "Emailed", "Expires", ""]} rows={team.invites.map(i => [
+          <b style={{ fontSize: 12 }}>{i.email}</b>, <RolePill r={i.role} />, <span style={{ fontSize: 10, color: i.emailed_at ? G.mid : G.muted }}>{i.emailed_at ? ago(i.emailed_at) : "not emailed"}</span>, <span style={{ fontSize: 10, color: G.muted }}>{String(i.expires_at).slice(0, 10)}</span>,
+          <div style={{ display: "flex", gap: 6 }}><Btn sm v="secondary" onClick={() => resend(i)}>{i.emailed_at ? "Resend email" : "Send email"}</Btn><Btn sm v="secondary" onClick={() => copy(inviteLink(i.token))}>Copy link</Btn><Btn sm v="danger" onClick={() => act(() => backend.revokeInvite(i.id), "Invite cancelled")}>Cancel</Btn></div>,
         ])} />
       </Card>}
       <Card title="What each role can open" color={G.purple}>

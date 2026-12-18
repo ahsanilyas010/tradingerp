@@ -33,12 +33,21 @@ Customers register at `#register` and each gets a private workspace (their own b
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, in the SQL editor (in that order).
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, in the SQL editor (in that order).
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
 
-Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. Emails are not sent automatically yet: share the link by WhatsApp, email or copy. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
+Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. The invitation is emailed when email delivery is set up (below); otherwise, or if an email fails, the link can be copied or sent by WhatsApp. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
+
+Emailing invites (optional, but recommended): the email is sent by the `send-invite` edge function, which keeps your email-provider key on the server. It uses [Resend](https://resend.com); add and verify your sending domain there, then:
+
+```bash
+supabase functions deploy send-invite
+supabase secrets set RESEND_API_KEY=re_xxx FROM_EMAIL=invites@yourdomain.com APP_URL=https://your-app.vercel.app
+```
+
+`APP_URL` is the address the invite link points to (https, or `http://localhost` for development); it is never taken from the browser. Without the function or the secrets the invite is still created and the Team screen tells you to share the link yourself. The database limits sending to 1 email per address per minute, 3 per address per day and 20 per workspace per hour (`004_invite_email.sql`). Demo mode never sends email.
 
 Roles decide which screens a person can open (defined in `src/lib/access.js`, shown as a table on the Team screen):
 

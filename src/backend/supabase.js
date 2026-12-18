@@ -1,9 +1,21 @@
 // Supabase backend. All isolation is enforced in the database (row-level security), not here.
-export async function createSupabaseBackend(url, anonKey) {
-  const { createClient } = await import("@supabase/supabase-js");
+export async function createSupabaseBackend(url, anonKey, clientFactory) {
+  const createClient = clientFactory || (await import("@supabase/supabase-js")).createClient;
   const sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
   const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
   const friendly = e => { const m = String(e?.message || e); return /invalid login credentials/i.test(m) ? "Wrong email or password." : /email not confirmed/i.test(m) ? "Please confirm your email first. Check your inbox for the link." : /already registered/i.test(m) ? "An account with this email already exists. Sign in instead." : /database error saving new user/i.test(m) ? "We could not create the account. If you were invited, the invitation may have expired or been sent to a different email address." : /rate limit/i.test(m) ? "Too many attempts. Please wait a minute and try again." : m; };
+  const NO_EMAIL = "Email delivery is not set up on the server yet. Share the invite link instead.";
+  // Calls the edge function as the signed-in user. { missing: true } means it is not deployed or unreachable.
+  const callSendInvite = async body => {
+    const { data, error } = await sb.functions.invoke("send-invite", { body });
+    if (!error) return data;
+    if (error.name === "FunctionsHttpError") {
+      let payload = null; try { payload = await error.context.clone().json(); } catch { /* not JSON */ }
+      if (error.context.status === 404 && (payload?.code === "NOT_FOUND" || !payload?.error)) return { missing: true };
+      throw new Error(payload?.error || `Could not send the invitation (${error.context.status}).`);
+    }
+    return { missing: true };                       // relay or network error
+  };
   return {
     mode: "supabase",
     async getWorkspace() {
@@ -39,6 +51,18 @@ export async function createSupabaseBackend(url, anonKey) {
     async acceptInvite(token) { await rpc("accept_invite", { p_token: token }); },
     async listTeam() { return rpc("list_team"); },
     async createInvite(email, role) { return rpc("create_invite", { p_email: email, p_role: role }); },
+    // Create an invite and email it through the send-invite edge function. If that function is not deployed the
+    // invite is still created and the person is told to share the link by hand. Returns { invite, emailed, error }.
+    async inviteAndSend(email, role) {
+      const r = await callSendInvite({ email, role });
+      if (!r.missing) return { invite: r.invite, emailed: !!r.emailed, error: r.error || null };
+      return { invite: await rpc("create_invite", { p_email: email, p_role: role }), emailed: false, error: NO_EMAIL };
+    },
+    async resendInvite(id) {
+      const r = await callSendInvite({ invite_id: id });
+      if (r.missing) throw new Error(NO_EMAIL);
+      return { invite: r.invite, emailed: !!r.emailed, error: r.error || null };
+    },
     async revokeInvite(id) { await rpc("revoke_invite", { p_id: id }); },
     async removeMember(userId) { await rpc("remove_member", { p_user: userId }); },
     async setMemberRole(userId, role) { await rpc("set_member_role", { p_user: userId, p_role: role }); },
