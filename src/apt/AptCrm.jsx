@@ -788,7 +788,7 @@ function CrmApp({ user, onLogout, vertical }) {
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         {QUICK_ACTIONS.map(a=><motion.button key={a.label} whileHover={{y:-2,scale:1.02}} whileTap={{scale:0.97}} onClick={a.run} style={{display:"inline-flex",alignItems:"center",gap:8,background:G.card,border:`1.5px solid ${G.border}`,borderRadius:12,padding:"9px 14px",fontSize:12,fontWeight:700,color:G.ink,cursor:"pointer",boxShadow:"0 2px 10px rgba(15,23,42,0.06)"}}><span style={{width:26,height:26,borderRadius:8,background:`${a.color}1A`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}><a.icon size={14} color={a.color}/></span>{a.label}</motion.button>)}
       </div>
-      {vertical.DashboardExtra&&(showFin||canDo(role,"purchasing"))&&<vertical.DashboardExtra ctx={ctx}/>}
+      {vertical.DashboardExtra&&(showFin||(canDo(role,"purchasing")&&vertical.key!=="exporter"))&&<vertical.DashboardExtra ctx={ctx}/>}
       {canDo(role,"stock")&&lowStock.length>0&&<div onClick={()=>setTab("inventory")} style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:700,color:G.amber,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
         <span>⚠️ {lowStock.length} product{lowStock.length>1?"s":""} at/below minimum stock — {lowStock.filter(p=>p.stock===0).length} out of stock</span>
         <span style={{fontSize:11,textDecoration:"underline"}}>View inventory →</span>
@@ -1100,11 +1100,11 @@ function CrmApp({ user, onLogout, vertical }) {
     <div>
       <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12,gap:8}}>
         <Btn sm onClick={()=>setModal({t:"newPurchase"})}>+ New Purchase</Btn>
-        <Btn sm v="secondary" onClick={()=>setModal({t:"vendorPayment"})}>💳 AP Payment</Btn>
-        <Btn sm v="secondary" onClick={()=>exportCsv("purchases.csv",purchases,[["id","PO ID"],["date","Date"],["vendor","Vendor"],["total","Total"],["paid","Paid"],["notes","Notes"]])}>⬇ Export</Btn>
+        {showFin&&<Btn sm v="secondary" onClick={()=>setModal({t:"vendorPayment"})}>💳 AP Payment</Btn>}
+        <Btn sm v="secondary" onClick={()=>exportCsv("purchases.csv",purchases,[["id","PO ID"],["date","Date"],["vendor","Vendor"],["total","Total"],...(showFin?[["paid","Paid"]]:[]),["notes","Notes"]])}>⬇ Export</Btn>
       </div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:12}}>
-        {[{l:"Total Purchases",v:fmt(totalPurchases),c:G.dark},{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+r.balance,0)),c:G.red},{l:"POs Raised",v:purchases.length,c:G.mid}].map(s=>(
+      <div style={{display:"grid",gridTemplateColumns:`repeat(${showFin?3:2},1fr)`,gap:10,marginBottom:12}}>
+        {[{l:"Total Purchases",v:fmt(totalPurchases),c:G.dark},...(showFin?[{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+r.balance,0)),c:G.red}]:[]),{l:"POs Raised",v:purchases.length,c:G.mid}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:9,padding:"11px 14px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:16,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1112,14 +1112,14 @@ function CrmApp({ user, onLogout, vertical }) {
         ))}
       </div>
       <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-        <TblWrap compact heads={["PO ID","Date","Vendor","Total","Paid","Balance","Notes"]}
+        <TblWrap compact heads={["PO ID","Date","Vendor","Total",...(showFin?["Paid","Balance"]:[]),"Notes"]}
           rows={purchases.map(p=>[
             <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.id}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.date}</span>,
             <span style={{fontWeight:600,fontSize:11}}>{p.vendor}</span>,
             <span style={{fontWeight:700,fontSize:11}}>{fmt(p.total)}</span>,
-            <span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(p.paid)}</span>,
-            <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{fmt(p.total-p.paid)}</span>,
+            ...(showFin?[<span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(p.paid)}</span>,
+            <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{fmt(p.total-p.paid)}</span>]:[]),
             <span style={{fontSize:10,color:G.muted}}>{p.notes}</span>,
           ])}
         />
@@ -1340,14 +1340,14 @@ function CrmApp({ user, onLogout, vertical }) {
             </div>
             <div style={{fontSize:10,color:G.muted,marginBottom:2}}>{v.id} · {v.category}</div>
             <div style={{fontSize:10,color:G.muted,marginBottom:10}}>{v.contact} · {v.phone}</div>
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:7}}>
+            {showFin&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:7}}>
               {[{l:"Ordered",v:fmt(apRow.totalOrdered||0)},{l:"Paid",v:fmt(apRow.totalPaid||0)},{l:"AP Due",v:fmt(apRow.balance||0),red:(apRow.balance||0)>0}].map(s=>(
                 <div key={s.l} style={{background:G.pale,borderRadius:6,padding:"7px 5px",textAlign:"center"}}>
                   <div style={{fontSize:10,fontWeight:700,color:s.red?(apRow.balance||0)>0?G.red:G.dark:G.dark,lineHeight:1.2}}>{s.v}</div>
                   <div style={{fontSize:8,color:G.muted,marginTop:1}}>{s.l}</div>
                 </div>
               ))}
-            </div>
+            </div>}
           </div>
         );})}
       </div>

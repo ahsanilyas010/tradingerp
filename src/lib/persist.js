@@ -1,7 +1,8 @@
 // Saves a tenant's workspace (the whole in-memory database + company settings) to the backend, shortly
 // after every change and when the tab is hidden. Every save names the version it was made from; if a
 // colleague saved in the meantime the backend refuses it (a conflict) and saving stops, so one person
-// can never silently overwrite another. Status: pending | saving | saved | error | conflict | stale.
+// can never silently overwrite another. Status: pending | saving | saved | error | stale (newer data exists, nothing
+// lost yet) | conflict (a save was refused) | dropped (an edit was made while blocked, so it will not be saved).
 import { exportDb, onDbChange } from "../data/mockApi.js";
 import { CONFIG, onConfigChange } from "./config.js";
 
@@ -18,7 +19,8 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else { dirty = true; onStatus("error", e.message); } });
     await saving; saving = null;
   };
-  const schedule = () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
+  // Once saving is blocked (a colleague saved newer data) an edit cannot be kept: say so, do not drop it silently.
+  const schedule = () => { if (readOnly) return; if (blocked) { onStatus("dropped"); return; } dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
   const hidden = () => { if (document.visibilityState === "hidden") { clearTimeout(timer); run(); } };
   // Notice a colleague's newer save while this person has nothing waiting to be saved.
   const watch = poll ? setInterval(async () => {

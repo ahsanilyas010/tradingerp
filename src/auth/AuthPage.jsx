@@ -29,6 +29,7 @@ export const Shell = ({ backend, onHome, children }) => (
       <button onClick={onHome} style={{ ...link, color: "#fff", opacity: 0.8, display: "inline-flex", alignItems: "center", gap: 6 }}><ArrowLeft size={15} /> Back to home</button>
       <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 800 }}><span style={{ width: 28, height: 28, borderRadius: 8, background: "linear-gradient(135deg,#22D3EE,#6366F1)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><Boxes size={16} /></span>TradeDesk ERP</div>
     </div>
+    {backend.mode === "unconfigured" && <div role="alert" style={{ ...card, padding: "11px 14px", marginBottom: 14, background: "rgba(248,113,113,0.12)", border: "1px solid rgba(248,113,113,0.4)", fontSize: 12, color: "#FECACA", lineHeight: 1.55 }}><b>Accounts are not available yet.</b> This site has not been connected to its database, so sign-in and sign-up are switched off. If you run this site, see the README (Supabase setup).</div>}
     {backend.mode === "local" && <div style={{ ...card, padding: "11px 14px", marginBottom: 14, background: "rgba(250,204,21,0.1)", border: "1px solid rgba(250,204,21,0.35)", fontSize: 12, color: "#FDE68A", lineHeight: 1.55 }}><b>Demo mode.</b> No server is connected, so accounts and data stay in this browser only and are not secure. Founder dashboard login: <b>{LOCAL_FOUNDER.email}</b> / <b>{LOCAL_FOUNDER.password}</b></div>}
     {children}
   </div>

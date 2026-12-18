@@ -120,7 +120,7 @@ export async function createLocalBackend() {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) throw new Error("Enter a valid email address.");
       if (!ROLE_IDS.includes(role)) throw new Error("Choose a role.");
       if (role === "admin" && mem.role !== "owner") throw new Error("Only the owner can invite an admin.");
-      if (read(K.members, []).some(m => norm(m.email) === em)) throw new Error("That email already belongs to a workspace.");
+      if (read(K.members, []).some(m => m.tenant_id === mem.tenant_id && norm(m.email) === em)) throw new Error("That person is already in your team.");   // only your own team: never reveal accounts elsewhere
       const open = read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date());
       if (read(K.members, []).filter(m => m.tenant_id === mem.tenant_id).length + open.length >= 25) throw new Error("Team size limit reached.");
       const inv = { id: uid(), tenant_id: mem.tenant_id, email: em, role, token: (uid() + uid()).replace(/-/g, ""), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * DAY).toISOString(), accepted_at: null };

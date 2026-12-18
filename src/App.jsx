@@ -76,12 +76,19 @@ function TenantApp({ backend, ws, onSignOut }) {
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
-  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], stale: ["Updated by a colleague. Click to refresh", "#E07B00"] }[save.s];
-  const ro = isReadOnly(ws.role) && save.s !== "stale" && save.s !== "conflict";
-  const onChip = () => (save.s === "conflict" || save.s === "stale" ? window.location.reload() : persist.current?.save());
+  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], dropped: ["Not saved. Click to reload", "#DC2626"], stale: ["Updated by a colleague. Reload now: edits made from here are not saved", "#E07B00"] }[save.s];
+  const ro = isReadOnly(ws.role) && save.s !== "stale";
+  const blockedUi = save.s === "conflict" || save.s === "dropped";
+  const onChip = () => (save.s === "conflict" || save.s === "stale" || save.s === "dropped" ? window.location.reload() : persist.current?.save());
   return <>
+    {blockedUi && !isReadOnly(ws.role) && <div role="alertdialog" aria-modal="true" aria-labelledby="td-conflict-title" style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: "#fff", borderRadius: 16, maxWidth: 440, padding: 26, textAlign: "center", boxShadow: "0 24px 80px rgba(0,0,0,0.4)", fontFamily: "'DM Sans',system-ui,sans-serif" }}>
+        <h2 id="td-conflict-title" style={{ margin: "0 0 8px", fontSize: 20 }}>Your last change was not saved</h2>
+        <p style={{ margin: "0 0 18px", fontSize: 14, lineHeight: 1.6, color: "#475569" }}>A colleague saved newer data to this workspace, and saving here would overwrite theirs. Reload to get the latest, then repeat your last change.</p>
+        <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
+      </div></div>}
     <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
-    <button onClick={onChip} title={save.s === "conflict" || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
+    <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
 
@@ -92,6 +99,8 @@ export default function App() {
   const [joinToken, setJoinToken] = useState(readToken);
   const [recovery, setRecovery] = useState(false);
   const [bootErr, setBootErr] = useState("");
+  const [loadErr, setLoadErr] = useState("");      // last workspace refresh failed (we keep what we have and retry)
+  const retry = useRef(null);
 
   const go = useCallback(h => {
     if (h) window.location.hash = h; else history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -99,7 +108,14 @@ export default function App() {
   }, []);
   useEffect(() => { const on = () => { setRoute(readHash()); setJoinToken(readToken()); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
 
-  const refresh = useCallback(async b => { try { setWs(await b.getWorkspace()); } catch (e) { setBootErr(e.message); setWs(null); } }, []);
+  // Only a successful answer changes who is signed in. A failed refresh (network blip, server error) keeps the
+  // current workspace on screen, shows a small notice and tries again, instead of treating it as "signed out".
+  const refresh = useCallback(async function again(b) {
+    clearTimeout(retry.current);
+    try { setWs(await b.getWorkspace()); setLoadErr(""); }
+    catch (e) { setLoadErr(e.message || "connection problem"); retry.current = setTimeout(() => again(b), 8000); }
+  }, []);
+  useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
     let off = () => {}, dead = false;
     getBackend().then(b => {
@@ -113,6 +129,7 @@ export default function App() {
   const signOut = useCallback(async () => { await backend.signOut(); setWs(null); go(""); }, [backend, go]);
 
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
+  if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn>}>{loadErr}</Notice>;
   if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
   const joinDone = async () => { await refresh(backend); go(""); };
   if (route === "join" && joinToken) return <JoinPage key={joinToken} backend={backend} token={joinToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;
@@ -126,7 +143,7 @@ export default function App() {
       const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
       return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => go("founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
     }
-    return <TenantApp key={t.id} backend={backend} ws={ws} onSignOut={signOut} />;
+    return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} onSignOut={signOut} /></>;
   }
 
   if (route === "login" || route === "register" || route === "founder") return <AuthPage backend={backend} mode={route === "register" ? "register" : route === "forgot" ? "forgot" : "login"} forFounder={route === "founder"} onMode={m => go(m === "forgot" ? "login" : m)} onHome={() => go("")} />;
