@@ -12,6 +12,8 @@ export const THEMES = {
   services:     { dark: "#0F766E", sidebar: "#042F2E", sidebar2: "#115E59", accent: "#2DD4BF", pale: "#F0FDFA", border: "#99F6E4", bg: "#F2FBFA", glow: "#5EEAD4" },
   manufacturing:{ dark: "#B91C1C", sidebar: "#450A0A", sidebar2: "#991B1B", accent: "#FB923C", pale: "#FEF2F2", border: "#FECACA", bg: "#FFF6F6", glow: "#F87171" },
   automotive:   { dark: "#1E3A8A", sidebar: "#0F172A", sidebar2: "#1E293B", accent: "#FACC15", pale: "#EEF2FF", border: "#C7D2FE", bg: "#F5F7FF", glow: "#FDE047" },
+  founder:      { dark: "#312E81", sidebar: "#0F0B2E", sidebar2: "#3730A3", accent: "#A78BFA", pale: "#EEF2FF", border: "#C7D2FE", bg: "#F6F7FF", glow: "#818CF8" },
+  exporter:     { dark: "#BE185D", sidebar: "#3B0A24", sidebar2: "#831843", accent: "#FBBF24", pale: "#FDF2F8", border: "#FBCFE8", bg: "#FFF8FB", glow: "#F472B6" },
 };
 
 export function applyTheme(key) {

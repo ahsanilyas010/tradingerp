@@ -14,6 +14,9 @@ export function initDb(profileKey) {
   DB._profile = profileKey;
   return DB;
 }
+// Tenant persistence: the whole in-memory database can be saved and restored as one JSON snapshot.
+export function exportDb() { return DB ? JSON.parse(JSON.stringify(DB)) : null; }
+export function loadDb(db, profileKey) { DB = JSON.parse(JSON.stringify(db)); DB._profile = profileKey; return DB; }
 export function getDb() { if (!DB) initDb("distribution"); return DB; }
 export function setCurrentUser(u) { CURRENT_USER = u; }
 export function onDbChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }

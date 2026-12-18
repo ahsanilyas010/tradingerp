@@ -1,6 +1,6 @@
 # TradeDesk ERP — interactive demo
 
-A complete business-management system demo for six kinds of trading businesses, built with Vite + React 18.
+A complete business-management system demo for eight kinds of trading businesses, built with Vite + React 18.
 Everything runs in the browser with fictional sample data: **no backend, no environment variables, no sign-in**.
 
 ## Editions
@@ -13,11 +13,61 @@ Everything runs in the browser with fictional sample data: **no backend, no envi
 | Wholesale | Karachi Wholesale Traders | Quotations → sales orders → invoices, price lists, credit control |
 | Services | Zenith Business Services | Projects & jobs, timesheets with time billing, retainers, staff utilisation |
 | Manufacturing | Pak Precision Plastics | Bills of material, production orders, raw materials (MRP), work centres |
+| Auto Parts | Indus Auto Parts Industries | Lot traceability, quality (PPM, defect Pareto), customer complaints, tooling & dies |
+| Exporter | Java Indus Trade Link | Indonesia → Pakistan: vendor invoices & advances in Rupiah, freight companies with per-kg rate cards, consignments, local delivery rates, landed cost per unit, IDR ⇄ PKR converter |
 
 Every edition shares the same finance core (ported from the APT CRM): customers & vendors, invoices with printable PDF,
 payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Treasury (bank & cash, cheques, cash-flow
 forecast, general ledger with trial balance and balance sheet, sales tax) and Administration (alerts, users & roles,
 audit log, settings).
+
+## Accounts, tenants and the founder dashboard
+
+Customers register at `#register` and each gets a private workspace (their own business type and their own data). You, the founder, get a dashboard at `#founder` listing every customer: plan, status, trial days left, users, invoices, last activity, sign-ups per week, needs-attention list, and controls to suspend, change plan, extend a trial and keep private notes.
+
+| Mode | When | Notes |
+|---|---|---|
+| **Supabase** | `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set | Real multi-tenant database with row-level security. This is the one to sell. |
+| **Local demo** | `npm run dev`, or a production build made with `VITE_DEMO_MODE=1` | Accounts live in this browser only and are **not secure**. Founder login is shown on the sign-in page. For trying the flow. |
+| **Not set up** | a production build with neither | The landing page and public sample-data demo work; sign-in and sign-up say accounts are not available. A forgotten setting can never quietly store customers' details in their own browser. |
+
+If you already deploy previews (for example on Vercel) without Supabase settings, their sign-in pages now show "Accounts are not available yet"; set `VITE_DEMO_MODE=1` on that environment if you want the local demo accounts there.
+
+Set up Supabase:
+
+1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, in the SQL editor (in that order).
+3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
+4. Register in the app with your own email, then in the SQL editor make yourself the founder:
+   `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
+
+Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. The invitation is emailed when email delivery is set up (below); otherwise, or if an email fails, the link can be copied or sent by WhatsApp. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
+
+Emailing invites (optional, but recommended): the email is sent by the `send-invite` edge function, which keeps your email-provider key on the server. It uses [Resend](https://resend.com); add and verify your sending domain there, then:
+
+```bash
+supabase functions deploy send-invite
+supabase secrets set RESEND_API_KEY=re_xxx FROM_EMAIL=invites@yourdomain.com APP_URL=https://your-app.vercel.app
+```
+
+`APP_URL` is the address the invite link points to (https, or `http://localhost` for development); it is never taken from the browser. Without the function or the secrets the invite is still created and the Team screen tells you to share the link yourself. The database limits sending to 1 email per address per minute, 3 per address per day and 20 per workspace per hour (`004_invite_email.sql`). Demo mode never sends email.
+
+Roles decide which screens a person can open (defined in `src/lib/access.js`, shown as a table on the Team screen):
+
+| Role | Opens |
+|---|---|
+| Owner, Admin | everything; admins also manage the team |
+| Staff | sales, purchasing, stock, reports (no finance, vendor payments or settings) |
+| Accounts | sales, purchasing, finance, reports (no stock or settings) |
+| Sales | customers, invoices, payments and the sales screens only |
+| Store keeper | inventory, production, purchasing (no payments or amounts owed) |
+| Viewer | dashboard, reports and the team list, read-only (never saves) |
+
+Menu items, quick actions, search results, alerts and the dashboard's financial figures all follow the role, and a screen that is not categorised is closed to everyone except owner and admin. **This is screen access, not a data wall:** every login in a workspace can technically load that business's data, so only invite people you trust with it. A role change applies the next time that person signs in.
+
+Several people can use one workspace, but the data is a single snapshot, so every save carries the version it started from. If a colleague saved first, the database refuses the late save and the app shows a blocking "Your last change was not saved" dialog with a Reload button instead of silently overwriting; an idle tab is told when a colleague has saved newer data, and an edit made after that warning raises the same dialog. Two people editing at the same moment will therefore sometimes have to reload and redo an edit. True simultaneous editing needs per-record tables, which is the next architectural step.
+
+How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one workspace per login, concurrent edits are detected but not merged (see above), and the snapshot approach suits thousands of records per tenant, not millions. Plan prices used for the revenue estimate are placeholders in `src/founder/Founder.jsx`.
 
 ## Run locally
 
@@ -36,11 +86,18 @@ src/
   apt/AptCrm.jsx          finance core + Rider Hub (ported from APT CRM v3.1)
   data/profiles.js        per-edition vocabulary, company profile, catalogues
   data/seed.js            deterministic dummy-data generator
+  data/seedExporter.js    Exporter edition sample data (Rupiah invoices, rate cards, consignments)
+  backend/                Supabase backend + local demo backend (same interface)
+  auth/AuthPage.jsx       sign in, register, reset password
+  founder/Founder.jsx     founder dashboard
+  lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/config.js           runtime settings (company, currency, tax)
   lib/invoiceDoc.js       in-browser invoice / printable documents
+  lib/exportCalc.js       Exporter edition rules: FX, freight slabs, local delivery, landed cost
   verticals/shared.jsx    Treasury + Administration modules
   verticals/*.jsx         edition-specific modules
+  verticals/exporter/     Exporter edition screens
 ```
 
-All data is fictional and resets on reload.
+In the public demo, all data is fictional and resets on reload. Signed-in workspaces are saved.
