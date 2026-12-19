@@ -8,15 +8,22 @@ import { CONFIG, onConfigChange } from "./config.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate } });
 
+const PERMANENT = /not authorized|read-only|not open for writing|permission denied|row-level security/i;
+
 export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, readOnly = false } = {}) {
-  let timer = null, dirty = false, saving = null, stopped = false, blocked = false, version = version0 || 0;
+  let tries = 0, timer = null, dirty = false, saving = null, stopped = false, blocked = false, version = version0 || 0;
   const run = async () => {
     if (stopped || blocked || !dirty) return;
     if (saving) { await saving; return run(); }
     dirty = false; onStatus("saving");
     saving = backend.saveSnapshot(tenantId, makeSnapshot(), version)
-      .then(v => { version = v; onStatus("saved"); })
-      .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else { dirty = true; onStatus("error", e.message); clearTimeout(timer); timer = setTimeout(run, 5000); } });
+      .then(v => { version = v; tries = 0; onStatus("saved"); })
+      .catch(e => { if (e.conflict) { blocked = true; onStatus("conflict"); } else {
+        dirty = true; onStatus("error", e.message);
+        // Retry temporary failures (network, server) after 5s, 10s, 20s, 40s, then stop. Do not retry a refusal: the person
+        // was removed, became a Viewer, or the workspace is closed, and asking again every few seconds cannot help.
+        if (!PERMANENT.test(String(e.message)) && tries < 4) { clearTimeout(timer); timer = setTimeout(run, 5000 * 2 ** tries++); }
+      } });
     await saving; saving = null;
   };
   // Once saving is blocked (a colleague saved newer data) an edit cannot be kept: say so, do not drop it silently.
