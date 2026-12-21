@@ -35,16 +35,26 @@ export const ConsignmentsPage = ({ ctx }) => {
     try {
       const c = (await sbPost("list", { table: "consignments" }))?.find?.(x => x.id === c0.id) || c0;   // the latest stage, not the one on screen
       const next = nextStage(c); if (!next) return;
+      const lines = (c.lines || []).map(l => ({ ...l }));
       // Receive the stock first, line by line, and only mark the consignment Delivered if every line went in.
       if (next === "Delivered") {
         const known = new Set(((await sbPost("list", { table: "products" })) || []).map(p => p.id));
-        const missing = (c.lines || []).filter(l => !known.has(l.product_id)).map(l => l.product_name || l.product_id);
+        const missing = lines.filter(l => !l.received && !known.has(l.product_id)).map(l => l.product_name || l.product_id);
         if (missing.length) return ctx.notify(`Not marked delivered: ${missing.join(", ")} no longer exist in Products. Nothing was received into stock.`, "err");
+        // Each line that goes into stock is flagged `received` and saved straight away, so if a later line fails the
+        // next click only receives the lines that are still missing and nothing is counted twice.
         const failed = [];
-        for (const l of c.lines || []) { try { await sbPost("adjust_stock", { pid: l.product_id, delta: Number(l.qty) }); } catch { failed.push(l.product_name || l.product_id); } }
-        if (failed.length) { await ctx.loadData(true); return ctx.notify(`Not marked delivered: stock could not be updated for ${failed.join(", ")}. Fix it and check the stock of the lines before it.`, "err"); }
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].received) continue;
+          try {
+            await sbPost("adjust_stock", { pid: lines[i].product_id, delta: Number(lines[i].qty) });
+            lines[i] = { ...lines[i], received: true };
+            await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines } });
+          } catch { failed.push(lines[i].product_name || lines[i].product_id); break; }
+        }
+        if (failed.length) { await ctx.loadData(true); reload(); return ctx.notify(`Not marked delivered: stock could not be updated for ${failed.join(", ")}. Lines already received are remembered, so click again once it is fixed and nothing is counted twice.`, "err"); }
       }
-      await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, status: next, ...(next === "Delivered" ? { delivered_on: todayStr() } : {}) } });
+      await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines, status: next, ...(next === "Delivered" ? { delivered_on: todayStr() } : {}) } });
       if (next === "Delivered") { await ctx.loadData(true); ctx.notify(`📦 ${c.id} delivered · ${(c.lines || []).length} products received into stock`); celebrate(); }
       else ctx.notify(`✅ ${c.id} → ${next}`);
       reload();

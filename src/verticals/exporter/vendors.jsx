@@ -37,10 +37,15 @@ export async function applyAdvance(adv, inv, amountFc) {
   return booked;
 }
 
-// Money actions run one at a time: a second click (or Enter) while one is still saving is ignored, so a payment or an
-// advance can never be recorded twice from the same screen.
-let inflight = false;
-const guard = async fn => { if (inflight) return; inflight = true; try { return await fn(); } finally { inflight = false; } };
+// Money actions run one at a time per invoice (or per form): a second click while the first is still saving is ignored, so
+// a payment or an advance is never recorded twice, and the person is told why nothing happened. Different invoices are
+// independent.
+const inflight = new Set();
+const guard = async (key, ctx, fn) => {
+  if (inflight.has(key)) return ctx.notify("⏳ Still saving the previous action. One moment.");
+  inflight.add(key);
+  try { return await fn(); } finally { inflight.delete(key); }
+};
 
 // ── Vendor invoices ──
 export const VendorInvoicesPage = ({ ctx }) => {
@@ -100,14 +105,14 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
   const adv = open.find(a => a.id === advId) || open[0];
   const payFc = pay.fc === "" ? inv.balanceFc : Number(pay.fc);
   const payRate = Number(pay.rateK) / 1000;
-  const settle = () => guard(async () => {
+  const settle = () => guard(`inv:${inv.id}`, ctx, async () => {
     if (!(payFc > 0) || payFc > inv.balanceFc + 0.5) return ctx.notify("Enter an amount up to the balance", "err");
     if (!(payRate > 0)) return ctx.notify("Enter the rate paid", "err");
     setBusy(true);
     await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: pay.date, type: "Made", party_id: inv.vendorId, ref_id: inv.id, amount: bookPaymentPkr(invDoc(inv), payFc, inv.paidFc, inv.paidPkr), notes: payFc >= inv.balanceFc - 0.5 ? "Balance settled" : "Part payment", method: pay.method, currency: "IDR", amount_fc: payFc, fx_rate: payRate, kind: "Settlement", bank_ref: pay.bank_ref } });
     await refresh(ctx); ctx.notify(`✅ ${fmtIdr(payFc)} paid against ${inv.id}`); setPay(s => ({ ...s, fc: "" })); setBusy(false);
   });
-  const useAdvance = () => guard(async () => {
+  const useAdvance = () => guard(`inv:${inv.id}`, ctx, async () => {
     if (!adv) return; setBusy(true);
     const used = Math.min(adv.fc, inv.balanceFc);
     await applyAdvance(adv, inv, used); await refresh(ctx); ctx.notify(`✅ Advance ${fmtIdr(used)} applied to ${inv.id}`); setBusy(false);
@@ -163,7 +168,7 @@ const InvoiceForm = ({ ctx, fx, ledger, onClose, onSaved }) => {
   const totalFc = good.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0);
   const row = ledger.find(l => l.vendor.id === f.vendor_id);
   const openFc = row?.openAdvanceFc || 0;
-  const save = () => guard(async () => {
+  const save = () => guard("invoice-form", ctx, async () => {
     if (!f.vendor_id) return ctx.notify("Select the vendor", "err");
     if (!good.length) return ctx.notify("Add at least one line with quantity and unit price", "err");
     if (!(rate > 0)) return ctx.notify("Enter the exchange rate", "err");
@@ -290,7 +295,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
   const unpaid = (row?.invoices || []).filter(i => i.balanceFc > 0);
   const inv = unpaid.find(i => i.id === f.inv_id);
   const rate = Number(f.rateK) / 1000, fc = Number(f.fc);
-  const save = () => guard(async () => {
+  const save = () => guard("advance-form", ctx, async () => {
     if (!f.vendor_id) return ctx.notify("Select the vendor", "err");
     if (!validNum(f.fc) || !(fc > 0)) return ctx.notify("Enter the amount in Rupiah", "err");
     if (!(rate > 0)) return ctx.notify("Enter the rate paid", "err");
@@ -327,7 +332,7 @@ const ApplyForm = ({ ctx, fx, adv, row, onClose }) => {
   const inv = unpaid.find(i => i.id === invId);
   const max = inv ? Math.min(adv.fc, inv.balanceFc) : 0;
   const useFc = amt === "" ? max : Number(amt);
-  const go = () => guard(async () => {
+  const go = () => guard(`inv:${inv?.id}`, ctx, async () => {
     if (!inv) return ctx.notify("Select an invoice", "err");
     if (!(useFc > 0) || useFc > max + 0.5) return ctx.notify(`Enter an amount up to ${fmtIdr(max)}`, "err");
     setBusy(true); await applyAdvance(adv, inv, useFc); await refresh(ctx); ctx.notify(`✅ ${fmtIdr(useFc)} applied to ${inv.id}`); onClose();
