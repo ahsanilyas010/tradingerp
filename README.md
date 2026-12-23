@@ -36,18 +36,20 @@ If you already deploy previews (for example on Vercel) without Supabase settings
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, then `008_auth_mail_and_copies.sql`, then `009_my_settings.sql`, in the SQL editor (in that order).
+2. In the SQL editor run the files in `supabase/standalone` (001 to 007), then those in `supabase/migrations` (008 on), in number order. This is for a project that runs nothing but TradeDesk; for one that also runs other apps, see below.
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
 
 ### Sharing a Supabase project that already runs other apps
 
-The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run migrations 001 to 007 there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role. Use these instead:
+The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run `supabase/standalone` (001 to 007) there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role, so it stops with an error if it finds other apps. Use these instead:
 
 - `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
 - `supabase/migrations/008_auth_mail_and_copies.sql` and `009_my_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
+
+Do not use `supabase db push`, `db pull`, `migration repair` or `migration fetch` with that project. Its migration history belongs to all of its apps, so the CLI reports versions that are missing here; that is expected. `repair` would erase the other apps' history, and `pull` and `fetch` would copy their database design into this public repository. Run each new TradeDesk file on its own instead.
 
 From 008 on, write each migration so that it is safe in the shared project (touch only TradeDesk's own tables and functions), and add anything new to the undo file. If you add an APT CRM table that every signed-in user can read, give it the same `not for tradedesk logins` policy. Logins are shared by all apps in the project, so an email already used in APT CRM or Kamai cannot register again, and the auth settings (email templates, redirect addresses, confirmation) are shared too.
 
