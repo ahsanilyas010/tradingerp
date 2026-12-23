@@ -158,7 +158,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const later = () => { if (formOpen() || drafting()) onStatus("waiting"); clearTimeout(timer); timer = setTimeout(run, Math.max(quiet, 5)); return false; };
   const run = async () => {
     if (stopped || blocked) return;
-    if (busy) { await busy; return run(); }     // a save on its way may still be refused, so wait for its answer
+    if (busy && (saving || dirty)) { await busy; return run(); }     // a save on its way may still be refused, so wait for its answer
     if (!dirty) return;
     let more; busy = attempt().then(m => { more = m; }).finally(() => { busy = null; saving = false; }); await busy;
     if (more) return run();

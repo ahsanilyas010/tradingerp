@@ -21,7 +21,7 @@ const STEPS = new Set(["status", "stage"]);
 // Running totals: both people's additions count.
 const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
-const DERIVED = new Set(["allocations", "stock_out", "stock_in", "last_visit", "updated_at", "created_at"]);
+const DERIVED = new Set(["allocations", "stock_out", "stock_in", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
 // Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.
 const CARDS = new Set(["customers", "vendors", "products", "stores", "profiles", "areas", "app_settings", "fx_rates"]);
 
@@ -58,13 +58,13 @@ function nextFree(rows, key, id) {
   const [, head, digits] = id.match(/^(.*?)(\d+)$/), used = new Set(rows.map(r => r[key]));
   for (let n = BigInt(digits) + 1n; ; n++) { const next = head + String(n).padStart(digits.length, "0"); if (!used.has(next)) return next; }
 }
-const isLink = k => /_ids?$|Ids?$|^pid$|(^|_)ref$/.test(k);
+const isLink = k => /_ids?$|Ids?$|^pid$|^invoiced$|(^|_)ref$/.test(k);
 // Follows records that got another number: the record itself, links to it, and the notes the app writes ("Payment for
 // INV-1000"). What a person typed elsewhere, such as a vendor's own invoice number, stays as it is.
-const isNote = k => k === "notes" || k === "reason";
+const isNote = k => ["notes", "reason", "product_name"].includes(k);
 export function renamed(x, names, key = "id") {
   if (!names.size) return x;
-  if (typeof x === "string") return key === "id" || isLink(key) ? names.get(x) ?? x : isNote(key) ? x.replace(/[A-Za-z]+-[\w/-]*\d/g, w => names.get(w) ?? w) : x;
+  if (typeof x === "string") return key === "id" || isLink(key) ? names.get(x) ?? x : isNote(key) ? x.replace(/[A-Za-z]\w*-[\w/-]*\d/g, w => names.get(w) ?? w) : x;
   if (Array.isArray(x)) return x.map(v => renamed(v, names, key));
   return x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, renamed(v, names, k)])) : x;
 }
@@ -110,7 +110,7 @@ export function rebase(action, params, was, names, { group = false } = {}) {
   const now = recordIn(db, action, params), id = t.gone ? t.id : t.row(params)[t.key];
   if (t.gone) {
     if (!now) return { ...plain, skip: true };
-    if (was && Object.keys({ ...was, ...now }).some(f => !DERIVED.has(f) && f !== "items" && !same(was[f], now[f]))) throw new AlreadyChanged(`${label(now, id)} was changed by a colleague, so it was not deleted.`);
+    if (was && Object.keys({ ...was, ...now }).some(f => !DERIVED.has(f) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`${label(now, id)} was changed by a colleague, so it was not deleted.`);
     return { ...plain, now };
   }
   const mine = t.row(params);

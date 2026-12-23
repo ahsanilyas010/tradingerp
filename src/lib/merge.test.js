@@ -316,3 +316,21 @@ test("a new number is followed in links and notes, not in what a person typed el
   await sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V1", vendor_inv_no: "INV-1001", notes: "For INV-1001", total: 0 } }); await settle();
   assert.deepEqual([get("vendors_purchases", "PO-1").vendor_inv_no, get("vendors_purchases", "PO-1").notes], ["INV-1001", "For INV-1002"]);
 });
+test("deleting an invoice does not take away lines a colleague changed to the same total", async () => {
+  const land = await colleague(() => invoice("INV-1000", 20, { total: 200, items: [{ product_id: "P-001", product_name: "Bolt", qty: 20, rate: 10, total: 200 }] })); start(); land();
+  await sbPost("delete_invoice", { id: "INV-1000" }); await settle(); assert.ok(get("invoices", "INV-1000")); assert.match(notes[0].text, /not deleted/);
+});
+test("a person's own next step counts although a colleague's purchase changed the cost of the materials", async () => {
+  await sbPost("upsert", { table: "boms", row: { id: "BOM-1", name: "Kit", components: [{ product_id: "P-001", qty: 1 }] } });
+  await sbPost("upsert", { table: "production_orders", row: { id: "MO-1", bom_id: "BOM-1", product_id: "P-001", product_name: "Bolt", qty: 10, status: "Planned" } });
+  saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const land = await colleague(() => sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V1", total: 5000, status: "Received", moves_stock: true, items: [{ product_id: "P-001", product_name: "Bolt", qty: 50, rate: 100, total: 5000 }] } })); start(); land();
+  await sbPost("issue_materials", { id: "MO-1" }); click(); await sbPost("upsert", { table: "production_orders", row: { id: "MO-1", status: "QC" } }); await settle();
+  assert.deepEqual([get("production_orders", "MO-1").status, notes], ["QC", []]);
+});
+test("time billed on an invoice that got another number points to that number", async () => {
+  await sbPost("upsert", { table: "timesheets", row: { id: "TS-1", hours: 2 } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const land = await colleague(() => invoice("TX26-1001", 1)); start(); land(); click();
+  await invoice("TX26-1001", 2, { notes: "Hours on TX26-1001" }); await sbPost("upsert", { table: "timesheets", row: { id: "TS-1", invoiced: "TX26-1001" } }); await settle();
+  assert.deepEqual([online().timesheets[0].invoiced, get("invoices", "TX26-1002").notes], ["TX26-1002", "Hours on TX26-1002"]);
+});
