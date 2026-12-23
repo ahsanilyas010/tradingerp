@@ -23,6 +23,9 @@ export function paidIndex(db, type) {
 // An invoice marked paid counts as settled, even if it was marked before payments were recorded for it.
 export const dueOn = (doc, paid) => (doc.status === VOID || doc.status === "Paid" ? 0 : Math.max(0, num(doc.total) - num(paid)));
 
+// The same for a payment being divided again: an invoice that is only "Paid" because of this payment is open to it.
+export const dueFor = (doc, paid, pay) => (doc.status === "Paid" && refsOf(pay).some(r => r.ref === doc.id) ? Math.max(0, num(doc.total) - num(paid)) : dueOn(doc, paid));
+
 export function allocate(db, pay) {
   if (pay.ref_id || isForeign(pay)) return [];
   const customer = pay.type === "Received", others = { payments: settling(db).filter(p => p.id !== pay.id) };
@@ -35,7 +38,7 @@ export function allocate(db, pay) {
     .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
   for (const d of docs) {
     if (left <= 0) break;
-    const take = Math.min(left, customer ? dueOn(d, paid.get(d.id)) : Math.max(0, num(d.total) - num(paid.get(d.id)))); if (!(take > 0)) continue;
+    const take = Math.min(left, customer ? dueFor(d, paid.get(d.id), pay) : Math.max(0, num(d.total) - num(paid.get(d.id)))); if (!(take > 0)) continue;
     out.push({ ref: d.id, amount: take }); left -= take;
   }
   return out;
@@ -61,6 +64,17 @@ export function removePayment(db, id) {
   const old = db.payments.find(p => p.id === id); if (!old) return;
   db.payments = db.payments.filter(p => p.id !== id);
   if (old.type === "Received") settleInvoices(db, refsOf(old).map(r => r.ref));
+}
+
+// Money a customer (or vendor) paid ahead settles their next document by itself. Nothing changes if all of it is in use.
+const unusedOf = p => num(p.amount) - refsOf(p).reduce((s, r) => s + num(r.amount), 0);
+export function hasCredit(db, type, partyId) {
+  const party = (type === "Received" ? db.customers : db.vendors).find(x => x.id === partyId);
+  return settling(db).filter(p => p.type === type && p.party_id === partyId && !p.ref_id && !isForeign(p)).reduce((s, p) => s + unusedOf(p), 0) > num(party?.open_bal) + 0.005;
+}
+export function useCredit(db, type, partyId) {
+  if (!hasCredit(db, type, partyId)) return;
+  db.payments.filter(p => p.type === type && p.party_id === partyId && !p.ref_id && !isForeign(p) && unusedOf(p) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(p => savePayment(db, p));
 }
 
 // The document is gone but the money is still there, so its payments go to whatever else that party owes. Left pointing at

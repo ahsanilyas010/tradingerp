@@ -6,7 +6,7 @@
 // and only show in the list.
 
 import { costOf, isStocked, moveStock } from "./stockRules.js";
-import { allocate, creditOf, dueOn, paidIndex, settleInvoices } from "./settleRules.js";
+import { allocate, creditOf, dueFor, paidIndex, settleInvoices } from "./settleRules.js";
 
 const num = x => Number(x) || 0;
 export const returnNo = r => `RET-${r.return_no}`;
@@ -49,10 +49,10 @@ export function saveReturn(db, ret, items) {
 // Divides the credit: its own invoice first, the rest like a payment on account.
 export function creditReturn(db, ret) {
   const others = { ...db, returns: db.returns.filter(r => r.id !== ret.id) }, inv = others.invoices.find(i => i.id === ret.gas_invoice_id);
-  const own = inv ? Math.min(ret.total, dueOn(inv, paidIndex(others, "Received").get(inv.id))) : 0;
+  const own = inv ? Math.min(ret.total, dueFor(inv, paidIndex(others, "Received").get(inv.id), creditOf(ret))) : 0;
   const first = own > 0 ? [{ ref: inv.id, amount: own }] : [];
   others.returns = [...others.returns, { ...ret, total: own, allocations: first, id: "own" }];
-  ret.allocations = [...first, ...(ret.total > own ? allocate(others, creditOf({ ...ret, total: ret.total - own, allocations: [] })) : [])];
+  ret.allocations = [...first, ...(ret.total > own ? allocate(others, creditOf({ ...ret, total: ret.total - own })) : [])];
 }
 export function removeReturn(db, id) {
   const ret = db.returns.find(r => r.id === id); if (!ret) return;

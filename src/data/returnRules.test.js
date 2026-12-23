@@ -22,8 +22,8 @@ beforeEach(async () => {
 const books = async () => {
   const [invoices, purchases, payments, expenses, returns, customers, stock] = await Promise.all(["invoices", "purchases", "payments", "expenses", "returns", "customers", "stock_summary"].map(a => sbPost(a)));
   const profit = profitFigures({ invoices, purchases, expenses, payments, returns });
-  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments, expenses, returns })), stock });
-  const owed = balances({ parties: customers, documents: invoices, payments: payments.map(p => ({ ...p, partyId: p.party_id })), returns, type: "Received", docParty: "cust_id" }).reduce((s, r) => s + r.balance, 0);
+  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments, expenses, returns, customers: customers.map(c => ({ ...c, openBal: c.open_bal })) })), stock });
+  const owed = balances({ parties: customers.map(c => ({ ...c, openBal: c.open_bal })), documents: invoices, payments: payments.map(p => ({ ...p, partyId: p.party_id })), returns, type: "Received", docParty: "cust_id" }).reduce((s, r) => s + r.balance, 0);
   near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit against the profit report"); near(bs.ar, owed, "receivables against customer balances");
   return { profit, bs, owed, stock: db.products[0].current_stock };
 };
@@ -64,4 +64,16 @@ test("an invoice with a return cannot be voided, deleted or cut below what came 
 test("returns saved before these rules change nothing", async () => {
   await sell("I1", 4); const before = await books(); db.returns.push({ id: "old", return_no: 301, store_id: "S", gas_invoice_id: "I1", total: 200, created_at: "2026-01-02" });
   assert.deepEqual(await books(), before);
+});
+test("money paid ahead and returns on account settle the next invoice, after the opening balance", async () => {
+  db.customers[0].open_bal = 100; await pay("P1", 300); await sell("I1", 4);
+  let i = await inv("I1"); near(i.due, 600); assert.equal(i.status, "Partial"); near((await books()).owed, 600);
+  await sell("I1", 4, { status: undefined }); near((await inv("I1")).due, 600, "saving again changes nothing");
+  await back(4); assert.equal((await inv("I1")).status, "Paid"); await sell("I2", 2, { date: "2026-01-05" });
+  i = await inv("I2"); near(i.due, 200); near((await books()).owed, 200);
+});
+test("a vendor advance settles the next purchase", async () => {
+  await sbPost("upsert_payment", { payment: { id: "A", date: "2026-01-01", type: "Made", party_id: "V2", amount: 500 } });
+  await sbPost("upsert_purchase", { purchase: { id: "PO2", date: "2026-01-02", vendor_id: "V2", total: 400, items: [line(4, 100)] } });
+  assert.deepEqual(db.payments.find(p => p.id === "A").allocations, [{ ref: "PO2", amount: 400 }]);
 });

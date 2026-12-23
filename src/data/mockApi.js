@@ -7,7 +7,7 @@ import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, is
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
-import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices } from "./settleRules.js";
+import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -121,6 +121,11 @@ export async function sbPost(action, params = {}) {
         db.invoice_items = [...db.invoice_items.filter(i => i.invoice_id !== header.id), ...lines];
       }
       syncInvoice(db, byId("invoices", header.id));
+      const inv = byId("invoices", header.id);
+      if (inv.status !== "Paid" && inv.status !== "VOIDED") {
+        useCredit(db, "Received", inv.cust_id);
+        db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0)).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
+      }
       if (existing && !header.status && paidIndex(db, "Received").get(header.id)) settleInvoices(db, [header.id]); // the total may have changed
       log(existing ? "Invoice updated" : "Invoice created", `${header.id}${header.status ? " · " + header.status : ""}`); out = null; break;
     }
@@ -143,6 +148,7 @@ export async function sbPost(action, params = {}) {
       const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...header } : header);
       if (items?.length) { db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== header.id); items.forEach(it => db.purchase_items.push({ id: uuid(), ...it, purchase_id: header.id })); }
       syncPurchase(db, byId("vendors_purchases", header.id));
+      useCredit(db, "Made", byId("vendors_purchases", header.id).vendor_id);
       log(r === "inserted" ? "Purchase created" : "Purchase updated", header.id); out = null; break;
     }
     case "delete_purchase": { const pur = byId("vendors_purchases", params.id); if (pur) undoPurchase(db, pur); removeRow("vendors_purchases", params.id); releasePayments(db, params.id); log("Purchase deleted", params.id); db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== params.id); out = null; break; }
