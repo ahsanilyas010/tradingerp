@@ -22,7 +22,7 @@ const STEPS = new Set(["status", "stage"]);
 // Running totals: both people's additions count.
 const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
-const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "cost_gap", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
+const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "arrived", "cost_gap", "cost_gap_on", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
 // Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.
 const CARDS = new Set(["customers", "vendors", "products", "stores", "profiles", "areas", "app_settings", "fx_rates"]);
 
@@ -130,6 +130,8 @@ export function rebase(action, params, was, names, { group = false } = {}) {
   for (const [f, v] of Object.entries(mine)) {
     if (f === t.key) continue;
     const lines = f === "items" && Array.isArray(v), eq = lines ? linesEq : same;
+    // The dispatch of a sales order writes what the goods cost on its lines, which nobody types.
+    if (lines && t.table === "sales_orders" && eq(v, was[f]) && eq(was[f], now[f]) && !same(v.map(l => l.unit_cost), (was[f] || []).map(l => l.unit_cost))) { keep[f] = v; continue; }
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
     if (f === "did") { keep[f] = [...new Set([...(now[f] || []), ...(v || [])])]; continue; }   // steps done (lib/flows.js)

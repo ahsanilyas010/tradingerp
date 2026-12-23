@@ -134,3 +134,40 @@ test("a lower count keeps the cost shown on the product", async () => {
   use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await sbPost("update_product", { id: "W", current_stock: 10 });
   near((await books()).bs.inventory, 1300); const { unit_cost } = await sbPost("adjust_stock", { pid: "W", delta: -1 }); near(unit_cost, 130); near((await books()).bs.inventory, 1170);
 });
+const arrive = (id, qty) => sbPost("adjust_stock", { pid: "W", delta: qty, ordered: true, purchase_id: id });
+test("first in, first out: a corrected purchase keeps its place, and what was sold keeps its cost", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await buy("PO1", [line("W", 10, 110)]); await sell("I1", [line("W", 10, 200)]);
+  let b = await books(); near(b.profit.cogs, 1100); near(b.bs.inventory, 1600); near(b.bs.adjustments, 0);
+  await buy("PO1", [line("W", 10, 120)]); b = await books(); near(b.profit.cogs, 1100); near(b.profit.direct, 100); near(b.bs.inventory, 1600); near(b.bs.adjustments, 0);
+});
+test("the price of goods that already arrived is corrected", async () => {
+  for (const how of ["average", "fifo", "standard"]) {
+    use(how); for (const t of ["vendors_purchases", "purchase_items"]) db[t] = []; Object.assign(P("W"), { current_stock: 0, cost_price: how === "standard" ? 120 : 0 }); delete P("W").layers;
+    await buy("PO1", [line("W", 10, 160)], { status: "Ordered" }); await arrive("PO1", 4); await arrive("PO1", 6); near((await books()).bs.adjustments, 0, how);
+    await buy("PO1", [line("W", 10, 150)]); const { profit, bs } = await books(); near(profit.direct, how === "standard" ? 300 : 0, how); near(bs.adjustments, 0, how);
+  }
+});
+test("a sale voided or changed after the standard cost changed still adds up", async () => {
+  await buy("PO1", [line("W", 20, 100)]); await sell("I1", [line("W", 10, 200)]); use("standard"); P("W").cost_price = 120; const before = (await books()).bs.adjustments;
+  await sell("I1", [line("W", 6, 200)]); near((await books()).bs.adjustments, before); await sbPost("upsert_invoice", { invoice: { id: "I1", status: "VOIDED" } }); near((await books()).bs.adjustments, before);
+});
+test("an invoice with one product on two lines at two costs is saved again", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); const lines = [];
+  for (const l of [line("W", 10, 200), line("W", 10, 200)]) lines.push({ ...l, unit_cost: (await sbPost("adjust_stock", { pid: "W", delta: -10, sale: true })).unit_cost });
+  await sell("I1", lines, { moves_stock: false }); near((await books()).profit.cogs, 2600); await sell("I1", [line("W", 10, 200), line("W", 10, 200)]); const { profit, bs } = await books(); near(profit.cogs, 2600); near(bs.adjustments, 0);
+});
+test("whatever is bought, sold, corrected and voided, the books add up", async () => {
+  let seed = 7; const rnd = n => (seed = (seed * 48271) % 2147483647) % n;
+  for (const how of ["fifo", "standard"]) for (let round = 0; round < 60; round++) {
+    use(how); for (const t of ["invoices", "invoice_items", "vendors_purchases", "purchase_items"]) db[t] = []; Object.assign(P("W"), { current_stock: 0, cost_price: how === "standard" ? 120 : 0 }); delete P("W").layers;
+    const did = [];
+    for (let i = 0; i < 12; i++) {
+      const k = rnd(4), n = 1 + rnd(12), price = 80 + rnd(100), stock = P("W").current_stock;
+      if (k === 0 || !db.vendors_purchases.length) { const id = `PO${i}`; did.push([id, n, price]); await buy(id, [line("W", n, price)], rnd(3) ? {} : { status: "Ordered" }); if (db.vendors_purchases.find(x => x.id === id).status === "Ordered") await arrive(id, n); }
+      else if (k === 1 && stock > 0) { const q = 1 + rnd(stock); did.push([`I${i}`, q]); await sell(`I${i}`, [line("W", q, 200)]); }
+      else if (k === 2) { const pur = db.vendors_purchases[rnd(db.vendors_purchases.length)], had = db.purchase_items.find(x => x.purchase_id === pur.id).qty, qty = pur.received ? had : Math.max(1, had - Math.min(stock, rnd(4)) + rnd(3)); did.push(["fix", pur.id, qty, price]); await buy(pur.id, [line("W", qty, price)]); }
+      else if (db.invoices.length) { const id = db.invoices[rnd(db.invoices.length)].id; did.push(["void", id]); await sbPost("upsert_invoice", { invoice: { id, status: "VOIDED" } }); }
+      const { bs } = await books(); assert.ok(Math.abs(bs.adjustments) < 0.5, `${how} ${round}: ${bs.adjustments} after ${JSON.stringify(did)}`);
+    }
+  }
+});

@@ -78,3 +78,7 @@ test("goods on the move are counted with the client's own steps too", () => {
   assert.equal(at("In Transit"), "way");                                                                  // a removed step that some are still at
   assert.equal(phaseOf("consignment", { status: "paid", did: ["stock_in"] }), undefined); assert.equal(phaseOf("shipment", { stage: "Customs" }), "customs");
 });
+test("goods at a step the client added go on from there when the step is removed", () => {
+  use({ shipment: S("Quotation", "Shipped", "Customs", ["bank", "Bank papers"], "Cleared", "In Warehouse") }); let row = { stage: "Customs" }; row = { ...row, ...taken("shipment", row, nextStep("shipment", row)) }; assert.equal(row.stage, "bank");
+  use(undefined); assert.equal(nextStep("shipment", row).id, "Cleared"); assert.equal(phaseOf("shipment", row), "customs"); assert.equal(stepName("shipment", "bank", row), "Bank papers");
+});

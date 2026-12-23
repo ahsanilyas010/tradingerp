@@ -121,6 +121,12 @@ test("signing out saves without waiting for an open form", async () => {
   const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start(); open = true; land();
   await customer({ id: "C3", name: "Mine" }); await p.flush(); assert.equal(online().customers.length, 3);
 });
+test("the cost of dispatched goods stays on the order when a colleague saved something else", async () => {
+  const items = [{ product_id: "P-001", qty: 10, rate: 5 }]; await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", customer: "Ali", status: "Picking", items } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const land = await colleague(() => invoice("INV-1001", 1)); start({ poll: 10 }); open = true; land(); await settle(); click();
+  await sbPost("adjust_stock", { pid: "P-001", delta: -10, sale: true }); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Dispatched", items: [{ ...items[0], unit_cost: 7 }] } }); open = false; await settle();
+  const so = getDb().sales_orders.find(o => o.id === "SO-1"); assert.equal(so.status, "Dispatched"); assert.equal(so.items[0].unit_cost, 7);
+});
 test("an order that both dispatched leaves stock once, and the whole second click is left out", async () => {
   await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", customer: "Ali", status: "Picking" } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
   const dispatch = async () => { await sbPost("adjust_stock", { pid: "P-001", delta: -10 }); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Dispatched" } }); };

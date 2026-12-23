@@ -9,7 +9,7 @@
 // credit settles another invoice with a different rate, what it takes off the debt in the books (`credit`) differs from the
 // value of the return, and the difference is an exchange gain or loss (`creditLoss` in stockRules.js).
 
-import { costOf, isStocked, moveStock } from "./stockRules.js";
+import { soldAt, costOf, isStocked, moveStock } from "./stockRules.js";
 import { roundMoney } from "../lib/config.js";
 import { taxDocument, taxesOn } from "../lib/taxes.js";
 import { taxChoices, usualTaxes } from "./taxDocs.js";
@@ -41,7 +41,7 @@ export function saveReturn(db, ret, items) {
       const left = qtyOf(sold, p.id) - num(back[p.id]);
       if (qtyOf(items, p.id) > left) throw new Error(left > 0 ? `Only ${left} of ${p.name} can still be returned from ${inv.id}` : `${p.name} is not on ${inv.id}, or all of it was already returned`);
     }
-    const unit_cost = ret.restocked && isStocked(p) ? num(sold.find(l => l.product_id === p.id)?.unit_cost) || costOf(p) : 0;
+    const unit_cost = ret.restocked && isStocked(p) ? soldAt(sold.filter(l => l.product_id === p.id)) || costOf(p) : 0;
     total += qty * price; cost += qty * unit_cost;
     return { return_id: ret.id, product_id: p.id, product_name: p.name, qty, trade_price: price, unit_cost };
   });

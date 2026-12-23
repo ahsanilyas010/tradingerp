@@ -62,16 +62,18 @@ export function costOut(p, qty) {
 
 // Moves stock. With a unit cost, the stock value changes by exactly qty × unit cost (except with standard costs).
 // Without one, goods come at the current cost and go at costOut. `back` puts goods from a sale in front: they left first.
-// `undo` takes back a purchase, so its own goods leave and not the oldest. Returns what each unit was worth in stock.
-export function moveStock(p, qty, unitCost, { back = false, undo = false } = {}) {
+// `undo` takes back a purchase, so its own goods leave and not the oldest. `from` is the purchase, and `place` its place
+// in the queue when it is corrected. Returns what each unit was worth in stock.
+export function moveStock(p, qty, unitCost, { back = false, undo = false, from, place } = {}) {
   const how = costing(), before = num(p.current_stock), after = roundQty(before + num(qty)), cost = costOf(p), at = num(unitCost);
   if (how !== "fifo") delete p.layers;
   if (how === "standard") { if (at > 0 && !cost) setCost(p, at); }
   else if (how === "fifo") {
     const layers = layersOf(p), value = sum(layers, l => l.qty * l.cost);
-    if (qty > 0) { const l = { qty: before < 0 ? Math.max(0, after) : num(qty), cost: at > 0 ? at : cost }; if (l.qty > 0) { if (back) layers.unshift(l); else layers.push(l); } }
+    if (qty > 0) { const l = { qty: before < 0 ? Math.max(0, after) : num(qty), cost: at > 0 ? at : cost }; if (from) l.from = from; if (l.qty > 0) layers.splice(back ? 0 : place ?? layers.length, 0, l); }
     else if (qty < 0) {
-      const same = at > 0 && undo ? layers.findLastIndex(l => Math.abs(l.cost - at) < 1e-6 && l.qty >= -qty) : -1;
+      const own = undo && from ? layers.findIndex(l => l.from === from && l.qty >= -qty) : -1;
+      const same = own >= 0 ? own : at > 0 && undo ? layers.findLastIndex(l => Math.abs(l.cost - at) < 1e-6 && l.qty >= -qty) : -1;
       if (same >= 0) { layers[same].qty = roundQty(layers[same].qty + num(qty)); if (layers[same].qty <= 0) layers.splice(same, 1); }
       else {
         take(layers, -qty);
@@ -111,24 +113,49 @@ function perProduct(product, items) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Goods of a purchase leave again at what they came in at (`at`, when that was not the price paid).
-const takeBack = (p, e) => moveStock(p, -e.qty, e.at ?? e.cost, { undo: true });
+const takeBack = (p, e, from) => moveStock(p, -e.qty, e.at ?? e.cost, { undo: true, from });
+// First in, first out: corrects a purchase of which some may be sold already. What is left keeps its place in the queue
+// at the new price. What was sold keeps the cost it was sold at. Returns what a unit was worth in stock, on average.
+function correctLayer(p, had, want, from) {
+  const layers = layersOf(p), place = Math.max(0, layers.findIndex(l => l.from === from)), value = () => num(p.current_stock) * costOf(p), at = had.at ?? had.cost, before = value(); let left = 0;
+  for (const l of layers.filter(x => x.from === from)) { const n = Math.min(l.qty, roundQty(had.qty - left)); if (n > 0) { moveStock(p, -n, l.cost, { undo: true, from }); left = roundQty(left + n); } }
+  const sold = roundQty(had.qty - left), fresh = roundQty(want.qty - Math.min(sold, want.qty));
+  if (sold > want.qty) moveStock(p, -roundQty(sold - want.qty), at, { undo: true });
+  if (fresh > 0) moveStock(p, fresh, want.cost, { from, place });
+  return (had.qty * at + value() - before) / want.qty;
+}
+// Goods that arrived by consignment before their price was corrected: stock and the price gap follow the new price.
+function correctArrived(db, pur) {
+  for (const e of perProduct(id => productIn(db, id), purchaseLines(db, pur.id))) {
+    const had = pur.arrived?.[e.pid], cost = roundCost(e.value / e.qty), p = productIn(db, e.pid); if (!had || !(cost > 0) || had.cost === cost) continue;
+    const at = costing() === "fifo" ? correctLayer(p, had, { qty: had.qty, cost }, pur.id) : (takeBack(p, had, pur.id), moveStock(p, had.qty, cost, { from: pur.id }));
+    setGap(pur, "arrived", num(pur.price_gap?.arrived) + had.qty * ((cost - at) - (had.cost - had.at)));
+    pur.arrived = { ...pur.arrived, [e.pid]: { qty: had.qty, cost, at } };
+  }
+}
 export function syncPurchase(db, pur) {
   if (!pur.moves_stock) return;
+  correctArrived(db, pur);
   // What already came in by consignment is not received again here.
   const want = pur.status !== "Received" ? [] : perProduct(id => productIn(db, id), purchaseLines(db, pur.id))
     .map(e => ({ pid: e.pid, qty: roundQty(e.qty - num(pur.received?.[e.pid])), cost: roundCost(e.value / e.qty) })).filter(e => e.qty > 0);
   const had = pur.stock_in || [];
-  if (same(want, had.map(({ at, ...e }) => e))) return; // eslint-disable-line no-unused-vars
+  if (same(want, had.map(({ at, queued, ...e }) => e))) return; // eslint-disable-line no-unused-vars
   // The gap is what was paid less what stock really gained, also when the costing method changed in between.
   let gap = num(pur.price_gap?.bought);
-  had.forEach(e => { const p = productIn(db, e.pid); if (!p) return; const at = takeBack(p, e); if (e.cost > 0) gap -= e.qty * (e.cost - at); });
-  want.forEach(e => { const at = moveStock(productIn(db, e.pid), e.qty, e.cost); if (e.cost > 0 && at !== e.cost) { gap += e.qty * (e.cost - at); e.at = at; } });
+  const fixed = costing() === "fifo" ? want.filter(e => had.some(h => h.pid === e.pid && h.queued)) : [], isFixed = e => fixed.some(f => f.pid === e.pid);
+  fixed.forEach(e => {
+    const h = had.find(x => x.pid === e.pid), was = h.at ?? h.cost, at = same([h.qty, h.cost], [e.qty, e.cost]) ? was : correctLayer(productIn(db, e.pid), h, e, pur.id);
+    gap += e.qty * (e.cost - at) - h.qty * (h.cost - was); if (at !== e.cost) e.at = at; e.queued = true;
+  });
+  had.filter(e => !isFixed(e)).forEach(e => { const p = productIn(db, e.pid); if (!p) return; const at = takeBack(p, e, pur.id); if (e.cost > 0) gap -= e.qty * (e.cost - at); });
+  want.filter(e => !isFixed(e)).forEach(e => { const at = moveStock(productIn(db, e.pid), e.qty, e.cost, { from: pur.id }); if (costing() === "fifo" && e.cost > 0) e.queued = true; if (e.cost > 0 && at !== e.cost) { gap += e.qty * (e.cost - at); e.at = at; } });
   pur.stock_in = want; setGap(pur, "bought", Math.abs(gap) < 0.005 ? 0 : gap);
 }
 // Kept apart for goods received with the purchase and goods that arrived later by consignment.
 function setGap(pur, how, gap) { const g = { ...pur.price_gap, [how]: roundCost(gap) }; if (g.bought || g.arrived) pur.price_gap = g; else delete pur.price_gap; }
 export function undoPurchase(db, pur) {
-  (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) takeBack(p, e); });
+  (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) takeBack(p, e, pur.id); });
   pur.stock_in = [];
 }
 
@@ -136,7 +163,7 @@ export function undoPurchase(db, pur) {
 // price: the named purchase first, then the oldest open ones. Anything left over comes in at `unitCost`, if known.
 export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
   const p = productIn(db, pid); if (!p) return;
-  let left = num(qty), value = 0;
+  let left = num(qty), value = 0; const parts = [];
   const open = db.vendors_purchases.filter(x => x.status === "Ordered")
     .sort((a, b) => (b.id === purchaseId) - (a.id === purchaseId) || String(a.date).localeCompare(String(b.date)));
   for (const pur of open) {
@@ -144,12 +171,16 @@ export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
     const lines = perProduct(id => productIn(db, id), purchaseLines(db, pur.id)), line = lines.find(e => e.pid === pid); if (!line) continue;
     const got = num(pur.received?.[pid]), take = Math.min(left, line.qty - got); if (!(take > 0)) continue;
     pur.received = { ...pur.received, [pid]: roundQty(got + take) };
-    setGap(pur, "arrived", num(pur.price_gap?.arrived) + priceGap(p, take, line.value / line.qty));
+    const cost = roundCost(line.value / line.qty), gap = priceGap(p, take, cost), before = pur.arrived?.[pid]; parts.push({ from: pur.id, qty: take, cost });
+    setGap(pur, "arrived", num(pur.price_gap?.arrived) + gap);
+    // At which price it came in, for when that price is corrected later. Goods from before this was kept have none.
+    if (cost > 0 && (before || !(got > 0))) { const n = roundQty(num(before?.qty) + take); pur.arrived = { ...pur.arrived, [pid]: { qty: n, cost: roundCost((num(before?.qty) * num(before?.cost) + take * cost) / n), at: (num(before?.qty) * num(before?.at) + take * (cost - gap / take)) / n } }; }
     value += take * line.value / line.qty; left = roundQty(left - take);
     if (lines.every(e => num(pur.received[e.pid]) >= e.qty)) pur.status = "Received";
   }
   const rest = num(unitCost) || costOf(p) || (left < num(qty) ? value / (num(qty) - left) : 0);
-  moveStock(p, num(qty), (value + left * rest) / num(qty));
+  if (costing() === "fifo") { parts.forEach(x => moveStock(p, x.qty, x.cost, { from: x.from })); if (left > 0) moveStock(p, left, rest); }
+  else moveStock(p, num(qty), (value + left * rest) / num(qty));
 }
 
 // What a purchase was for: goods we keep in stock, or something else (a service, packing, a purchase with no products),
@@ -166,6 +197,9 @@ export function purchaseFigures(pur, look) {
 // ── Invoices ──
 const invoiceLines = (db, id) => db.invoice_items.filter(i => i.invoice_id === id);
 
+/** What a unit cost on these lines of one product. A document may list it twice, at two costs. */
+export const soldAt = lines => { const l = lines.filter(i => num(i.unit_cost) > 0 && num(i.qty) > 0); return new Set(l.map(i => num(i.unit_cost))).size < 2 ? num(l[0]?.unit_cost) : roundCost(sum(l, i => num(i.qty) * num(i.unit_cost)) / sum(l, i => i.qty)); };
+
 // Fixes the cost of each line at the time of sale. When the lines are replaced by an edit, a product keeps its cost, and
 // only units added to it cost what they cost now.
 // A screen that took the goods out itself says what they cost then (`unit_cost`).
@@ -173,7 +207,7 @@ export function costInvoiceLines(db, items, previous = []) {
   const sold = id => sum(items.filter(i => i.product_id === id), i => i.qty);
   items.forEach(i => {
     const p = productIn(db, i.product_id); if (!p) return;
-    const before = previous.filter(o => o.product_id === p.id), old = num(before[0]?.unit_cost), had = sum(before, o => o.qty), more = sold(p.id) - had, extra = old && more > 0 ? costOut(p, more) || old : 0;
+    const before = previous.filter(o => o.product_id === p.id), old = soldAt(before), had = sum(before, o => o.qty), more = sold(p.id) - had, extra = old && more > 0 ? costOut(p, more) || old : 0;
     const cost = extra ? roundCost((old * had + extra * more) / (had + more)) : old || num(i.unit_cost) || costOut(p, sold(p.id));
     if (cost > 0) i.unit_cost = cost; else delete i.unit_cost;
   });
@@ -184,9 +218,12 @@ export function syncInvoice(db, inv) {
   const want = perProduct(id => productIn(db, id), lines).map(e => ({ pid: e.pid, qty: e.qty, cost: num(lines.find(l => l.product_id === e.pid)?.unit_cost) }));
   const had = inv.stock_out || [];
   if (same(want, had)) return;
-  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost, { back: true }); });
-  want.forEach(e => moveStock(productIn(db, e.pid), -e.qty, e.cost));
+  // With standard costs, goods come back at what they cost now. The difference with the sale is a cost of its own.
+  let gap = 0; const add = (e, at, sign) => { if (e.cost > 0) gap += sign * e.qty * (at - e.cost); };
+  had.forEach(e => { const p = productIn(db, e.pid); if (p) add(e, moveStock(p, e.qty, e.cost, { back: true }), -1); });
+  want.forEach(e => add(e, moveStock(productIn(db, e.pid), -e.qty, e.cost), 1));
   inv.stock_out = want;
+  if (Math.abs(gap) >= 0.005) { inv.cost_gap = roundCost(num(inv.cost_gap) + gap); inv.cost_gap_on = todayStr(); if (!inv.cost_gap) { delete inv.cost_gap; delete inv.cost_gap_on; } }
 }
 export function undoInvoice(db, inv) {
   (inv.stock_out || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost, { back: true }); });
@@ -252,7 +289,8 @@ export function stockSummary(db) {
     in_transit: sum(db.vendors_purchases, p => purchaseFigures(p, look).in_transit),
     in_production: sum((db.production_orders || []).filter(m => isDone("production", m, "materials") && !isDone("production", m, "finish")), m => m.material_value),
     moved,
-    variances: (db.production_orders || []).filter(m => m.cost_gap).map(m => ({ id: m.id, date: m.finished_on, product: m.product_name, amount: m.cost_gap })),
+    variances: (db.production_orders || []).filter(m => m.cost_gap).map(m => ({ id: m.id, date: m.finished_on, product: m.product_name, amount: m.cost_gap }))
+      .concat(db.invoices.filter(i => i.cost_gap).map(i => ({ id: i.id, date: i.cost_gap_on, product: "Changed sale", amount: i.cost_gap }))),
   };
 }
 
