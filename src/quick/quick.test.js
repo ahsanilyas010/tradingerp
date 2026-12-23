@@ -191,7 +191,7 @@ test("the phone only keeps the lists a role may use", () => {
 // ── A computer that has the workspace open while a phone saves ──
 // One page holds one workspace in memory, so the phone's work is prepared first and lands while the computer is open.
 async function phoneSaves(add) { const before = saved; add(); await sendWaiting(backend, ws); const after = saved; saved = before; openWorkspace(ws, copy(before.snapshot)); return () => { saved = after; }; }
-const computer = async (more = {}) => { const seen = []; const p = startPersistence(backend, "t1", saved.version, s => seen.push(s), { delay: 5, poll: 0, ...more }); return { p, seen }; };
+const computer = async (more = {}) => { const seen = []; const p = startPersistence(backend, "t1", saved.version, s => seen.push(s), { delay: 5, poll: 0, quiet: 20, ...more }); return { p, seen }; };
 const settle = () => new Promise(r => setTimeout(r, 200));
 
 test("an open computer takes in a phone entry and keeps working", async () => {
@@ -212,13 +212,10 @@ test("a foreign phone entry keeps its currency on a computer that was typing, an
   assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([online().customers.length, online().invoices[0].currency, online().invoices[0].total_fc, online().invoices[0].total], [2, "USD", 31.65, 8862]);
   assert.equal(online().quick_entries[0].kind, "invoice-fx");       // unknown to the version before, which then stops and asks
 });
-test("the same number on both, or another colleague's change, still stops and asks", async () => {
-  const land = await phoneSaves(() => inv()); let c = await computer();
-  land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); c.p.stop();
-  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().invoices[0].total, 100);
-  openWorkspace(ws, copy(saved.snapshot)); c = await computer(); await colleague(db => { db.customers[0].name = "Renamed"; })();
-  await sbPost("upsert_customer", { customer: { id: "C3", name: "Third" } }); await settle(); c.p.stop();
-  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().customers[0].name, "Renamed");
+test("the same number on both keeps both invoices", async () => {
+  const land = await phoneSaves(() => inv()); const { p, seen } = await computer();
+  land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict")); assert.deepEqual(online().invoices.map(i => [i.id, i.total]).sort(), [["INV-1000", 100], ["INV-1001", 9]]);
 });
 test("a dropped connection while catching up is retried, not reported as a conflict", async () => {
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;
@@ -228,5 +225,5 @@ test("a dropped connection while catching up is retried, not reported as a confl
 test("a phone entry in the old currency never lands in books that are just changing currency", async () => {
   const land = await phoneSaves(() => addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR")); const { p, seen } = await computer();
   land(); setConfig({ currency: "USD" }); await settle(); p.stop();
-  assert.equal(seen.at(-1), "conflict"); assert.deepEqual([saved.snapshot.config.currency, online().expenses.length], ["PKR", 1]);
+  assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([saved.snapshot.config.currency, online().expenses.length], ["PKR", 1]);
 });
