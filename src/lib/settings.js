@@ -1,0 +1,89 @@
+// What each client can change for themselves under Company Settings, without a change to the code: the lists they pick
+// from, when an unpaid invoice counts as overdue, how invoices are numbered and when their financial year starts.
+// Only what differs from the edition's own list is stored (CONFIG.settings, saved with the workspace), so a client who
+// never touched a list also gets later improvements to it. Records keep the wording they were saved with.
+//
+// Order stages, calculations and what each role may do are rules, not wording, and stay in the code.
+import { PROFILES } from "../data/profiles.js";
+import { CONFIG } from "./config.js";
+import { GOODS_TYPES, ARRIVAL_CITIES, PK_CITIES } from "./exportCalc.js";
+
+const only = (edition, items) => key => (key === edition ? items : null);
+const profile = key => PROFILES[key] || PROFILES.distribution;
+// `keep` is an entry the software itself relies on, so it cannot be removed.
+export const LISTS = {
+  expenseCats: { label: "Expense categories", items: key => profile(key).expenseCats },
+  payTerms: { label: "Payment terms", items: key => profile(key).payTerms },
+  payMethods: { label: "Payment methods", items: () => ["Cash", "Bank Transfer", "EasyPaisa", "JazzCash", "Cheque"], keep: ["Cash"] },
+  tillMethods: { label: "Payment methods at the till", items: only("retail", ["Cash", "Card", "JazzCash", "EasyPaisa"]), keep: ["Cash"] },
+  vendorMethods: { label: "Ways you pay vendors abroad", items: only("exporter", ["Bank Transfer (TT)", "Cash (Jakarta office)", "Money changer", "Card"]) },
+  units: { label: "Product units", items: () => ["pc", "kg", "gram", "litre", "metre", "carton", "dozen", "set", "unit"] },
+  banks: { label: "Banks (for cheques and letters of credit)", items: () => ["HBL", "UBL", "MCB", "Meezan", "Allied", "Bank Alfalah", "Askari", "Standard Chartered"] },
+  goodsTypes: { label: "Types of goods", items: only("exporter", GOODS_TYPES) },
+  arrivalCities: { label: "Arrival cities", items: only("exporter", ARRIVAL_CITIES) },
+  deliveryCities: { label: "Delivery cities", items: only("exporter", PK_CITIES) },
+  buyingCurrencies: { label: "Currencies you buy in", items: only("importer", ["USD", "EUR", "AED", "CNY", "GBP"]) },
+  containers: { label: "Container sizes", items: only("importer", ["20ft", "40ft", "40ft HC", "LCL"]) },
+  tasks: { label: "Types of work", items: only("services", ["Development", "Design", "Client call", "QA", "Reporting", "Research", "Support tickets", "Admin"]) },
+  retainers: { label: "Retainer services", items: only("services", ["SEO Retainer", "Bookkeeping", "Social Media Mgmt", "Call Center 3 Seats", "Paid Ads Mgmt", "IT Support", "Consulting"]) },
+  defects: { label: "Defects", items: only("automotive", ["Dimension out of tolerance", "Surface finish", "Hardness below spec", "Porosity / casting void", "Thread damage", "Plating peel", "Burr not removed", "Packaging / labelling", "Crack at weld"]) },
+};
+export const OVERDUE = [15, 30, 45], FISCAL_MONTH = 7, PREFIX = "INV";   // Pakistan's financial year starts in July
+
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const tidy = items => [...new Map(items.map(x => String(x).trim().slice(0, 60)).filter(Boolean).map(x => [x.toLowerCase(), x])).values()].slice(0, 100);
+export const cleanPrefix = p => String(p || "").toUpperCase().replace(/[^A-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 12).replace(/-+$/, "") || PREFIX;
+export const validOverdue = o => Array.isArray(o) && o.length === 3 && o.every(n => Number.isInteger(n) && n > 0 && n < 1000) && o[0] < o[1] && o[1] < o[2];
+
+// Only settings that make sense get in, whether typed by a person or read from a saved workspace.
+export function cleanSettings(s, edition = CONFIG.vertical) {
+  const out = { lists: {} };
+  for (const [name, list] of Object.entries(LISTS)) {
+    const own = list.items(edition), given = s?.lists?.[name];
+    if (!own || !Array.isArray(given)) continue;
+    const items = tidy([...(list.keep || []).filter(k => !given.includes(k)), ...given]);
+    if (items.length && !same(items, own)) out.lists[name] = items;
+  }
+  if (validOverdue(s?.overdue) && !same(s.overdue, OVERDUE)) out.overdue = [...s.overdue];
+  if (Number.isInteger(s?.fiscalMonth) && s.fiscalMonth >= 1 && s.fiscalMonth <= 12) out.fiscalMonth = s.fiscalMonth;
+  if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
+  return out;
+}
+
+const saved = () => CONFIG.settings || {};
+export const listsOf = edition => Object.keys(LISTS).filter(name => LISTS[name].items(edition));
+export const listOf = name => saved().lists?.[name] || LISTS[name].items(CONFIG.vertical) || [];
+// The choices for a field, always including what a record already says.
+export const options = (name, current) => [...new Set([...listOf(name), current].filter(Boolean))];
+// The choice a new form starts with: the usual one, unless the client took it off their list.
+export const startWith = (name, usual) => { const l = listOf(name); return l.includes(usual) ? usual : l[0] || ""; };
+
+export const overdueDays = () => saved().overdue || OVERDUE;
+// 0 current, 1 caution, 2 overdue, 3 critical
+export const ageBand = days => overdueDays().filter(limit => (days || 0) > limit).length;
+export const ageBands = () => { const [a, b, c] = overdueDays(); return [["Current", `0–${a}`], ["Caution", `${a + 1}–${b}`], ["Overdue", `${b + 1}–${c}`], ["Critical", `${c}+`]].map(([name, days]) => ({ name, days })); };
+
+export const invoicePrefix = () => saved().invoicePrefix || PREFIX;
+// Numbers go on from the highest so far even after the prefix changes, so no two invoices share a number.
+// `ahead` is how many were already made since `invoices` was loaded.
+export const nextInvoiceId = (invoices, ahead = 0) => `${invoicePrefix()}-${String(Math.max(999, ...invoices.map(i => Number(/-(\d{1,9})$/.exec(i.id)?.[1]) || 0)) + 1 + ahead).padStart(4, "0")}`;
+
+export const fiscalMonth = () => saved().fiscalMonth || FISCAL_MONTH;
+const pad = n => String(n).padStart(2, "0"), lastDay = (y, m) => new Date(y, m, 0).getDate();
+// The financial year a day falls in; `back` counts years before it.
+export function fiscalYear(day, back = 0, start = fiscalMonth()) {
+  const [y, m] = String(day).split("-").map(Number), first = (m >= start ? y : y - 1) - back;
+  const endMonth = start === 1 ? 12 : start - 1, endYear = start === 1 ? first : first + 1;
+  return { from: `${first}-${pad(start)}-01`, to: `${endYear}-${pad(endMonth)}-${pad(lastDay(endYear, endMonth))}`, label: start === 1 ? `${first}` : `${first}-${pad(endYear % 100)}` };
+}
+export function periods(today) {
+  const [y, m] = today.split("-").map(Number), prev = m === 1 ? [y - 1, 12] : [y, m - 1], now = fiscalYear(today), last = fiscalYear(today, 1);
+  return [
+    { key: "all", label: "All time" },
+    { key: "month", label: "This month", from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}` },
+    { key: "last-month", label: "Last month", from: `${prev[0]}-${pad(prev[1])}-01`, to: `${prev[0]}-${pad(prev[1])}-${pad(lastDay(...prev))}` },
+    { key: "year", ...now, label: `Financial year ${now.label}` },
+    { key: "last-year", ...last, label: `Financial year ${last.label}` },
+  ];
+}
+export const within = ({ from, to }) => row => { const d = String(row.date || "").slice(0, 10); return (!from || d >= from) && (!to || d <= to); };

@@ -1,5 +1,7 @@
 // A new client registers, gets their own workspace and finds their work again later.
-import { test, expect, newEmail, register, signIn, signOut, expectSaved, addCustomer, lastEmail, sql, createAccount } from "./helpers.js";
+import { readdirSync, readFileSync } from "node:fs";
+import { ROOT } from "./stack/env.mjs";
+import { test, expect, newEmail, register, signIn, signOut, expectSaved, addCustomer, lastEmail, sql, createAccount, SITE } from "./helpers.js";
 
 for (const { edition, word, plural } of [{ edition: "manufacturing", word: "customer", plural: "Customers" }, { edition: "exporter", word: "buyer", plural: "Buyers" }]) {
   test(`given a new ${edition} client starting empty, they can register, add a ${word} and find it after signing in again`, async ({ page }) => {
@@ -61,7 +63,20 @@ test("given a new client, the emailed link confirms their address", async ({ pag
   await expect(page.getByText("Please confirm your email.")).toHaveCount(0);
 });
 
-test("given an invited colleague, the link lets them join that workspace and no other", async ({ page, otherPage }) => {
+test("given a client who confirms later, the reminder stays away until they close the tab", async ({ page, otherPage }) => {
+  const email = newEmail("later"); await createAccount({ email, company: "Later Co" });
+  const reminder = who => who.getByText("Please confirm your email.");
+  await signIn(page, email);
+  await page.getByRole("button", { name: "Later", exact: true }).click();
+  await expect(reminder(page)).toHaveCount(0);
+  await page.reload();
+  await expectSaved(page);
+  await expect(reminder(page)).toHaveCount(0);
+  await signIn(otherPage, email);
+  await expect(reminder(otherPage)).toBeVisible();
+});
+
+test("given an invited colleague, the emailed link lets them join that workspace and no other", async ({ page, otherPage }) => {
   const owner = newEmail("owner"), mate = newEmail("staff"); const { tenant } = await createAccount({ email: owner, company: "Team Co" });
   await signIn(page, owner);
   await page.goto("/app/team");
@@ -70,7 +85,11 @@ test("given an invited colleague, the link lets them join that workspace and no 
   await expect(page.getByText(mate).first()).toBeVisible();
   const token = sql(`select token from public.tenant_invites where email = '${mate}'`);
   await expect(page.getByText(`/join#${token}`).or(page.locator(`input[value$="/join#${token}"]`)).first()).toBeVisible();
-  await otherPage.goto(`/join#${token}`);
+  await expect(page.getByText(`Invite ready for ${mate}`)).toBeVisible();
+  await expect(page.getByText("Email not sent")).toHaveCount(0);
+  const { link } = await lastEmail(mate, "invited you to join Team Co");
+  expect(link).toBe(`${SITE}/join#${token}`);
+  await otherPage.goto(link);
   await otherPage.locator("input[autocomplete=name]").fill("New Colleague");
   await otherPage.locator("input[type=password]").fill("colleague-pass-1");
   await otherPage.locator("input[type=checkbox]").check();
@@ -79,10 +98,19 @@ test("given an invited colleague, the link lets them join that workspace and no 
   expect(sql(`select tenant_id from public.tenant_members where email = '${mate}'`)).toBe(tenant.id);
 });
 
-test("given a project of its own, the plain migrations give a new client the same workspace", () => {
+test("given a project of its own, the stand-alone setup gives a new client the same workspace", () => {
   const out = sql(`begin;
     insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000000001', 'plain@example.com', '{"company":"Plain Co","full_name":"Plain Owner","edition":"exporter","seed_mode":"blank"}');
     select t.name || ',' || t.edition || ',' || m.role || ',' || m.settings from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = 'plain@example.com';
     rollback;`, "own_project");
   expect(out).toBe("Plain Co,exporter,owner,{}");
+});
+
+test("given a database shared with other apps, our setup files cannot replace their sign-up step", () => {
+  const read = dir => readdirSync(`${ROOT}${dir}`).sort().map(f => readFileSync(`${ROOT}${dir}/${f}`, "utf8"));
+  const theirs = () => sql("select md5(pg_get_functiondef('public.handle_new_user()'::regprocedure)) || (select string_agg(tgname, ',' order by tgname) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal)");
+  const before = theirs();
+  expect(() => sql(read("supabase/standalone")[0])).toThrow();       // refuses before it changes anything
+  read("supabase/migrations").forEach(m => sql(m));                  // what `supabase db push` would run
+  expect(theirs()).toBe(before);
 });

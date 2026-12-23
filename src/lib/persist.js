@@ -6,7 +6,7 @@
 import { exportDb, onDbChange } from "../data/mockApi.js";
 import { CONFIG, onConfigChange } from "./config.js";
 
-export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate } });
+export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
 const PERMANENT = /not authorized|read-only|not open for writing|permission denied|row-level security/i;
 

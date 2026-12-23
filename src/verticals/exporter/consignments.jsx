@@ -7,13 +7,14 @@ import { sbPost } from "../../data/mockApi.js";
 import { fmt } from "../../lib/config.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
 import { celebrate } from "../../ui/motion.jsx";
-import { costConsignment, quoteFreight, quoteLocal, latestPrices, toPkr, fmtIdr, CONSIGNMENT_STAGES, FREIGHT_MODES, ARRIVAL_CITIES, LOCAL_BASIS } from "../../lib/exportCalc.js";
+import { costConsignment, quoteFreight, quoteLocal, latestPrices, toPkr, fmtIdr, CONSIGNMENT_STAGES, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
 import { useFx, usePrimary, dual, Money, FxStrip, Chips, BigModal, InfoGrid, Row, Empty, Loading, ModePill, slabLabel, localWorkings, perK, esc, nextId } from "./common.jsx";
+import { options, startWith } from "../../lib/settings.js";
 
 const STAGE_C = { Sourcing: [G.muted, "#EEF2F3"], Packed: [G.blue, G.sky], "With Cargo Co.": [G.purple, "#F3E5F5"], "In Transit": [G.blue, G.sky], Arrived: [G.amber, "#FFF4E5"], "Local Delivery": [G.amber, "#FFF4E5"], Delivered: [G.mid, G.pale] };
 const StagePill = ({ s }) => { const [c, b] = STAGE_C[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
 const MOVING = ["With Cargo Co.", "In Transit", "Arrived", "Local Delivery"];
-const plusDays = (d, n) => new Date(new Date(d).getTime() + n * 864e5).toISOString().slice(0, 10);
+const plusDays = (d, n) => !d ? "" : new Date(new Date(d).getTime() + n * 864e5).toISOString().slice(0, 10);
 const nextStage = c => CONSIGNMENT_STAGES[CONSIGNMENT_STAGES.indexOf(c.status) + 1];
 
 export const ConsignmentsPage = ({ ctx }) => {
@@ -47,7 +48,7 @@ export const ConsignmentsPage = ({ ctx }) => {
         for (let i = 0; i < lines.length; i++) {
           if (lines[i].received) continue;
           try {
-            await sbPost("adjust_stock", { pid: lines[i].product_id, delta: Number(lines[i].qty) });
+            await sbPost("adjust_stock", { pid: lines[i].product_id, delta: Number(lines[i].qty), ordered: true, purchase_id: lines[i].purchase_id, unit_cost: toPkr(lines[i].unit_price_fc, c.fx_rate) });
             lines[i] = { ...lines[i], received: true };
             await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines } });
           } catch { failed.push(lines[i].product_name || lines[i].product_id); break; }
@@ -99,10 +100,28 @@ export const ConsignmentsPage = ({ ctx }) => {
 
 const freightNote = l => [l.freightManual ? "manual rate" : l.freightRow ? slabLabel(l.freightRow) : "no rate on file", l.freightRow?.usedGeneral && !l.freightManual && "general rate", l.chargeableKg > l.kg + 0.01 && "minimum weight"].filter(Boolean).join(" · ");
 
+// What a consignment costs on top of the goods. Nothing pays or records it by itself, so it can be put into Expenses here,
+// once: the entry's number is made from the consignment's.
+const extraCosts = (c, t) => [
+  { id: `EXP-${c.id}-FREIGHT`, category: "International Freight", amount: Math.round(t.freightPkr) },
+  { id: `EXP-${c.id}-OTHER`, category: "Packing & Handling", amount: Math.round(t.otherPkr), notes: (c.charges || []).map(ch => ch.label).join(", ") },
+  { id: `EXP-${c.id}-LOCAL`, category: "Local Delivery (Pakistan)", amount: Math.round(t.localPkr) },
+].filter(x => x.amount > 0);
+
 const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onEdit }) => {
   const [basis, setBasis] = useState("booked");
   const r = costConsignment(c, { freightRates: fr, localRates: lr, fx: basis === "today" ? fx.rate : c.fx_rate });
   const t = r.totals; const name = id => carriers.find(x => x.id === id)?.name || id;
+  const costs = extraCosts(c, costConsignment(c, { freightRates: fr, localRates: lr, fx: c.fx_rate }).totals), open = costs.filter(x => !ctx.expenses.some(e => e.id === x.id));
+  const total = open.reduce((s, x) => s + x.amount, 0); const [busy, setBusy] = useState(false);
+  const recordCosts = async () => {
+    if (!confirm(`Record these as expenses today?\n\n${open.map(x => `${x.category}: ${fmt(x.amount)}`).join("\n")}\n\nCancel if you already typed them in under Expenses.`)) return;
+    setBusy(true);
+    try {
+      for (const x of open) await sbPost("upsert_expense", { expense: { ...x, date: todayStr(), notes: [c.id, x.notes].filter(Boolean).join(" · ") } });
+      await ctx.loadData(true); ctx.notify(`✅ ${fmt(total)} recorded under Expenses`);
+    } catch (e) { ctx.notify(`❌ ${e.message}`, "err"); } finally { setBusy(false); }
+  };
   const pct = v => (t.landedPkr ? `${(v / t.landedPkr * 100).toFixed(1)}%` : "—");
   const print = () => openPrintable(`Consignment cost sheet ${c.id} — ${c.ref}`, `<p><b>${esc(c.mode)}</b> · ${esc(c.origin)} → ${esc(c.arrival_city)} · ${esc(c.doc_no || "")} · Stage: ${esc(c.status)} · Booked ${esc(c.booked_on)} · ETA ${esc(c.eta)}</p><p class="muted">Costed at Rp 1,000 = PKR ${perK(r.rate)} (${basis === "today" ? "today's rate" : "rate on booking date"})</p><table><tr><th>Product</th><th class="r">Qty</th><th class="r">Kg</th><th>Freight company</th><th class="r">Rate / kg</th><th>Deliver to</th><th class="r">Goods / unit</th><th class="r">Freight / unit</th><th class="r">Other / unit</th><th class="r">Local / unit</th><th class="r">Landed / unit (PKR)</th><th class="r">Landed / unit (Rp)</th></tr>${r.lines.map(l => `<tr><td>${esc(l.product_name)}</td><td class="r">${l.qty}</td><td class="r">${Math.round(l.kg)}</td><td>${esc(name(l.carrier_id))}</td><td class="r">${fmtIdr(l.freightRateIdr)}</td><td>${esc(l.localTo)}</td><td class="r">${fmt(l.unit.purchasePkr)}</td><td class="r">${fmt(l.unit.freightPkr)}</td><td class="r">${fmt(l.unit.otherPkr)}</td><td class="r">${fmt(l.unit.localPkr)}</td><td class="r"><b>${fmt(l.unit.landedPkr)}</b></td><td class="r">${fmtIdr(l.unit.landedIdr)}</td></tr>`).join("")}</table><h2>Cost build-up</h2><table>${[["Goods (vendor invoices)", t.purchasePkr], ["International freight", t.freightPkr], ["Other charges", t.otherPkr], ["Local delivery in Pakistan", t.localPkr]].map(([k, v]) => `<tr><td>${k}</td><td class="r">${fmt(v)}</td><td class="r">${fmtIdr(v / r.rate)}</td></tr>`).join("")}<tr><td><b>Total landed</b></td><td class="r"><b>${fmt(t.landedPkr)}</b></td><td class="r"><b>${fmtIdr(t.landedIdr)}</b></td></tr></table><h2>Local delivery</h2><table><tr><th>Route</th><th>Transporter</th><th>Workings</th><th class="r">Cost</th></tr>${r.legs.map(g => `<tr><td>${esc(g.from)} → ${esc(g.to)}</td><td>${esc(g.row?.transporter || "—")}</td><td>${esc(g.row ? localWorkings(g.row, g) : g.from === g.to ? "Stays in the arrival city" : "No rate on file")}</td><td class="r">${fmt(g.cost)}</td></tr>`).join("")}</table>`);
   return (
@@ -140,6 +159,9 @@ const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onE
           <div style={{ fontSize: 10, color: G.muted, marginTop: 8 }}>Shared across the goods on each route by weight (by cartons when charged per carton).</div>
         </div></Card>
       </div>
+      {costs.length > 0 && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 12, background: open.length ? "#FFF4E5" : G.pale, borderRadius: 9, padding: "10px 14px", fontSize: 12 }}>
+        {open.length ? <><span>Freight, delivery and other charges of <b>{fmt(total)}</b> are not in your profit yet. Profit counts them once they are under Expenses.</span><Btn sm disabled={busy} onClick={recordCosts}>Record as expenses</Btn></> : <span>Freight, delivery and other charges are recorded under Expenses.</span>}
+      </div>}
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 12, flexWrap: "wrap" }}><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={print}>🖨 Print cost sheet</Btn>{c.status !== "Delivered" && <Btn v="ghost" onClick={onEdit}>✏️ Edit</Btn>}</div><div style={{ display: "flex", gap: 8 }}>{nextStage(c) && <Btn v="success" onClick={onAdvance}>→ {nextStage(c)}</Btn>}<Btn v="secondary" onClick={onClose}>Close</Btn></div></div>
     </BigModal>
   );
@@ -150,7 +172,7 @@ const blankLine = city => ({ product_id: "", product_name: "", goods: "", qty: "
 const ConsignmentForm = ({ ctx, fx, rows, carriers, fr, lr, init, onClose, onSaved }) => {
   const [products] = useTable("products", [ctx.dataVersion]); const [pItems] = useTable("purchase_items", [ctx.dataVersion]);
   const editing = !!init.id;
-  const [f, setF] = useState({ mode: init.mode || "Air", arrival_city: init.arrival_city || "Lahore", booked_on: init.booked_on || todayStr(), doc_no: init.doc_no || "", notes: init.notes || "" });
+  const [f, setF] = useState({ mode: init.mode || "Air", arrival_city: init.arrival_city || startWith("arrivalCities", "Lahore"), booked_on: init.booked_on || todayStr(), doc_no: init.doc_no || "", notes: init.notes || "" });
   const [lines, setLines] = useState(() => (init.lines?.length ? init.lines.map(l => ({ ...l, qty: String(l.qty), unit_price_fc: String(l.unit_price_fc), rate_override: l.rate_override ?? "", local_rate_id: l.local_rate_id || "" })) : [blankLine(init.arrival_city || "Lahore")]));
   const [charges, setCharges] = useState(() => (init.charges?.length ? init.charges.map(c => ({ ...c, amount: String(c.amount) })) : [{ label: "Packing & cartons", amount: "", currency: "IDR" }]));
   const [busy, setBusy] = useState(false);
@@ -187,7 +209,7 @@ const ConsignmentForm = ({ ctx, fx, rows, carriers, fr, lr, init, onClose, onSav
     <BigModal title={editing ? `✏️ Edit ${init.id}` : "📦 New Consignment"} onClose={onClose} width={1120}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 12 }}>
         <Sel label="Air or sea" value={f.mode} onChange={e => setF(s => ({ ...s, mode: e.target.value }))}>{FREIGHT_MODES.map(m => <option key={m}>{m}</option>)}</Sel>
-        <Sel label="Arrives in Pakistan at" value={f.arrival_city} onChange={e => { const city = e.target.value; setF(s => ({ ...s, arrival_city: city })); setLines(ls => ls.map(l => ({ ...l, deliver_to: l.deliver_to === f.arrival_city ? city : l.deliver_to, local_rate_id: "" }))); }}>{ARRIVAL_CITIES.map(c => <option key={c}>{c}</option>)}</Sel>
+        <Sel label="Arrives in Pakistan at" value={f.arrival_city} onChange={e => { const city = e.target.value; setF(s => ({ ...s, arrival_city: city })); setLines(ls => ls.map(l => ({ ...l, deliver_to: l.deliver_to === f.arrival_city ? city : l.deliver_to, local_rate_id: "" }))); }}>{options("arrivalCities", f.arrival_city).map(c => <option key={c}>{c}</option>)}</Sel>
         <Inp label="Booking date" type="date" value={f.booked_on} disabled={editing} onChange={e => setF(s => ({ ...s, booked_on: e.target.value }))} />
         <Inp label="AWB / B/L number" value={f.doc_no} onChange={e => setF(s => ({ ...s, doc_no: e.target.value }))} placeholder="Optional" />
       </div>

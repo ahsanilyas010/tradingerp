@@ -10,7 +10,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
   const NO_EMAIL = "Email delivery is not set up on the server yet. Share the invite link instead.";
   // Calls the edge function as the signed-in user. { missing: true } means it is not deployed or unreachable.
   const callSendInvite = async body => {
-    const { data, error } = await sb.functions.invoke("send-invite", { body });
+    const { data, error } = await sb.functions.invoke("tradedesk-invite", { body });
     if (!error) return data;
     if (error.name === "FunctionsHttpError") {
       let payload = null; try { payload = await error.context.clone().json(); } catch { /* not JSON */ }
@@ -74,7 +74,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     async acceptInvite(token) { await rpc("accept_invite", { p_token: token }); },
     async listTeam() { return rpc("list_team"); },
     async createInvite(email, role) { return rpc("create_invite", { p_email: email, p_role: role }); },
-    // Create an invite and email it through the send-invite edge function. If that function is not deployed the
+    // Create an invite and email it through the tradedesk-invite edge function. If that function is not deployed the
     // invite is still created and the person is told to share the link by hand. Returns { invite, emailed, error }.
     async inviteAndSend(email, role) {
       const r = await callSendInvite({ email, role });

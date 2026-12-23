@@ -1,9 +1,20 @@
 // Client-side invoice "PDF": renders a print-ready HTML document and returns a Blob URL.
 // Opens in a new tab where the browser's Print → Save as PDF produces the PDF. No server needed.
 import { getDb } from "../data/mockApi.js";
+import { dueOn, paidIndex } from "../data/settleRules.js";
 import { CONFIG, fmt } from "./config.js";
 
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const line = (...parts) => parts.filter(Boolean).join(" · "); // leaves out what the company has not filled in
+
+// Printed pages open on this site's own address, so text typed into a name or a note must never run as code there. Only
+// the print button's script carries the nonce; the browser refuses anything else.
+const HEAD = '<meta charset="utf-8">';
+const lockDown = html => {
+  const nonce = crypto.randomUUID();
+  return html.replace(HEAD, `${HEAD}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">`)
+    .replace(/<\/body><\/html>$/, `<script nonce="${nonce}">document.querySelector(".btn").onclick = () => window.print();</script></body></html>`);
+};
 
 export function buildInvoiceHtml(invId) {
   const db = getDb();
@@ -11,11 +22,12 @@ export function buildInvoiceHtml(invId) {
   if (!inv) throw new Error(`Invoice ${invId} not found`);
   const items = db.invoice_items.filter(i => i.invoice_id === invId);
   const cust = db.customers.find(c => c.id === inv.cust_id) || {};
-  const paid = db.payments.filter(p => p.type === "Received" && p.ref_id === invId).reduce((s, p) => s + Number(p.amount), 0);
+  const paid = paidIndex(db, "Received").get(invId) || 0;
   const sub = items.reduce((s, i) => s + Number(i.total), 0);
   const taxRate = Number(inv.tax_rate || 0);
   const tax = Math.round(sub * taxRate / 100);
-  const total = sub + tax;
+  const total = inv.status === "VOIDED" || !items.length ? sub + tax : Number(inv.total); // what was charged, after any discount
+  const discount = Math.round(sub + tax - total);
   const c = CONFIG.company;
   const accent = "#0F3B4C";
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(inv.id)} — ${esc(c.name)}</title>
@@ -40,18 +52,18 @@ td.r,th.r{text-align:right}
 .btn{position:fixed;top:14px;right:14px;background:${accent};color:#fff;border:none;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer}
 @media print{.btn{display:none}body{padding:0}}
 </style></head><body>
-<button class="btn" onclick="window.print()">🖨 Print / Save as PDF</button>
+<button class="btn">🖨 Print / Save as PDF</button>
 <div class="wrap">
-<div class="top"><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.tagline || "")}</div><div class="muted">${esc(c.address)} · ${esc(c.phone)}</div><div class="muted">NTN ${esc(c.ntn)} · STRN ${esc(c.strn)}</div></div>
+<div class="top"><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.tagline || "")}</div><div class="muted">${esc(line(c.address, c.phone))}</div><div class="muted">${esc(line(c.ntn && `NTN ${c.ntn}`, c.strn && `STRN ${c.strn}`))}</div></div>
 <div style="text-align:right"><div style="font-size:22px;font-weight:800;color:${accent}">INVOICE</div><div style="font-size:14px;font-weight:700">${esc(inv.id)}</div><div class="muted">Date: ${esc(inv.date)}</div><div class="muted">Terms: ${esc(inv.pay_terms || "COD")}</div><div style="margin-top:6px"><span class="status">${esc(inv.status)}</span></div></div></div>
-<div class="meta"><div class="box"><b>Bill To</b><div style="font-weight:700">${esc(inv.cust_name)}</div><div>${esc(cust.area || "")}${cust.city ? ", " + esc(cust.city) : ""}</div><div>${esc(cust.owner_name || "")} ${cust.mobile ? "· " + esc(cust.mobile) : ""}</div></div>
-<div class="box"><b>Notes</b><div>${esc(inv.notes || "—")}</div><div class="muted" style="margin-top:6px">Prepared by ${esc((inv.created_by || "").split("@")[0])}</div></div></div>
+<div class="meta"><div class="box"><b>Bill To</b><div style="font-weight:700">${esc(inv.cust_name)}</div><div>${esc([cust.area, cust.city].filter(Boolean).join(", "))}</div><div>${esc(line(cust.owner_name, cust.mobile))}</div></div>
+<div class="box"><b>Notes</b><div>${esc(inv.notes || "—")}</div><div class="muted" style="margin-top:6px">Prepared by ${esc(inv.created_by_name || (inv.created_by || "").split("@")[0])}</div></div></div>
 <table><thead><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
-${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.product_name)}</td><td class="r">${it.qty}</td><td class="r">${fmt(it.rate)}</td><td class="r">${fmt(it.total)}</td></tr>`).join("")}
+${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.product_name)}</td><td class="r">${esc(it.qty)}</td><td class="r">${fmt(it.rate)}</td><td class="r">${fmt(it.total)}</td></tr>`).join("")}
 ${items.length ? "" : `<tr><td colspan="5" class="muted">No line items</td></tr>`}
 </tbody></table>
-<div class="totals"><div><span>Subtotal</span><span>${fmt(sub)}</span></div>${taxRate ? `<div><span>Sales Tax ${taxRate}%</span><span>${fmt(tax)}</span></div>` : ""}<div class="grand"><span>Total</span><span>${fmt(total)}</span></div><div><span>Paid</span><span>${fmt(paid)}</span></div><div style="font-weight:700"><span>Balance Due</span><span>${fmt(Math.max(0, total - paid))}</span></div></div>
-<div class="foot"><span>Thank you for your business.</span><span>${esc(c.email)} · Generated by TradeDesk ERP</span></div>
+<div class="totals"><div><span>Subtotal</span><span>${fmt(sub)}</span></div>${taxRate ? `<div><span>Sales Tax ${taxRate}%</span><span>${fmt(tax)}</span></div>` : ""}${discount > 0 ? `<div><span>Discount</span><span>- ${fmt(discount)}</span></div>` : ""}<div class="grand"><span>Total</span><span>${fmt(total)}</span></div><div><span>Paid</span><span>${fmt(paid)}</span></div><div style="font-weight:700"><span>Balance Due</span><span>${fmt(dueOn(inv, paid))}</span></div></div>
+<div class="foot"><span>Thank you for your business.</span><span>${esc(line(c.email, "Generated by TradeDesk ERP"))}</span></div>
 </div></body></html>`;
 }
 
@@ -60,7 +72,7 @@ export async function invoicePost(invId) {
   await new Promise(r => setTimeout(r, 120));
   const html = buildInvoiceHtml(invId);
   if (cache[invId]) URL.revokeObjectURL(cache[invId]);
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const url = URL.createObjectURL(new Blob([lockDown(html)], { type: "text/html" }));
   cache[invId] = url;
   return { success: true, url, pdfUrl: url };
 }
@@ -68,7 +80,7 @@ export async function invoicePost(invId) {
 // Generic printable document for other modules (quotes, POs, receipts, reports).
 export function openPrintable(title, bodyHtml) {
   const c = CONFIG.company;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:'Segoe UI',Arial,sans-serif;color:#1b2b30;padding:28px;max-width:860px;margin:0 auto}h1{color:#0F3B4C;font-size:20px;margin:0}h2{font-size:15px;margin:18px 0 8px}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th{background:#0F3B4C;color:#fff;text-align:left;padding:7px 9px;font-size:10px;text-transform:uppercase}td{padding:7px 9px;border-bottom:1px solid #e3eeee}.r{text-align:right}.muted{color:#5b7a80;font-size:11px}.btn{position:fixed;top:12px;right:12px;background:#0F3B4C;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer}@media print{.btn{display:none}}</style></head><body><button class="btn" onclick="window.print()">🖨 Print / Save as PDF</button><h1>${esc(c.name)}</h1><div class="muted">${esc(c.address)} · ${esc(c.phone)}</div><h2>${esc(title)}</h2>${bodyHtml}<p class="muted" style="margin-top:28px">Generated by TradeDesk ERP · ${new Date().toLocaleString()}</p></body></html>`;
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:'Segoe UI',Arial,sans-serif;color:#1b2b30;padding:28px;max-width:860px;margin:0 auto}h1{color:#0F3B4C;font-size:20px;margin:0}h2{font-size:15px;margin:18px 0 8px}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th{background:#0F3B4C;color:#fff;text-align:left;padding:7px 9px;font-size:10px;text-transform:uppercase}td{padding:7px 9px;border-bottom:1px solid #e3eeee}.r{text-align:right}.muted{color:#5b7a80;font-size:11px}.btn{position:fixed;top:12px;right:12px;background:#0F3B4C;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer}@media print{.btn{display:none}}</style></head><body><button class="btn">🖨 Print / Save as PDF</button><h1>${esc(c.name)}</h1><div class="muted">${esc(line(c.address, c.phone))}</div><h2>${esc(title)}</h2>${bodyHtml}<p class="muted" style="margin-top:28px">Generated by TradeDesk ERP · ${new Date().toLocaleString()}</p></body></html>`;
+  const url = URL.createObjectURL(new Blob([lockDown(html)], { type: "text/html" }));
   window.open(url, "_blank", "noopener,noreferrer");
 }

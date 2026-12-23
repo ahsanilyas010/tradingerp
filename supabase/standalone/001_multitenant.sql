@@ -1,5 +1,7 @@
 -- TradeDesk ERP: multi-tenant schema for Supabase.
--- Run in the Supabase SQL editor (or `supabase db push`). Safe to read top to bottom.
+-- Run in the Supabase SQL editor of a project that runs nothing but TradeDesk. These files (001 to 007) are kept outside
+-- supabase/migrations so that `supabase db push` never runs them: in a shared project they would replace the other apps'
+-- sign-up steps. See README, "Sharing a Supabase project that already runs other apps".
 --
 -- Model
 --   tenants          one row per customer business (the thing you sell to)
@@ -10,6 +12,12 @@
 -- Isolation: every table has row-level security. A signed-in user can only see rows of
 -- their own tenant. Nothing the browser sends can change plan, status or admin rights.
 -- The founder dashboard reads through security-definer functions that check platform_admins.
+
+do $$ begin
+  if to_regclass('public.user_roles') is not null or to_regclass('public.tradedesk_logins') is not null then
+    raise exception 'This project already runs other apps. Use supabase/shared/tradedesk_shared_project.sql instead.';
+  end if;
+end $$;
 
 create extension if not exists pgcrypto;
 
