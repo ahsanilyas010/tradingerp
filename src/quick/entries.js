@@ -3,7 +3,7 @@
 // stock and payment rules hold. The same entry can be applied to any newer copy of the workspace, and only counts once.
 // A later assistant can create the same entries: check them with `problemWith`, show them to the person, then add them.
 import { getDb, sbPost } from "../data/mockApi.js";
-import { todayStr, dayStr } from "../lib/config.js";
+import { CONFIG, todayStr, dayStr, roundMoney } from "../lib/config.js";
 import { nextInvoiceId, startWith } from "../lib/settings.js";
 
 export const KINDS = {
@@ -18,7 +18,8 @@ const KEEP = 500, KEEP_DATA = 100;             // how many applied entries a wor
 const num = v => Number(v) || 0;
 const norm = s => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
-export const linesTotal = items => items.reduce((s, i) => s + num(i.qty) * num(i.rate), 0);
+const lineTotal = i => roundMoney(num(i.qty) * num(i.rate));
+export const linesTotal = items => roundMoney(items.reduce((s, i) => s + lineTotal(i), 0));
 export const amountOf = e => (e.kind === "quote" || e.kind === "invoice" ? linesTotal(e.data.items) : e.kind === "stock" ? null : num(e.data.amount));
 
 export function blankEntry(kind) {
@@ -44,7 +45,7 @@ export function problemWith(kind, d) {
   }
   if (kind === "stock") { if (!d.product_id) return "Choose the product"; if (!above0(d.qty)) return "Enter the quantity"; }
   if (kind === "expense" && !d.category) return "Choose what it was for";
-  if ((kind === "payment" || kind === "expense") && !above0(d.amount)) return "Enter the amount";
+  if ((kind === "payment" || kind === "expense") && !(roundMoney(d.amount) > 0)) return "Enter the amount";
   return d.date ? "" : "Enter the date";
 }
 
@@ -68,7 +69,7 @@ const APPLY = {
   },
   async invoice(e, d, ref) {
     const c = await customerFor(d.party, e), db = getDb(), id = ref || nextInvoiceId(db.invoices);
-    const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), total: num(i.qty) * num(i.rate), notes: "" }));
+    const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), total: lineTotal(i), notes: "" }));
     await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, total: linesTotal(items), status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: e.by, notes: d.notes, items } });
     return id;
   },
@@ -76,7 +77,7 @@ const APPLY = {
     const id = `PAY-${e.id}`, made = d.type === "Made";
     if (made && !getDb().vendors.some(v => v.id === d.party.id)) throw new Error(`${d.party.name} is no longer in your vendor list. Choose another vendor.`);
     const party = made ? d.party : await customerFor(d.party, e);
-    await sbPost("upsert_payment", { payment: { id, date: d.date, type: made ? "Made" : "Received", party_id: party.id, amount: num(d.amount), method: d.method, notes: d.notes } });
+    await sbPost("upsert_payment", { payment: { id, date: d.date, type: made ? "Made" : "Received", party_id: party.id, amount: roundMoney(d.amount), method: d.method, notes: d.notes } });
     return id;
   },
   async stock(e, d) {
@@ -86,7 +87,7 @@ const APPLY = {
   },
   async expense(e, d) {
     const id = `EXP-${e.id}`;
-    await sbPost("upsert_expense", { expense: { id, date: d.date, category: d.category, amount: num(d.amount), notes: d.notes, by: e.by } });
+    await sbPost("upsert_expense", { expense: { id, date: d.date, category: d.category, amount: roundMoney(d.amount), notes: d.notes, by: e.by } });
     return id;
   },
 };
@@ -104,6 +105,8 @@ export function appliedRef(id) {
 export async function applyEntry(entry, version, ref) {
   const had = appliedRef(entry.id);
   if (had) return had;
+  // The business can still change its currency before its first entry. 500 rupees must not be saved as 500 dollars.
+  if (entry.currency && entry.currency !== CONFIG.currency && entry.kind !== "stock") throw new Error(`You entered this in ${entry.currency}, but your books are now in ${CONFIG.currency}. Correct the amount and save it again.`);
   const problem = KINDS[entry.kind] ? problemWith(entry.kind, entry.data) : "This entry was made by a newer version of TradeDesk. Reload the page.";
   if (problem) throw new Error(problem);
   const got = await APPLY[entry.kind](entry, entry.data, ref), db = getDb();
@@ -115,5 +118,5 @@ export async function applyEntry(entry, version, ref) {
 /** A short message to send to the customer. */
 export function shareText(e, ref, company, money) {
   const d = e.data, head = `${KINDS[e.kind].label} ${ref} from ${company}`;
-  return [head, `For: ${d.party.name}`, `Date: ${d.date}`, "", ...d.items.map(i => `${i.name}: ${i.qty} x ${money(i.rate)} = ${money(num(i.qty) * num(i.rate))}`), "", `Total: ${money(linesTotal(d.items))}`, d.valid_until && `Valid until: ${d.valid_until}`, d.notes].filter(x => x != null && x !== false).join("\n").trim();
+  return [head, `For: ${d.party.name}`, `Date: ${d.date}`, "", ...d.items.map(i => `${i.name}: ${i.qty} x ${money(i.rate)} = ${money(lineTotal(i))}`), "", `Total: ${money(linesTotal(d.items))}`, d.valid_until && `Valid until: ${d.valid_until}`, d.notes].filter(x => x != null && x !== false).join("\n").trim();
 }

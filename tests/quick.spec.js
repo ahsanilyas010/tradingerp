@@ -73,3 +73,15 @@ test("given an unsaved change in the workspace, opening quick entry saves it fir
   await page.getByRole("link", { name: "Quick Entry" }).click(); await expect(status(page)).toHaveText("All saved");
   expect((await db(a)).customers.map(c => c.name)).toEqual(["Just Typed"]);
 });
+
+test("given the office changed currency while an expense waited on the phone, the person is asked to correct it", async ({ page, context }) => {
+  const a = await start(page);
+  await context.setOffline(true); const record = async amount => { await page.getByLabel(/^Amount/).fill(amount); await page.getByRole("button", { name: "Save expense" }).click(); };
+  await page.getByRole("button", { name: /^Expense/ }).click(); await expect(page.getByLabel("Amount (PKR)")).toBeVisible();
+  await page.getByLabel("What was it for?").selectOption({ index: 1 }); await record("500"); await expect(status(page)).toHaveText("1 waiting to send");
+  const { data: t } = await a.api.from("tenant_data").select("tenant_id, version, snapshot").single();
+  const { error } = await a.api.rpc("save_snapshot", { p_tenant: t.tenant_id, p_snapshot: { ...t.snapshot, config: { ...t.snapshot.config, currency: "USD" } }, p_expected: t.version }); expect(error).toBeNull();
+  await context.setOffline(false); await expect(page.locator(".qk-entry.problem")).toContainText("your books are now in USD"); await expect(page.locator(".qk-entry.problem")).toContainText("PKR 500");
+  await page.getByRole("button", { name: "Correct it" }).click(); await expect(page.getByLabel("Amount (USD)")).toHaveValue("500"); await record("1.80");
+  await expect(page.locator(".qk-entry.saved")).toContainText("USD 1.80"); expect((await db(a)).expenses.map(e => e.amount)).toEqual([1.8]);
+});

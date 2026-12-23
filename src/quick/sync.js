@@ -30,9 +30,9 @@ const edit = (ws, change) => { const rows = change(readOutbox(ws)); writeOutbox(
 const mark = (ws, id, patch) => edit(ws, rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
 export const waiting = ws => readOutbox(ws).filter(e => e.state === "waiting");
 
-/** Adds an entry to the ones waiting on this phone. Throws when the phone cannot store it. */
-export function addEntry(ws, kind, data, replaces) {
-  const entry = { id: newId(), kind, data, at: new Date().toISOString(), by: ws.user.email, state: "waiting" };
+/** Adds an entry, with amounts in `currency`, to the ones waiting on this phone. Throws when the phone cannot store it. */
+export function addEntry(ws, kind, data, replaces, currency) {
+  const entry = { id: newId(), kind, data, currency, at: new Date().toISOString(), by: ws.user.email, state: "waiting" };
   edit(ws, rows => {
     const rest = rows.filter(r => r.id !== replaces), sent = rest.filter(r => r.state === "saved").slice(0, KEEP_SENT);
     return [entry, ...rest.filter(r => r.state !== "saved" || sent.includes(r))];
