@@ -135,12 +135,12 @@ src/
   lib/router.js           page addresses
   auth/AuthPage.jsx       sign in, register, reset password, confirm email
   settings/MySettings.jsx each person's own settings
+  founder/SiteSettings.jsx  what the founder changes without code
   legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
-  founder/SiteSettings.jsx  what the founder changes without code
-  lib/site.js             site settings and their starting values
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
+  lib/site.js             site settings and their starting values
   lib/config.js           runtime settings (company, currency, tax)
   lib/invoiceDoc.js       in-browser invoice / printable documents
   lib/exportCalc.js       Exporter edition rules: FX, freight slabs, local delivery, landed cost
