@@ -14,6 +14,7 @@ import {
   ScrollText, HandCoins, Weight, Route, Calculator,
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
+import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
 import { CONFIG, fmt } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
@@ -37,6 +38,7 @@ export const G = {
 
 // Colorful icon + accent per nav item (keyed by tab id).
 export const NAV_ICONS = {
+  products:      { Icon: Package,         color: "#10B981" },
   settings:      { Icon: Settings,        color: "#607D8B" },
   "my-settings": { Icon: Sliders,         color: "#0EA5E9" },
   users:         { Icon: ShieldCheck,     color: "#1565C0" },
@@ -178,7 +180,7 @@ export const Kpi = ({label,value,sub,color,trend,icon:Ico}) => (
   </div>
 );
 export const Modal = ({title,onClose,children,wide}) => (
-  <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:12}}>
+  <div role="dialog" aria-modal="true" aria-label={typeof title==="string"?title:undefined} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:12}}>
     <div style={{background:G.white,borderRadius:14,width:"100%",maxWidth:wide?720:480,maxHeight:"92vh",overflow:"auto",boxShadow:"0 24px 80px rgba(0,0,0,0.35)"}}>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 20px",background:G.dark,borderRadius:"14px 14px 0 0"}}>
         <h3 style={{margin:0,color:G.white,fontSize:15,fontWeight:700}}>{title}</h3>
@@ -381,7 +383,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if (showSync) setSyncing(true); else setLoading(true);
     try {
       // All financial data loads from Supabase — fast, no GAS dependency
-      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts] = await Promise.all([
+      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts, stockSummary] = await Promise.all([
         sbPost("customers"),
         sbPost("vendors"),
         sbPost("invoices"),
@@ -389,6 +391,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         sbPost("payments"),
         sbPost("expenses"),
         sbPost("products"),
+        sbPost("stock_summary"),
       ]);
       const vMap = Object.fromEntries((sbVendors || []).map(v => [v.id, v]));
       const normalizedPayments = (sbPayments || []).map(p => ({ ...p, partyId: p.party_id || p.partyId, refId: p.ref_id || p.refId }));
@@ -396,10 +399,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       normalizedPayments.forEach(p => { if (p.refId && p.type === "Made") paysByRef[p.refId] = (paysByRef[p.refId] || 0) + Number(p.amount); });
       // Map Supabase products to CRM inventory format
       const sbProductList = sbProducts || [];
-      const products = sbProductList.map(p => ({ id: p.id, name: p.name, category: p.category, tradePrice: Number(p.trade_price) || 0, currentStock: p.current_stock ?? 0 }));
-      const inventory = sbProductList.map(p => ({ pid: p.id, pname: p.name, category: p.category, cost: Number(p.trade_price) || 0, stock: p.current_stock ?? 0, minStock: p.min_stock ?? 0, purchased: 0, sold: 0 }));
+      const products = sbProductList.map(p => ({ id: p.id, name: p.name, category: p.category, tradePrice: Number(p.trade_price) || 0, currentStock: p.current_stock ?? 0, cost: costOf(p), stocked: isStocked(p) }));
+      const inventory = sbProductList.map(p => ({ pid: p.id, pname: p.name, category: p.category, cost: costOf(p), stock: p.current_stock ?? 0, minStock: p.min_stock ?? 0, purchased: stockSummary.moved[p.id]?.in || 0, sold: stockSummary.moved[p.id]?.sold || 0 }));
       setData(prev => ({
         ...prev,
+        stock: stockSummary,
         products,
         inventory,
         customers: (sbCustomers || []).map(c => ({ ...c, phone: c.mobile || c.phone, contact: c.owner_name || c.contact, openBal: c.open_bal ?? c.openBal ?? 0 })),
@@ -437,9 +441,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const totalReceived   = useMemo(()=>payments.filter(p=>p.type==="Received").reduce((s,p)=>s+Number(p.amount)||0,0),[payments]);
   const totalPurchases  = useMemo(()=>purchases.reduce((s,p)=>s+Number(p.total)||0,0),[purchases]);
   const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+Number(e.amount)||0,0),[expenses]);
-  const netProfit       = totalRevenue - totalPurchases - totalExpenses;
+  // Only what was sold counts as cost. Goods still in stock are an asset until then (src/data/stockRules.js).
+  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses}),[invoices,purchases,expenses]);
+  const { costOfSales, gross: grossProfit, net: netProfit } = profit;
   const totalAR         = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial").reduce((s,i)=>s+Number(i.total)||0,0),[invoices]);
-  const grossProfit     = totalRevenue - totalPurchases;
   const gpMargin        = totalRevenue ? ((grossProfit/totalRevenue)*100).toFixed(1) : 0;
   const npMargin        = totalRevenue ? ((netProfit/totalRevenue)*100).toFixed(1)   : 0;
   const unpaidInv       = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial"),[invoices]);
@@ -547,6 +552,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
 
+  const nextInvoiceId = () => `INV-${String(Math.max(999, ...invoices.map(i => Number(/^INV-(\d+)$/.exec(i.id)?.[1]) || 0)) + 1).padStart(4, "0")}`;
   const saveInvoice = async (formData) => {
   try {
     const cust = customers.find(c => c.id === formData.custId);
@@ -562,7 +568,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         notes: item.notes || "",
       };
     });
-    const invId = formData.invId || formData.id || (() => { const ids = invoices.map(i=>i.id).filter(id=>/^INV-\d+$/.test(id)); const max = ids.length ? Math.max(...ids.map(id=>parseInt(id.split('-')[1],10))) : 999; return `INV-${String(max+1).padStart(4,'0')}`; })();
+    const invId = formData.invId || formData.id || nextInvoiceId();
     const invTotal = enrichedItems.reduce((s,i)=>s+i.total,0);
     await sbPost("upsert_invoice", {
       invoice: {
@@ -660,7 +666,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const adjustStock = async (d) => {
     try {
-      const r = await sbPost("adjust_stock", { pid: d.pid, delta: d.delta });
+      const r = await sbPost("adjust_stock", { pid: d.pid, delta: d.delta, reason: d.reason });
       notify(`✅ ${d.pid} stock → ${r.stock}`);
       closeModal();
       await loadData(true);
@@ -680,9 +686,17 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     try {
       const poId = d.id || `PO-${Date.now()}`;
       const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, total: (Number(it.qty) || 0) * (Number(it.rate) || 0), notes: it.notes || "" }));
-      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, items } });
-      notify("✅ Purchase saved");
+      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), items } });
+      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}` } });
+      notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
+      await loadData(true);
+    } catch(e) { notify("❌ "+e.message,"err"); }
+  };
+  const receivePurchase = async (p) => {
+    try {
+      await sbPost("upsert_purchase", { purchase: { id: p.id, status: "Received", moves_stock: true } });
+      notify(`📦 ${p.id} received, goods added to stock`);
       await loadData(true);
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
@@ -781,7 +795,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   ];
   // Shared context handed to TradeDesk extension pages
   const ctx = { company: CONFIG.company, allScreens: NAV_FLAT, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
-    totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, unpaidInv, lowStock,
+    totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, profit, stock: data?.stock, unpaidInv, lowStock,
     notify, setTab, setModal, closeModal, exportCsv, loadData, loadSupabase, pushUndo, dataVersion, bump:()=>setDataVersion(v=>v+1), resetDemo, isMobile, search, setSearch, markPaid, savePayment, saveExpense, savePurchase, addCustomer, pdfCache, cachePdf };
 
   // ── DASHBOARD ─────────────────────────────────────────────
@@ -843,7 +857,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         {showFin&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>P&L Snapshot</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
-            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods",v:-totalPurchases,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
+            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
               <div key={i} style={{display:"flex",justifyContent:"space-between",paddingTop:r.border?"7px":0,borderTop:r.border?`2px solid ${G.pale}`:"none"}}>
                 <span style={{fontSize:r.big?13:11,fontWeight:r.bold?700:400,color:G.ink}}>{r.l}</span>
                 <span style={{fontSize:r.big?14:11,fontWeight:r.bold?800:500,color:r.c}}>{r.v<0?`(${fmt(-r.v)})`:fmt(r.v)}</span>
@@ -1125,7 +1139,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         ))}
       </div>
       <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-        <TblWrap compact heads={["PO ID","Date","Vendor","Total",...(showFin?["Paid","Balance"]:[]),"Notes"]}
+        <TblWrap compact heads={["PO ID","Date","Vendor","Total",...(showFin?["Paid","Balance"]:[]),"Goods","Notes",""]}
           rows={purchases.map(p=>[
             <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.id}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.date}</span>,
@@ -1133,7 +1147,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
             <span style={{fontWeight:700,fontSize:11}}>{fmt(p.total)}</span>,
             ...(showFin?[<span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(p.paid)}</span>,
             <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{fmt(p.total-p.paid)}</span>]:[]),
+            <span style={{fontSize:10,fontWeight:700,color:p.status==="Ordered"?G.amber:G.mid}}>{p.status==="Ordered"?"On order":p.goods_value?"Received":"—"}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.notes}</span>,
+            // Purchases in a foreign currency are kept under Vendors, and their goods arrive by consignment.
+            p.total_fc?null:<div style={{display:"flex",gap:4}}>
+              {p.status==="Ordered"&&<Btn sm v="success" onClick={()=>receivePurchase(p)}>Receive goods</Btn>}
+              <Btn sm v="ghost" onClick={()=>setModal({t:"editPurchase",d:p})}>✏️</Btn>
+            </div>,
           ])}
         />
       </div>
@@ -1176,8 +1196,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const PnL = () => (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {profit.uncosted.length>0&&<div style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:600,color:G.ink}}>⚠️ Profit is shown too high: {profit.uncosted.length===1?"a product was":`${profit.uncosted.length} products were`} sold with no cost recorded ({profit.uncosted.slice(0,3).join(", ")}{profit.uncosted.length>3?" and more":""}). Record the purchase, or enter the cost under Products.</div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
-        {[{l:"Revenue",v:fmt(totalRevenue),c:G.mid},{l:"COGS",v:fmt(totalPurchases),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
+        {[{l:"Revenue",v:fmt(totalRevenue),c:G.mid},{l:"COGS",v:fmt(costOfSales),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:10,padding:"12px 15px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:18,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1188,7 +1209,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Total Purchases",v:-totalPurchases,indent:true,neg:true},{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;
@@ -1202,7 +1223,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.mid,padding:"10px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:12}}>Revenue vs Cost</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:10}}>
-            {[{l:"Revenue",v:totalRevenue,max:totalRevenue,c:G.mid},{l:"COGS",v:totalPurchases,max:totalRevenue,c:G.purple},{l:"Gross Profit",v:grossProfit,max:totalRevenue,c:G.light},{l:"Expenses",v:totalExpenses,max:totalRevenue,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:totalRevenue,c:netProfit>=0?G.mid:G.red}].map(row=>(
+            {[{l:"Revenue",v:totalRevenue,max:totalRevenue,c:G.mid},{l:"COGS",v:costOfSales,max:totalRevenue,c:G.purple},{l:"Gross Profit",v:grossProfit,max:totalRevenue,c:G.light},{l:"Expenses",v:totalExpenses,max:totalRevenue,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:totalRevenue,c:netProfit>=0?G.mid:G.red}].map(row=>(
               <div key={row.l}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}><span style={{fontSize:10,fontWeight:600,color:G.ink}}>{row.l}</span><span style={{fontSize:10,fontWeight:700,color:row.c}}>{fmt(row.v)}</span></div>
                 <div style={{height:7,background:G.pale,borderRadius:4}}><div style={{height:"100%",width:`${Math.min(100,Math.max(0,(row.v/row.max)*100)).toFixed(1)}%`,background:row.c,borderRadius:4}}/></div>
@@ -1376,10 +1397,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       const editing = modal.t==="editInvoice" ? modal.d : null;
       const prefill = modal.t==="newInvoice" ? modal.prefill : null;
       const InvForm=stable("InvForm",()=>()=>{
-        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||"COD",notes:prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
+        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||"COD",notes:editing?.notes||prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
         const [loading, setLoading] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(!!editing);
         const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const short=products.filter(p=>p.stocked&&f.items.reduce((s,i)=>s+(i.pid===p.id?+i.qty||0:0),0)>p.currentStock);
 
         useEffect(()=>{
           if(!editing) return;
@@ -1420,15 +1442,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           }
           return{...p,items:it};
         });
-        const nextInvId = (() => {
-          const ids = invoices.map(i=>i.id).filter(id=>/^INV-\d+$/.test(id));
-          const max = ids.length ? Math.max(...ids.map(id=>parseInt(id.split('-')[1],10))) : 9;
-          return `INV-${String(Math.max(max+1,10)).padStart(4,'0')}`;
-        })();
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{background:G.pale,borderRadius:8,padding:"7px 12px",fontSize:11,color:G.dark,fontWeight:600,marginBottom:2}}>
-              Invoice # <span style={{color:G.mid,fontWeight:800}}>{editing?editing.id:nextInvId}</span> {!editing&&<span style={{color:G.muted,fontWeight:400}}>(auto-assigned on save)</span>}
+              Invoice # <span style={{color:G.mid,fontWeight:800}}>{editing?editing.id:nextInvoiceId()}</span> {!editing&&<span style={{color:G.muted,fontWeight:400}}>(auto-assigned on save)</span>}
             </div>
             {itemsLoading&&<div style={{fontSize:11,color:G.muted}}>⏳ Loading invoice items…</div>}
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -1456,6 +1473,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 <button onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==idx)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
               </div>
             ))}
+            {!editing&&short.length>0&&<div style={{fontSize:11,fontWeight:700,color:G.amber}}>⚠ More than you have in stock: {short.map(p=>`${p.name} (${p.currentStock} left)`).join(", ")}. You can still save; stock will go below zero.</div>}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:4}}>
               <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,{pid:"",qty:1,rate:0}]}))}>+ Line</Btn>
               <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
@@ -1709,29 +1727,85 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     }
 
     // ── New Purchase ──────────────────────────────────────────
-    if(modal.t==="newPurchase"){
+    if(modal.t==="newPurchase"||modal.t==="editPurchase"){
+      const editing = modal.t==="editPurchase" ? modal.d : null;
       const PurForm=stable("PurForm",()=>()=>{
-        const [f,setF]=useState({vendorId:"",date:todayStr(),total:"",paid:"0",notes:""});
+        const blank={pid:"",pname:"",qty:1,rate:""};
+        const [f,setF]=useState({vendorId:editing?.vendorId||"",date:editing?.date||todayStr(),paid:"",notes:editing?.notes||"",received:editing?editing.status!=="Ordered":true,items:editing?[]:[blank]});
+        const [ready,setReady]=useState(!editing); const [old,setOld]=useState(false); const [busy,setBusy]=useState(false);
+        useEffect(()=>{
+          if(!editing) return;
+          let on=true;
+          sbPost("purchase_items",{purchase_id:editing.id}).then(d=>{
+            if(!on) return;
+            // A purchase from before stock was tracked: its goods are already in the stock count, so leave stock alone.
+            setOld(!editing.moves_stock&&editing.status!=="Ordered"&&d.some(i=>i.product_id));
+            setF(p=>({...p,items:d.length?d.map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:editing.total}]}));
+            setReady(true);
+          }).catch(e=>{ if(on) notify("❌ Could not load items: "+e.message,"err"); });
+          return ()=>{on=false;};
+        },[]);
+        const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const setLine=(i,patch)=>setF(p=>({...p,items:p.items.map((x,j)=>j===i?{...x,...patch}:x)}));
+        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,pr?{pid:v,pname:pr.name,rate:pr.cost||""}:{pid:v,pname:"",rate:""});};
+        const save=async()=>{
+          if(!f.vendorId){notify("Select a vendor","err");return;}
+          if(!f.items.length||f.items.some(i=>!i.pid)){notify("Select a product on every line","err");return;}
+          if(f.items.some(i=>i.pid==="other"&&!i.pname.trim())){notify("Describe what you bought","err");return;}
+          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||!validNum(i.rate)||+i.rate<0)){notify("Enter a quantity and a cost on every line","err");return;}
+          if(total<=0){notify("Enter the cost","err");return;}
+          if(f.paid!==""&&(!validNum(f.paid)||+f.paid<0)){notify("Paid amount is invalid","err");return;}
+          if(+f.paid>total){notify("Paid cannot exceed total","err");return;}
+          setBusy(true);
+          await savePurchase({...f,id:editing?.id,total,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
+          setBusy(false);
+        };
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
-            <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,vendorId:e.target.value}))}>
-              <option value="">— Select Vendor —</option>
-              {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
-            </Sel>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,vendorId:e.target.value}))}>
+                <option value="">— Select Vendor —</option>
+                {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
+              </Sel>
               <Inp label="PO Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
-              <Inp label={`Total Amount (${CONFIG.currency})`} type="number" value={f.total} onChange={e=>setF(p=>({...p,total:e.target.value}))} placeholder="0"/>
-              <Inp label="Amount Paid" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>
+              {!editing&&showFin&&<Inp label="Amount Paid Now" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
               <Inp label="Notes / Vendor Invoice Ref" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Invoice #"/>
             </div>
+            <div style={{fontWeight:700,color:G.dark,fontSize:10,textTransform:"uppercase",letterSpacing:"0.07em"}}>What you bought (quantity, cost of one)</div>
+            {!ready&&<div style={{fontSize:11,color:G.muted}}>⏳ Loading…</div>}
+            {f.items.map((it,i)=>(
+              <div key={i} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 1fr 1fr auto",gap:8,alignItems:"flex-end"}}>
+                <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                  <Sel value={it.pid} onChange={e=>pick(i,e.target.value)}>
+                    <option value="">— Product —</option>
+                    {products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                    <option value="other">Something else (not kept in stock)</option>
+                    {it.pid&&it.pid!=="other"&&!prodMap[it.pid]&&<option value={it.pid}>{it.pname} (deleted)</option>}
+                  </Sel>
+                  {it.pid==="other"&&<Inp value={it.pname} onChange={e=>setLine(i,{pname:e.target.value})} placeholder="What was it?"/>}
+                </div>
+                <Inp type="number" value={it.qty} onChange={e=>setLine(i,{qty:e.target.value})} placeholder="Qty"/>
+                <Inp type="number" value={it.rate} onChange={e=>setLine(i,{rate:e.target.value})} placeholder="Cost each"/>
+                <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark}}>{fmt((+it.qty||0)*(+it.rate||0))}</div>
+                <button aria-label="Remove line" onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==i)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
+              </div>
+            ))}
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,blank]}))}>+ Line</Btn>
+              <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
+            </div>
+            {old?<div style={{fontSize:11,color:G.muted}}>This purchase is from before stock was tracked, so changing it does not change stock.</div>
+              :<label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
+                <input type="checkbox" checked={f.received} onChange={e=>setF(p=>({...p,received:e.target.checked}))}/> Goods received (adds them to stock)
+              </label>}
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
-              <Btn onClick={()=>{if(!f.vendorId){notify("Select a vendor","err");return;}if(!validNum(f.total)||+f.total<=0){notify("Enter a valid total","err");return;}if(!validNum(f.paid)){notify("Paid amount is invalid","err");return;}if(+f.paid>+f.total){notify("Paid cannot exceed total","err");return;}savePurchase(f);}}>💾 Save Purchase</Btn>
+              <Btn onClick={save} disabled={!ready||busy}>💾 Save Purchase</Btn>
             </div>
           </div>
         );
       });
-      return <Modal title="🛒 New Purchase" onClose={closeModal}><PurForm/></Modal>;
+      return <Modal title={editing?`✏️ Edit Purchase — ${editing.id}`:"🛒 New Purchase"} onClose={closeModal} wide><PurForm/></Modal>;
     }
 
     // ── Add Customer ──────────────────────────────────────────
@@ -2357,7 +2431,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       setBusy(true);
       try {
         // Whitelist real product columns (the products table has no sale_price or unit column).
-        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
+        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),cost_price:Number(form.cost_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
         if(pModal==="add"){await sbPost("insert_product",{product:prod});notify("✅ Product added");}
         else{await sbPost("update_product",{id:form.id,...prod});notify("✅ Product updated");}
         setPModal(null); await loadSupabase(true);
@@ -2397,6 +2471,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 <Inp label="Name *" value={form.name||""} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/>
                 <Inp label="Category" value={form.category||""} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/>
                 <Inp label="Trade Price" type="number" value={form.trade_price||0} onChange={e=>setForm(f=>({...f,trade_price:e.target.value}))}/>
+                <Inp label="Cost Price" type="number" value={form.cost_price||0} onChange={e=>setForm(f=>({...f,cost_price:e.target.value}))}/>
                 <Inp label="Current Stock" type="number" value={form.current_stock||0} onChange={e=>setForm(f=>({...f,current_stock:e.target.value}))}/>
                 <Inp label="Min Stock" type="number" value={form.min_stock||0} onChange={e=>setForm(f=>({...f,min_stock:e.target.value}))}/>
               </div>

@@ -176,7 +176,7 @@ const InvoiceForm = ({ ctx, fx, ledger, onClose, onSaved }) => {
     const id = nextId(ctx.purchases, "PO");
     const total = Math.round(totalFc * rate);
     const invNo = f.inv_no || `INV/${new Date().getFullYear()}/${id.slice(3)}`;
-    await sbPost("upsert_purchase", { purchase: { id, date: f.date, vendor_id: f.vendor_id, total, notes: `Vendor Inv #${invNo}`, status: "Ordered", currency: "IDR", total_fc: totalFc, fx_rate: rate, vendor_inv_no: invNo, due_date: f.due, items: good.map(l => { const pr = products.find(x => x.id === l.product_id); const fc = Number(l.qty) * Number(l.price); return { product_id: l.product_id, product_name: l.name, qty: Number(l.qty), unit: l.unit || "pcs", rate_fc: Number(l.price), total_fc: fc, rate: round2(Number(l.price) * rate), total: Math.round(fc * rate), weight_kg: pr?.weight_kg ?? null, notes: "" }; }) } });
+    await sbPost("upsert_purchase", { purchase: { id, date: f.date, vendor_id: f.vendor_id, total, notes: `Vendor Inv #${invNo}`, status: "Ordered", moves_stock: false /* goods arrive by consignment */, currency: "IDR", total_fc: totalFc, fx_rate: rate, vendor_inv_no: invNo, due_date: f.due, items: good.map(l => { const pr = products.find(x => x.id === l.product_id); const fc = Number(l.qty) * Number(l.price); return { product_id: l.product_id, product_name: l.name, qty: Number(l.qty), unit: l.unit || "pcs", rate_fc: Number(l.price), total_fc: fc, rate: round2(Number(l.price) * rate), total: Math.round(fc * rate), weight_kg: pr?.weight_kg ?? null, notes: "" }; }) } });
     let applied = 0;
     if (f.useAdv && row) {
       let paidFc = 0, paidPkr = 0;

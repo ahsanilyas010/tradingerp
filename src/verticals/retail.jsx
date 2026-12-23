@@ -31,7 +31,7 @@ const PosPage = ({ ctx }) => {
       for (const it of items) { await sbPost("upsert", { table: "pos_sale_items", label: "POS item", row: { ...it, id: `${id}-${it.product_id}` } }); await sbPost("adjust_stock", { pid: it.product_id, delta: -it.qty }); }
       // Post to the finance core as a paid invoice so P&L, ledger and tax see it.
       const c = ctx.customers.find(x => x.id === cust);
-      await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", total, status: "Paid", pay_terms: method, created_by: ctx.user.email, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, items: items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.price, total: i.total, notes: "" })) } });
+      await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", total, status: "Paid", pay_terms: method, created_by: ctx.user.email, moves_stock: false /* taken out above */, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, items: items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.price, total: i.total, notes: "" })) } });
       await sbPost("upsert_payment", { payment: { id: `PAY-${id}`, date: date.slice(0, 10), type: "Received", party_id: cust || "WALKIN", ref_id: id, amount: total, notes: `POS ${method}`, method } });
       if (cust) { const l = (await sbPost("list", { table: "loyalty" })).find(x => x.customer_id === cust); if (l) await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...l, points: l.points + Math.floor(total / 100), visits: l.visits + 1, last_visit: date.slice(0, 10) } }); }
       setReceipt({ sale, items }); celebrate(); setCart([]); setDisc(0); setTendered(""); ctx.notify(`✅ Sale ${id} · ${fmt(total)}`); await ctx.loadData(true); ctx.bump();
@@ -72,7 +72,7 @@ const SalesRegisterPage = ({ ctx }) => {
   const [br, setBr] = useState("All"); const [day, setDay] = useState(""); const [view, setView] = useState(null);
   const fil = [...sales].sort((a, b) => b.date.localeCompare(a.date)).filter(s => (br === "All" || s.branch_id === br) && (!day || s.date.slice(0, 10) === day));
   const today = todayStr(); const todaySales = sales.filter(s => s.date.slice(0, 10) === today && s.status === "Completed");
-  const refund = async s => { if (!confirm(`Refund ${s.id} (${fmt(s.total)})?`)) return; await sbPost("upsert", { table: "pos_sales", label: "POS sale", row: { ...s, status: "Refunded" } }); for (const it of items.filter(i => i.sale_id === s.id)) await sbPost("adjust_stock", { pid: it.product_id, delta: it.qty }); ctx.notify(`↩ ${s.id} refunded, stock restored`); reload(); ctx.loadData(true); };
+  const refund = async s => { if (!confirm(`Refund ${s.id} (${fmt(s.total)})?`)) return; await sbPost("upsert", { table: "pos_sales", label: "POS sale", row: { ...s, status: "Refunded" } }); for (const it of items.filter(i => i.sale_id === s.id)) await sbPost("adjust_stock", { pid: it.product_id, delta: it.qty }); if (ctx.invoices.some(i => i.id === s.id)) { await sbPost("upsert_invoice", { invoice: { id: s.id, status: "VOIDED", total: 0 } }); await sbPost("delete_payment", { id: `PAY-${s.id}` }); } ctx.notify(`↩ ${s.id} refunded, stock restored`); reload(); ctx.loadData(true); };
   const byMethod = {}; fil.forEach(s => { byMethod[s.method] = (byMethod[s.method] || 0) + s.total; });
   return (
     <div>

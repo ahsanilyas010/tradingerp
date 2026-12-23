@@ -47,7 +47,7 @@ export const ConsignmentsPage = ({ ctx }) => {
         for (let i = 0; i < lines.length; i++) {
           if (lines[i].received) continue;
           try {
-            await sbPost("adjust_stock", { pid: lines[i].product_id, delta: Number(lines[i].qty) });
+            await sbPost("adjust_stock", { pid: lines[i].product_id, delta: Number(lines[i].qty), ordered: true, purchase_id: lines[i].purchase_id, unit_cost: toPkr(lines[i].unit_price_fc, c.fx_rate) });
             lines[i] = { ...lines[i], received: true };
             await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines } });
           } catch { failed.push(lines[i].product_name || lines[i].product_id); break; }

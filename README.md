@@ -109,14 +109,15 @@ Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `
 ## Tests
 
 ```bash
-npm test                   # needs Docker, and once: npx playwright install chromium
+npm run test:rules         # stock, cost and profit rules only; takes seconds, no Docker
+npm test                   # everything; needs Docker, and once: npx playwright install chromium
 npx playwright test pages  # only tests/pages.spec.js, once the test copy is running
 npm run test:stop          # removes the test copy
 ```
 
 `npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, and one customer never reaching another's data.
 
-GitHub runs them on every pull request (`.github/workflows/tests.yml`). Pushes to working branches and `staging` are never held up; only a merge into `main` needs them to pass. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
+GitHub runs them on every pull request (`.github/workflows/tests.yml`). Pushes to working branches and `staging` are never held up; only a merge into `main` needs them to pass. The rules for stock and profit are in `src/data/stockRules.js`. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
 
 ## Structure
 

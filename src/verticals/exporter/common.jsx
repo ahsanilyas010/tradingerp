@@ -92,7 +92,7 @@ export const Chips = ({ options, value, onChange }) => (
 
 // Wider dialog than the core Modal, for cost sheets and line-item forms.
 export const BigModal = ({ title, onClose, children, width = 1000 }) => (
-  <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+  <div role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
     <div style={{ background: G.white, borderRadius: 14, width: "100%", maxWidth: width, maxHeight: "94vh", overflow: "auto", boxShadow: "0 24px 80px rgba(0,0,0,0.35)" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 20px", background: G.dark, borderRadius: "14px 14px 0 0", position: "sticky", top: 0, zIndex: 2 }}>
         <h3 style={{ margin: 0, color: G.white, fontSize: 15, fontWeight: 700 }}>{title}</h3>

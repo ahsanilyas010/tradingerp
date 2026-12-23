@@ -27,7 +27,7 @@ const BatchesPage = ({ ctx }) => {
   const advance = async l => { const next = L_FLOW[l.status]; if (!next) return; if (next === "Shipped") { setShip(l); return; } await sbPost("upsert", { table: "batches", label: "Lot", row: { ...l, status: next } }); ctx.notify(`✅ ${l.id} → ${next}`); reload(); };
   const doShip = async () => {
     if (!cust) return ctx.notify("Select a customer", "err"); const c = ctx.custMap[cust]; const id = nextInv(ctx);
-    await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: cust, cust_name: c?.name, total: ship.value, status: "Unpaid", pay_terms: "NET 30", created_by: ctx.user.email, notes: `Lot ${ship.id} · heat ${ship.heat_no}`, items: [{ product_id: ship.part_id, product_name: `${ship.part_name} · Lot ${ship.id}`, qty: ship.qty, rate: ship.unit_price, total: ship.value, notes: "" }] } });
+    await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: cust, cust_name: c?.name, total: ship.value, status: "Unpaid", pay_terms: "NET 30", created_by: ctx.user.email, notes: `Lot ${ship.id} · heat ${ship.heat_no}`, moves_stock: false /* taken out just below */, items: [{ product_id: ship.part_id, product_name: `${ship.part_name} · Lot ${ship.id}`, qty: ship.qty, rate: ship.unit_price, total: ship.value, notes: "" }] } });
     await sbPost("adjust_stock", { pid: ship.part_id, delta: -ship.qty }).catch(() => {});
     await sbPost("upsert", { table: "batches", label: "Lot", row: { ...ship, status: "Shipped", customer_id: cust, customer_name: c?.name, shipped_on: todayStr(), invoice_id: id } });
     ctx.notify(`🚚 ${ship.id} dispatched to ${c?.name} · ${id} raised`); celebrate(); setShip(null); setCust(""); reload(); ctx.loadData(true);

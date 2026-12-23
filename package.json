@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/stack/start.mjs && playwright test",
+    "test": "npm run test:rules && node tests/stack/start.mjs && playwright test",
+    "test:rules": "node --test src/data/stockRules.test.js",
     "test:stop": "docker compose -f tests/docker-compose.yml down -v",
     "dev": "vite",
     "build": "vite build",

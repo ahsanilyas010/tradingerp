@@ -3,6 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
+import { roundQty } from "../data/stockRules.js";
 import { fmt } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { Layers, Hammer, Boxes, Cog } from "lucide-react";
@@ -35,10 +36,19 @@ const ProductionPage = ({ ctx }) => {
   const advance = async r => {
     const next = MO_FLOW[r.status]; if (!next) return;
     if (next === "Completed") { setFinish(r); return; }
-    if (next === "In Progress") { const b = boms.find(x => x.id === r.bom_id); if (b) for (const c of b.components) await sbPost("adjust_stock", { pid: c.product_id, delta: -Math.round(c.qty * r.qty) }); ctx.notify("📦 Raw materials issued to the floor"); }
-    await sbPost("upsert", { table: "production_orders", label: "Production order", row: { ...r, status: next, produced: next === "QC" ? r.qty : r.produced } }); ctx.notify(`✅ ${r.id} → ${next}`); reload(); ctx.loadData(true);
+    try {
+      if (next === "In Progress") { await sbPost("issue_materials", { id: r.id }); ctx.notify("📦 Raw materials issued to the floor"); }
+      else { await sbPost("upsert", { table: "production_orders", label: "Production order", row: { id: r.id, status: next, produced: r.qty } }); ctx.notify(`✅ ${r.id} → ${next}`); }
+    } catch (e) { ctx.notify("❌ " + e.message, "err"); }
+    reload(); ctx.loadData(true);
   };
-  const complete = async () => { const r = finish; const good = r.qty - (+scrap || 0); await sbPost("adjust_stock", { pid: r.product_id, delta: good }); await sbPost("upsert", { table: "production_orders", label: "Production order", row: { ...r, status: "Completed", produced: good, scrap: +scrap || 0 } }); ctx.notify(`✅ ${r.id} completed · ${good} units to finished goods`); setFinish(null); setScrap(0); reload(); ctx.loadData(true); };
+  const complete = async () => {
+    try {
+      const mo = await sbPost("complete_production", { id: finish.id, scrap: +scrap || 0 });
+      ctx.notify(`✅ ${mo.id} completed · ${mo.produced} units to finished goods`); setFinish(null); setScrap(0);
+    } catch (e) { ctx.notify("❌ " + e.message, "err"); }
+    reload(); ctx.loadData(true);
+  };
   const months = lastMonths(6);
   return (
     <div>
@@ -56,7 +66,7 @@ const RawMaterialsPage = ({ ctx }) => {
   const [mos] = useTable("production_orders", [ctx.dataVersion]); const [boms] = useTable("boms", [ctx.dataVersion]);
   const raw = ctx.inventory.filter(p => p.category === "Raw Material");
   const req = {}; mos.filter(m => m.status === "Planned").forEach(m => { const b = boms.find(x => x.id === m.bom_id); b?.components.forEach(c => { req[c.product_id] = (req[c.product_id] || 0) + c.qty * m.qty; }); });
-  const rows = raw.map(p => ({ ...p, req: Math.round(req[p.pid] || 0), avail: p.stock - Math.round(req[p.pid] || 0) }));
+  const rows = raw.map(p => ({ ...p, req: roundQty(req[p.pid]), avail: roundQty(p.stock - roundQty(req[p.pid])) }));
   const po = async () => { const short = rows.filter(r => r.avail < r.minStock); if (!short.length) return ctx.notify("Nothing to reorder", "err"); const v = ctx.vendors[0]; const items = short.map(r => ({ product_id: r.pid, product_name: r.pname, qty: Math.max(r.minStock * 2, -r.avail + r.minStock), rate: r.cost, total: 0, notes: "" })); items.forEach(i => i.total = i.qty * i.rate); await sbPost("upsert_purchase", { purchase: { id: `PO-${Date.now()}`, date: todayStr(), vendor_id: v.id, total: items.reduce((s, i) => s + i.total, 0), notes: "Auto-generated from MRP shortage", status: "Ordered", items } }); ctx.notify(`🛒 Purchase order raised for ${short.length} materials`); ctx.loadData(true); };
   return (
     <div>

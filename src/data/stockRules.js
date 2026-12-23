@@ -1,0 +1,214 @@
+// The rules for stock and its cost: what every purchase, sale and production run does to them.
+//
+// Cost is a weighted average per product. Every purchase and invoice remembers exactly what it moved (`stock_in`,
+// `stock_out`), so saving it again, editing, voiding, restoring or deleting it moves only the difference, never twice.
+// Documents saved before these rules existed have no `moves_stock` flag, and they are never applied to stock later.
+// Screens that already move stock themselves (point of sale, order dispatch, consignments) save with moves_stock: false.
+
+const num = x => Number(x) || 0;
+export const roundQty = x => Math.round((num(x) + Number.EPSILON) * 1000) / 1000;
+const roundCost = x => Math.round(num(x) * 1e6) / 1e6;
+const sum = (rows, f) => rows.reduce((s, r) => s + num(f(r)), 0);
+const VOID = "VOIDED";
+
+const isRaw = p => p?.type === "raw" || p?.category === "Raw Material";
+export const isStocked = p => !!p && p.type !== "service";
+// A raw material is never sold, so its "price" is what it costs. Everything else keeps cost apart from selling price.
+export const costOf = p => num(isRaw(p) ? p.trade_price : p?.cost_price);
+const setCost = (p, cost) => { p[isRaw(p) ? "trade_price" : "cost_price"] = roundCost(cost); };
+const productIn = (db, id) => { const p = db.products.find(x => x.id === id); return isStocked(p) ? p : null; };
+// Lists read every document at once, so they look lines and products up here instead of searching for each one.
+const groupBy = (rows, key) => { const m = new Map(); rows.forEach(r => { const g = m.get(r[key]); if (g) g.push(r); else m.set(r[key], [r]); }); return m; };
+const lookup = (db, items, key) => { const byId = new Map(db.products.map(p => [p.id, p])), lines = groupBy(items, key); return { product: id => { const p = byId.get(id); return isStocked(p) ? p : null; }, lines: id => lines.get(id) || [] }; };
+export const invoiceLookup = db => lookup(db, db.invoice_items, "invoice_id");
+export const purchaseLookup = db => lookup(db, db.purchase_items, "purchase_id");
+
+// Moves stock. With a unit cost, the average cost follows, so the stock value changes by exactly qty × unit cost.
+// Without one, goods come and go at the current average.
+export function moveStock(p, qty, unitCost) {
+  const before = num(p.current_stock), after = roundQty(before + num(qty)), cost = costOf(p), at = num(unitCost);
+  if (at > 0) {
+    if (qty > 0 && (before <= 0 || !cost)) setCost(p, at);
+    else if (after > 0) { const value = before * cost + qty * at; if (value > 0) setCost(p, value / after); }
+  }
+  p.current_stock = after;
+}
+
+// ── Purchases ──
+const purchaseLines = (db, id) => db.purchase_items.filter(i => i.purchase_id === id);
+const lineTotal = i => (i.total != null ? num(i.total) : num(i.qty) * num(i.rate));
+
+// One entry per product, because a document may list the same product twice.
+function perProduct(product, items) {
+  const by = {};
+  items.forEach(i => {
+    if (!product(i.product_id) || !(num(i.qty) > 0)) return;
+    const e = (by[i.product_id] ||= { pid: i.product_id, qty: 0, value: 0 });
+    e.qty += num(i.qty); e.value += lineTotal(i);
+  });
+  return Object.values(by).map(e => ({ pid: e.pid, qty: roundQty(e.qty), value: e.value }));
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+export function syncPurchase(db, pur) {
+  if (!pur.moves_stock) return;
+  // What already came in by consignment is not received again here.
+  const want = pur.status !== "Received" ? [] : perProduct(id => productIn(db, id), purchaseLines(db, pur.id))
+    .map(e => ({ pid: e.pid, qty: roundQty(e.qty - num(pur.received?.[e.pid])), cost: roundCost(e.value / e.qty) })).filter(e => e.qty > 0);
+  const had = pur.stock_in || [];
+  if (same(want, had)) return;
+  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
+  want.forEach(e => moveStock(productIn(db, e.pid), e.qty, e.cost));
+  pur.stock_in = want;
+}
+export function undoPurchase(db, pur) {
+  (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
+  pur.stock_in = [];
+}
+
+// Goods that arrive by consignment or shipment were bought on an earlier purchase. They come in at that purchase's
+// price: the named purchase first, then the oldest open ones. Anything left over comes in at `unitCost`, if known.
+export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
+  const p = productIn(db, pid); if (!p) return;
+  let left = num(qty), value = 0;
+  const open = db.vendors_purchases.filter(x => x.status === "Ordered")
+    .sort((a, b) => (b.id === purchaseId) - (a.id === purchaseId) || String(a.date).localeCompare(String(b.date)));
+  for (const pur of open) {
+    if (left <= 0) break;
+    const lines = perProduct(id => productIn(db, id), purchaseLines(db, pur.id)), line = lines.find(e => e.pid === pid); if (!line) continue;
+    const got = num(pur.received?.[pid]), take = Math.min(left, line.qty - got); if (!(take > 0)) continue;
+    pur.received = { ...pur.received, [pid]: roundQty(got + take) };
+    value += take * line.value / line.qty; left = roundQty(left - take);
+    if (lines.every(e => num(pur.received[e.pid]) >= e.qty)) pur.status = "Received";
+  }
+  const rest = num(unitCost) || costOf(p) || (left < num(qty) ? value / (num(qty) - left) : 0);
+  moveStock(p, num(qty), (value + left * rest) / num(qty));
+}
+
+// What a purchase was for: goods we keep in stock, or something else (a service, packing, a purchase with no products),
+// which is a cost straight away. `in_transit` is the part of the goods that is ordered but not here yet.
+export function purchaseFigures(pur, look) {
+  const items = look.lines(pur.id), lines = perProduct(look.product, items), total = num(pur.total);
+  let goods = sum(lines, e => e.value);
+  if (Math.abs(total - goods) <= items.length) goods = lines.length ? total : 0; // rupee rounding
+  const waiting = pur.status === "Ordered" ? sum(lines, e => e.value * Math.max(0, 1 - num(pur.received?.[e.pid]) / e.qty)) : 0;
+  return { goods_value: goods, other_value: total - goods, in_transit: waiting };
+}
+
+// ── Invoices ──
+const invoiceLines = (db, id) => db.invoice_items.filter(i => i.invoice_id === id);
+
+// Fixes the cost of each line at the time of sale. When the lines are replaced by an edit, a product keeps its cost.
+export function costInvoiceLines(db, items, previous = []) {
+  items.forEach(i => {
+    const p = productIn(db, i.product_id); if (!p) return;
+    const cost = num(previous.find(o => o.product_id === i.product_id)?.unit_cost) || costOf(p);
+    if (cost > 0) i.unit_cost = cost; else delete i.unit_cost;
+  });
+}
+export function syncInvoice(db, inv) {
+  if (!inv.moves_stock) return;
+  const lines = inv.status === VOID ? [] : invoiceLines(db, inv.id);
+  const want = perProduct(id => productIn(db, id), lines).map(e => ({ pid: e.pid, qty: e.qty, cost: num(lines.find(l => l.product_id === e.pid)?.unit_cost) }));
+  const had = inv.stock_out || [];
+  if (same(want, had)) return;
+  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost); });
+  want.forEach(e => moveStock(productIn(db, e.pid), -e.qty, e.cost));
+  inv.stock_out = want;
+}
+export function undoInvoice(db, inv) {
+  (inv.stock_out || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost); });
+  inv.stock_out = [];
+}
+
+// Cost of what the invoice sold. Goods sold before any cost was known use today's cost; with none at all they are named.
+export function invoiceFigures(inv, look) {
+  if (inv.status === VOID) return { cogs: 0, uncosted: [] };
+  let cogs = 0; const uncosted = [];
+  look.lines(inv.id).forEach(i => {
+    const p = look.product(i.product_id); if (!p || !(num(i.qty) > 0)) return;
+    const cost = num(i.unit_cost) || costOf(p);
+    if (cost > 0) cogs += num(i.qty) * cost; else uncosted.push(p.name);
+  });
+  return { cogs: Math.round(cogs * 100) / 100, uncosted };
+}
+
+// ── Production ──
+// Materials leave stock in exact quantities, and their cost moves to the finished goods. Labour and overhead are recorded
+// as expenses, so they stay out of the stock value; otherwise they would be counted twice.
+export function issueMaterials(db, mo) {
+  if (mo.status !== "Planned") throw new Error(`${mo.id} was already started`);
+  const bom = db.boms.find(b => b.id === mo.bom_id); let value = 0;
+  (bom?.components || []).forEach(c => {
+    const p = productIn(db, c.product_id); if (!p) return;
+    const qty = roundQty(num(c.qty) * num(mo.qty)); value += qty * costOf(p); moveStock(p, -qty);
+  });
+  mo.status = "In Progress"; mo.material_value = roundCost(value);
+}
+export function completeProduction(db, mo, scrap) {
+  if (mo.status !== "QC") throw new Error(`${mo.id} is not waiting for quality check`);
+  const bad = num(scrap), good = roundQty(num(mo.qty) - bad);
+  if (bad < 0 || good < 0) throw new Error("Scrap must be between 0 and the planned quantity");
+  const p = productIn(db, mo.product_id); if (!p) throw new Error(`${mo.product_name} no longer exists in Products`);
+  // Runs started before costs were tracked have no recorded value: use what the materials cost today.
+  const bom = db.boms.find(b => b.id === mo.bom_id);
+  const value = mo.material_value ?? sum(bom?.components || [], c => num(c.qty) * num(mo.qty) * costOf(productIn(db, c.product_id)));
+  if (good > 0) moveStock(p, good, value / good);
+  mo.status = "Completed"; mo.produced = good; mo.scrap = bad;
+}
+
+// ── Totals ──
+export function stockSummary(db) {
+  const moved = {}; const at = pid => (moved[pid] ||= { in: 0, sold: 0 });
+  db.vendors_purchases.forEach(p => { (p.stock_in || []).forEach(e => { at(e.pid).in += e.qty; }); Object.entries(p.received || {}).forEach(([pid, q]) => { at(pid).in += q; }); });
+  const live = new Set(db.invoices.filter(i => i.status !== VOID).map(i => i.id));
+  db.invoice_items.forEach(i => { if (i.product_id && live.has(i.invoice_id)) at(i.product_id).sold += num(i.qty); });
+  Object.values(moved).forEach(m => { m.in = roundQty(m.in); m.sold = roundQty(m.sold); });
+  const look = purchaseLookup(db);
+  return {
+    on_hand: sum(db.products.filter(isStocked), p => num(p.current_stock) * costOf(p)),
+    in_transit: sum(db.vendors_purchases, p => purchaseFigures(p, look).in_transit),
+    in_production: sum((db.production_orders || []).filter(m => m.status === "In Progress" || m.status === "QC"), m => m.material_value),
+    moved,
+  };
+}
+
+// Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet.
+export function profitFigures({ invoices, purchases, expenses }) {
+  const live = invoices.filter(i => i.status !== VOID);
+  const revenue = sum(live, i => i.total), cogs = sum(live, i => i.cogs), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount);
+  return { revenue, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, net: revenue - cogs - direct - spent, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
+}
+
+// The journal behind the ledger. It uses the same figures as the profit report, so the two always agree.
+export function buildJournal({ invoices, purchases, payments, expenses, partyName = id => id }) {
+  const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
+  invoices.filter(i => i.status !== VOID).forEach(i => {
+    post(i.date, i.id, `Sale to ${i.custName}`, "Accounts Receivable", "Sales Revenue", i.total);
+    post(i.date, i.id, `Cost of goods sold to ${i.custName}`, "Cost of Goods Sold", "Inventory", i.cogs);
+  });
+  payments.forEach(p => (p.type === "Received"
+    ? post(p.date, p.id, `Receipt from ${partyName(p.partyId)}`, "Cash & Bank", "Accounts Receivable", p.amount)
+    : post(p.date, p.id, `Payment to ${partyName(p.partyId)}`, "Accounts Payable", "Cash & Bank", p.amount)));
+  purchases.forEach(p => {
+    post(p.date, p.id, `Goods from ${p.vendor}`, "Inventory", "Accounts Payable", p.goods_value);
+    post(p.date, p.id, `Other purchase from ${p.vendor}`, "Direct Costs", "Accounts Payable", p.other_value);
+  });
+  expenses.forEach(e => post(e.date, e.id, `${e.category} expense`, `Expense — ${e.category}`, "Cash & Bank", e.amount));
+  return j.sort((a, b) => b.date.localeCompare(a.date));
+}
+export function trialBalance(journal) {
+  const m = {}; const at = a => (m[a] ||= { dr: 0, cr: 0 });
+  journal.forEach(e => { at(e.dr).dr += e.amount; at(e.cr).cr += e.amount; });
+  return Object.entries(m).map(([acc, v]) => ({ acc, ...v, bal: v.dr - v.cr })).sort((a, b) => a.acc.localeCompare(b.acc));
+}
+// Inventory is the stock actually held, on order and in production. Where that differs from what purchases and sales
+// alone explain (opening stock, stock counts, customer returns), the difference is shown in equity under its own name.
+export function balanceSheet({ tb, stock, opening }) {
+  const get = a => tb.find(r => r.acc === a)?.bal || 0;
+  const cash = opening + get("Cash & Bank"), ar = get("Accounts Receivable"), ap = -get("Accounts Payable");
+  const inventory = num(stock.on_hand) + num(stock.in_transit) + num(stock.in_production);
+  const profit = -get("Sales Revenue") - get("Cost of Goods Sold") - get("Direct Costs") - sum(tb.filter(r => r.acc.startsWith("Expense")), r => r.bal);
+  const adjustments = inventory - get("Inventory");
+  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, adjustments, profit, liabilitiesAndEquity: ap + opening + adjustments + profit };
+}
