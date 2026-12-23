@@ -140,6 +140,12 @@ test("first in, first out: a corrected purchase keeps its place, and what was so
   let b = await books(); near(b.profit.cogs, 1100); near(b.bs.inventory, 1600); near(b.bs.adjustments, 0);
   await buy("PO1", [line("W", 10, 120)]); b = await books(); near(b.profit.cogs, 1100); near(b.profit.direct, 100); near(b.bs.inventory, 1600); near(b.bs.adjustments, 0);
 });
+test("first in, first out: goods back from a voided sale, and goods that arrived in two ways, get the corrected price", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await sell("I1", [line("W", 10, 200)]); await sbPost("upsert_invoice", { invoice: { id: "I1", status: "VOIDED" } }); await buy("PO1", [line("W", 10, 120)]);
+  let b = await books(); near(b.profit.direct, 0); near(b.bs.inventory, 1200);
+  await buy("PO2", [line("W", 15, 100)], { status: "Ordered" }); await arrive("PO2", 10); await buy("PO2", [line("W", 15, 100)], { status: "Received" }); await buy("PO2", [line("W", 15, 150)]);
+  b = await books(); near(b.profit.direct, 0); near(b.bs.inventory, 1200 + 15 * 150); near(b.bs.adjustments, 0);
+});
 test("the price of goods that already arrived is corrected", async () => {
   for (const how of ["average", "fifo", "standard"]) {
     use(how); for (const t of ["vendors_purchases", "purchase_items"]) db[t] = []; Object.assign(P("W"), { current_stock: 0, cost_price: how === "standard" ? 120 : 0 }); delete P("W").layers;
