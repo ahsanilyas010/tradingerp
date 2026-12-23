@@ -26,7 +26,7 @@ const mail = req => handle(req, {
   log: (...a) => console.error("tradedesk-mail:", ...a),
 });
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
 const proxy = (req, res, target) => {
   const up = http.request(target, { method: req.method, headers: { ...req.headers, host: new URL(target).host } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
   up.on("error", e => { res.writeHead(502); res.end(e.message); });

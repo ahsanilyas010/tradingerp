@@ -1,0 +1,122 @@
+// Quick entries reach the workspace exactly once, whoever else is saving and however bad the line is.
+// Run with "npm run test:rules".
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+// The few browser parts these files touch.
+const kept = new Map(), on = {};
+globalThis.localStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) };
+globalThis.document = { visibilityState: "visible", addEventListener: (e, f) => { on[e] = f; }, removeEventListener() {} };
+
+const { getDb, sbPost, exportDb } = await import("../data/mockApi.js");
+const { startPersistence, hasUnsaved } = await import("../lib/persist.js");
+const { openWorkspace } = await import("../lib/workspace.js");
+const { addEntry, sendWaiting } = await import("./sync.js");
+const { readOutbox, makeBook } = await import("./store.js");
+const { problemWith, blankEntry } = await import("./entries.js");
+
+const ws = { user: { id: "u1", name: "Owner", email: "o@x.pk" }, role: "owner", settings: {}, tenant: { id: "t1", name: "Co", edition: "manufacturing", seed_mode: "blank", status: "active", open: true } };
+let saved, backend, fail;
+const copy = x => JSON.parse(JSON.stringify(x));
+beforeEach(async () => {
+  kept.clear(); fail = {};
+  openWorkspace(ws, null);
+  await sbPost("insert_product", { product: { id: "P-001", name: "Bolt", trade_price: 20, cost_price: 12, current_stock: 100, type: "finished" } });
+  await sbPost("upsert_customer", { customer: { id: "C1", name: "Ali Traders" } });
+  saved = { snapshot: { db: exportDb(), company: {}, config: { currency: "PKR" } }, version: 1 };
+  backend = {
+    getWorkspace: async () => fail.who ?? ws,
+    loadSnapshot: async () => { if (fail.empty) { fail.empty--; return null; } if (fail.load) throw new Error("Failed to fetch"); return copy(saved); },
+    snapshotVersion: async () => saved.version,
+    saveSnapshot: async (_t, snapshot, expected) => {
+      if (fail.before) { const f = fail.before; fail.before = null; await f(); }
+      if (expected !== saved.version) throw Object.assign(new Error("conflict"), { conflict: true });
+      saved = { snapshot: copy(snapshot), version: expected + 1 };
+      if (fail.answer) { fail.answer = false; throw new Error("Failed to fetch"); }
+      return saved.version;
+    },
+  };
+});
+const inv = (qty = 5, party = { id: "C1", name: "Ali Traders" }) => addEntry(ws, "invoice", { ...blankEntry("invoice"), party, items: [{ product_id: "P-001", name: "Bolt", qty: String(qty), rate: "20" }] });
+const online = () => saved.snapshot.db, stock = () => online().products.find(p => p.id === "P-001").current_stock;
+// What somebody at a computer does between our load and our save.
+const colleague = change => async () => { const s = copy(saved); change(s.snapshot.db); saved = { snapshot: s.snapshot, version: saved.version + 1 }; };
+
+test("an invoice gets the next number, moves stock and is marked saved", async () => {
+  inv(); await sendWaiting(backend, ws);
+  assert.deepEqual([online().invoices.length, online().invoices[0].id, online().invoices[0].total, stock()], [1, "INV-1000", 100, 95]);
+  assert.deepEqual([readOutbox(ws)[0].state, readOutbox(ws)[0].ref], ["saved", "INV-1000"]);
+});
+test("when a colleague saves first, both invoices are kept under their own numbers", async () => {
+  inv(); fail.before = colleague(db => db.invoices.push({ id: "INV-1000", total: 7, cust_id: "C1", status: "Unpaid" }));
+  await sendWaiting(backend, ws);
+  assert.deepEqual(online().invoices.map(i => i.id).sort(), ["INV-1000", "INV-1001"]);
+  assert.equal(online().invoices.find(i => i.id === "INV-1000").total, 7); assert.equal(readOutbox(ws)[0].ref, "INV-1001"); assert.equal(stock(), 95);
+});
+test("a lost answer or no connection never loses an entry or counts it twice", async () => {
+  addEntry(ws, "stock", { product_id: "P-001", name: "Bolt", direction: "in", qty: "10", reason: "", date: "2026-12-23" });
+  addEntry(ws, "payment", { ...blankEntry("payment"), party: { id: "C1", name: "Ali Traders" }, amount: "50" }); inv();
+  fail.load = true; await assert.rejects(sendWaiting(backend, ws)); assert.equal(readOutbox(ws).filter(e => e.state === "waiting").length, 3);
+  fail.load = false; fail.answer = true; await assert.rejects(sendWaiting(backend, ws)); assert.equal(readOutbox(ws).filter(e => e.state === "waiting").length, 3);
+  await sendWaiting(backend, ws); await sendWaiting(backend, ws);
+  assert.deepEqual([stock(), online().payments.length, online().invoices.length, saved.version], [105, 1, 1, 2]);
+  assert.ok(readOutbox(ws).every(e => e.state === "saved"));
+});
+test("an entry that cannot be saved says why and does not hold up the others", async () => {
+  addEntry(ws, "stock", { product_id: "P-404", name: "Old nut", direction: "out", qty: "1", reason: "", date: "2026-12-23" }); inv();
+  await sendWaiting(backend, ws);
+  const bad = readOutbox(ws).find(e => e.kind === "stock");
+  assert.equal(bad.state, "problem"); assert.match(bad.error, /Old nut is no longer/); assert.equal(online().invoices.length, 1);
+});
+test("a login being renewed is not taken for an empty workspace", async () => {
+  inv(); fail.empty = 1; await sendWaiting(backend, ws); assert.equal(readOutbox(ws)[0].state, "saved"); assert.equal(online().customers.length, 1);
+  inv(); fail.empty = 9; fail.who = { ...ws, tenant: { ...ws.tenant, open: false } }; await assert.rejects(sendWaiting(backend, ws), /not open for writing/); assert.equal(readOutbox(ws)[0].state, "waiting");
+});
+test("a new customer typed on the phone is added once, and matched to one a colleague added", async () => {
+  inv(1, { name: "New Shop", mobile: "0300" }); inv(1, { name: "new  shop" }); await sendWaiting(backend, ws);
+  assert.equal(online().customers.filter(c => /new/i.test(c.name)).length, 1); assert.equal(new Set(online().invoices.map(i => i.cust_id)).size, 1);
+});
+test("quotations are numbered and leave stock alone; expenses are recorded", async () => {
+  addEntry(ws, "quote", { ...blankEntry("quote"), party: { id: "C1", name: "Ali Traders" }, items: [{ product_id: "", name: "Fitting work", qty: "2", rate: "500" }] });
+  addEntry(ws, "expense", { ...blankEntry("expense"), category: "Rent", amount: "900" }); await sendWaiting(backend, ws);
+  assert.deepEqual([online().quotes[0].total, online().quotes[0].status, stock(), online().expenses[0].amount], [1000, "Draft", 100, 900]); assert.match(online().quotes[0].id, /^QT-/);
+});
+test("forms say what is missing", () => {
+  assert.equal(problemWith("invoice", blankEntry("invoice")), "Choose the customer"); assert.equal(problemWith("expense", { ...blankEntry("expense"), category: "Rent" }), "Enter the amount");
+  assert.equal(problemWith("stock", { ...blankEntry("stock"), product_id: "P", qty: "-3" }), "Enter the quantity");
+});
+test("the phone only keeps the lists a role may use", () => {
+  const b = makeBook({ ...ws, role: "storekeeper" }); assert.deepEqual([b.customers.length, b.vendors.length, b.products.length], [0, 0, 1]);
+});
+
+// ── A computer that has the workspace open while a phone saves ──
+// One page holds one workspace in memory, so the phone's work is prepared first and lands while the computer is open.
+async function phoneSaves(add) { const before = saved; add(); await sendWaiting(backend, ws); const after = saved; saved = before; openWorkspace(ws, copy(before.snapshot)); return () => { saved = after; }; }
+const computer = async (more = {}) => { const seen = []; const p = startPersistence(backend, "t1", saved.version, s => seen.push(s), { delay: 5, poll: 0, ...more }); return { p, seen }; };
+const settle = () => new Promise(r => setTimeout(r, 200));
+
+test("an open computer takes in a phone entry and keeps working", async () => {
+  const land = await phoneSaves(() => inv()); const { p, seen } = await computer({ poll: 20 });
+  land(); await settle();
+  assert.ok(seen.includes("merged")); assert.ok(!seen.includes("stale")); assert.equal(getDb().invoices.length, 1);
+  await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle(); p.stop();
+  assert.deepEqual([online().customers.length, online().invoices.length, stock()], [2, 1, 95]); assert.equal(hasUnsaved(), false);
+});
+test("a computer that was typing when the phone saved keeps both", async () => {
+  const land = await phoneSaves(() => inv()); const { p, seen } = await computer();
+  land(); await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([online().customers.length, online().invoices.length, stock(), saved.version], [2, 1, 95, 3]);
+});
+test("the same number on both, or another colleague's change, still stops and asks", async () => {
+  const land = await phoneSaves(() => inv()); let c = await computer();
+  land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); c.p.stop();
+  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().invoices[0].total, 100);
+  openWorkspace(ws, copy(saved.snapshot)); c = await computer(); await colleague(db => { db.customers[0].name = "Renamed"; })();
+  await sbPost("upsert_customer", { customer: { id: "C3", name: "Third" } }); await settle(); c.p.stop();
+  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().customers[0].name, "Renamed");
+});
+test("a dropped connection while catching up is retried, not reported as a conflict", async () => {
+  const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;
+  await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle();
+  assert.equal(seen.at(-1), "error"); fail.load = false; await p.save(); p.stop(); assert.equal(online().customers.length, 2);
+});

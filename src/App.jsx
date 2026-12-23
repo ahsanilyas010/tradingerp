@@ -6,11 +6,13 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import CrmApp from "./apt/AptCrm.jsx";
 import { getVertical, VERTICAL_LIST } from "./verticals/index.js";
-import { initDb, loadDb, setCurrentUser } from "./data/mockApi.js";
-import { buildSeed, buildBlank } from "./data/seed.js";
-import { PROFILES } from "./data/profiles.js";
-import { setCompany, setConfig, CONFIG } from "./lib/config.js";
-import { startPersistence } from "./lib/persist.js";
+import { initDb, setCurrentUser } from "./data/mockApi.js";
+import { setCompany, setConfig } from "./lib/config.js";
+import { startPersistence, hasUnsaved } from "./lib/persist.js";
+import { openWorkspace, withWorkspace } from "./lib/workspace.js";
+import QuickApp from "./quick/QuickApp.jsx";
+import { sendWaiting, waiting } from "./quick/sync.js";
+import { readWorkspace, rememberWorkspace, forgetWorkspace } from "./quick/store.js";
 import Landing from "./Landing.jsx";
 import AuthPage, { SetPassword, VerifyEmail, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
 import Founder from "./founder/Founder.jsx";
@@ -27,7 +29,6 @@ import MySettings from "./settings/MySettings.jsx";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
 const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
-const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
 // Public sample-data demo (no account).
 function PublicDemo({ vkey, screen, onExit }) {
@@ -41,17 +42,10 @@ function PublicDemo({ vkey, screen, onExit }) {
   return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} base={`/demo/${vkey}`} screen={screen} onLogout={onExit} />;
 }
 
-// The sample edition's address and tax numbers must never appear on a real business's invoices, so they are left empty
-// until the business fills in its own (also in workspaces that saved the sample ones before this was fixed).
-function ownCompany(sample, saved, name) {
-  const own = { name: saved?.name || name };
-  for (const k of Object.keys(sample)) if (k !== "name") own[k] = saved?.[k] && saved[k] !== sample[k] ? saved[k] : "";
-  return own;
-}
-
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
-function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
+function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) {
   const [state, setState] = useState({ phase: "loading" });
+  const [merged, setMerged] = useState(0);         // counts how often entries from a phone were taken in
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null);
   const t = ws.tenant, prefs = readPrefs(ws.settings, t.edition);
@@ -61,22 +55,16 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
     let dead = false;
     (async () => {
       try {
-        const profile = PROFILES[t.edition] || PROFILES.distribution;
-        const owner = { name: ws.user.name, email: ws.user.email };
-        const loaded = await backend.loadSnapshot(t.id);
-        const snap = loaded?.snapshot || null;
-        const base = buildBlank(profile, owner);
-        const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
-        const db = snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample();
-        const company = ownCompany(profile.company, snap?.company, t.name);
+        if (waiting(ws).length) await sendWaiting(backend, ws).catch(() => {});   // quick entries still on this device
+        await withWorkspace(async () => {
+          const loaded = await backend.loadSnapshot(t.id);
+          if (dead) return;
+          openWorkspace(ws, loaded?.snapshot);
+          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => (s === "merged" ? setMerged(n => n + 1) : setSave({ s, m })), { readOnly: isReadOnly(ws.role) });
+          persist.current = p;
+          if (!loaded?.snapshot) await p.save();           // first visit: store the starting workspace
+        });
         if (dead) return;
-        loadDb(db, t.edition);
-        setCompany(company);
-        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
-        setCurrentUser({ email: owner.email, displayName: owner.name });
-        const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }), { readOnly: isReadOnly(ws.role) });
-        persist.current = p;
-        if (!snap) await p.save();                       // first visit: store the starting workspace
         backend.touch().catch(() => {});
         const vertical = getVertical(t.edition); vertical.pages = { ...vertical.pages, team: TeamPage, "my-settings": MySettings };
         setState({ phase: "ready", vertical });
@@ -84,6 +72,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
     })();
     return () => { dead = true; persist.current?.stop(); persist.current = null; };
   }, [backend, t.id]); // eslint-disable-line
+  useEffect(() => { if (screen === "quick" && save.s === "saved") onSaved(); }, [save, screen]); // eslint-disable-line
   const out = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
@@ -92,6 +81,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
   const ro = isReadOnly(ws.role) && save.s !== "stale";
   const blockedUi = save.s === "conflict" || save.s === "dropped";
   const onChip = () => (save.s === "conflict" || save.s === "stale" || save.s === "dropped" ? window.location.reload() : persist.current?.save());
+  if (screen === "quick" && !blockedUi) return <Notice title={save.s === "error" ? "Your last changes are not saved yet" : "Saving your last changes…"} actions={<>{save.s === "error" && <NoticeBtn primary onClick={() => persist.current?.save()}>Try again</NoticeBtn>}<NoticeBtn onClick={() => navigate("/app/dashboard")}>Back to my workspace</NoticeBtn></>}>{save.s === "error" ? `${save.m}. Quick entry opens when they are saved, so nothing is lost.` : "Quick entry opens in a moment."}</Notice>;
   return <>
     {blockedUi && !isReadOnly(ws.role) && <div role="alertdialog" aria-modal="true" aria-labelledby="td-conflict-title" style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div style={{ background: "#fff", borderRadius: 16, maxWidth: 440, padding: 26, textAlign: "center", boxShadow: "0 24px 80px rgba(0,0,0,0.4)", fontFamily: "'DM Sans',system-ui,sans-serif" }}>
@@ -100,7 +90,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
         <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
-    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} onLogout={out} />
+    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged} onLogout={out} />
     <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
@@ -148,8 +138,14 @@ export default function App() {
     return () => { dead = true; off(); };
   }, [refresh]);
 
+  // Lets quick entry open on this device with a slow connection or none (src/quick/store.js).
+  useEffect(() => { if (ws?.tenant?.open) rememberWorkspace(ws); else if (ws !== undefined && backend) forgetWorkspace(); }, [ws, backend]);
+
   const signOut = useCallback(async () => { await backend.signOut(); setWs(null); navigate("/", { replace: true }); }, [backend]);
   const onProfileSaved = useCallback((name, settings) => setWs(w => ({ ...w, settings, user: { ...w.user, name } })), []);
+
+  const [, redraw] = useState(0);
+  const onSaved = useCallback(() => redraw(n => n + 1), []);     // quick entry waits for this
 
   // Where this visitor has to be instead of the address they asked for, or null when they may stay.
   const ready = backend && ws !== undefined;
@@ -158,6 +154,8 @@ export default function App() {
   useEffect(() => { const title = TITLES[route.page]; if (title) document.title = `${title}TradeDesk ERP`; }, [route.page]);
 
   if (route.page === "terms" || route.page === "privacy") return <Legal page={route.page} onPick={p => navigate(`/${p}`)} />;
+  const quickWs = route.page === "app" && route.screen === "quick" && backend && !recovery ? (ws === undefined ? readWorkspace() : ws) : null;
+  if (quickWs?.tenant?.open && !hasUnsaved()) return <QuickApp key={quickWs.tenant.id} backend={backend} ws={quickWs} onSignOut={signOut} />;
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
   if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<><NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn><NoticeBtn onClick={async () => { try { await backend.signOut(); } catch { /* ignore */ } setLoadErr(""); setWs(null); }}>Sign out</NoticeBtn></>}>{loadErr}</Notice>;
   if (!ready || redirect) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
@@ -185,7 +183,7 @@ export default function App() {
     const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
     return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => navigate("/founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
   }
-  return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} onProfileSaved={onProfileSaved} onSignOut={signOut} /></>;
+  return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} onProfileSaved={onProfileSaved} onSignOut={signOut} onSaved={onSaved} /></>;
 }
 
 // The workspace sets its own title for each screen.

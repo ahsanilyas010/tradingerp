@@ -11,7 +11,7 @@ import {
   Banknote, Undo2, ArrowLeftRight, Landmark, BookOpen, Percent, ShieldCheck, History, Bell,
   Ship, Globe, Container, FileSignature, Coins, Monitor, Clock, Building2, Gift, Tags, PackageCheck,
   FolderKanban, Timer, Repeat, Layers, Hammer, Cog, Sliders, Quote, Receipt as ReceiptIcon, Car, ClipboardCheck, Wrench,
-  ScrollText, HandCoins, Weight, Route, Calculator,
+  ScrollText, HandCoins, Weight, Route, Calculator, Smartphone,
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
 import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
@@ -61,6 +61,7 @@ export const NAV_ICONS = {
   branches:      { Icon: Building2,       color: "#6A1B9A" },
   loyalty:       { Icon: Gift,            color: "#D81B60" },
   barcodes:      { Icon: Tags,            color: "#607D8B" },
+  quick:         { Icon: Smartphone,      color: "#00897B" },
   quotes:        { Icon: Quote,           color: "#1565C0" },
   "sales-orders":{ Icon: PackageCheck,    color: "#0E7C7B" },
   "price-lists": { Icon: Tags,            color: "#E07B00" },
@@ -314,7 +315,7 @@ export const LoadingScreen = ({msg}) => (
 // ═══════════════════════════════════════════════════════════════
 const PageTitle = ({ children }) => { useEffect(() => { document.title = `${children} · TradeDesk ERP`; }, [children]); return null; };
 
-function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
+function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const CW = vertical.customerWord || "Customer";
   const CWP = vertical.customerWordPlural || "Customers";
   // The address says which screen is open, so refresh, Back, bookmarks and shared links all work.
@@ -419,6 +420,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   }, [notify]);
 
   useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { if (refresh) loadData(true).then(() => setDataVersion(v=>v+1)); }, [refresh, loadData]);   // entries arrived from a phone
   useEffect(() => { if (tab === "customers" || tab === "payments" || RIDER_HUB_TABS.has(tab)) loadSupabase(true); }, [tab, loadSupabase]);
 
   // ── Maps ──────────────────────────────────────────────────
@@ -713,6 +715,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const NAV_ALL = [
     {group:"Operations",items:[
       {id:"dashboard", label:"Dashboard"},
+      ...(CONFIG.tenant?[{id:"quick",label:"Quick Entry"}]:[]),
       {id:"customers", label:CWP, badge:customers.length},
       {id:"invoices",  label:"Invoices",  badge:unpaidInv.length||null},
       {id:"payments",  label:"Payments"},

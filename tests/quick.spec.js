@@ -1,0 +1,72 @@
+// Quick entry on a phone: recording with and without a connection, next to a computer that has the workspace open.
+import { devices } from "@playwright/test";
+import { test, expect, createAccount, newEmail, signIn, addCustomer, expectSaved } from "./helpers.js";
+
+const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = devices["Pixel 7"];
+test.use({ viewport, userAgent, isMobile, hasTouch, deviceScaleFactor });
+const status = page => page.locator(".qk-status");
+const start = async (page, edition = "manufacturing") => {
+  const email = newEmail("quick"); const account = await createAccount({ email, company: "Quick Co", edition });
+  await signIn(page, email); await expectSaved(page); await page.goto("/app/quick"); await expect(status(page)).toHaveText("All saved");
+  return { email, ...account };
+};
+const db = async a => (await a.api.from("tenant_data").select("snapshot").single()).data.snapshot.db;
+async function invoice(page, { customer, item, qty = "2", price = "150" }) {
+  await page.getByRole("button", { name: /^Invoice/ }).click();
+  await page.getByLabel("Customer").fill(customer); await page.locator(".qk-list button").first().click();
+  await page.getByLabel("Item", { exact: true }).fill(item); await page.locator(".qk-list button").first().click();
+  await page.getByLabel("Quantity").fill(qty); await page.getByLabel("Price of one").fill(price);
+  await page.getByRole("button", { name: "Save invoice" }).click();
+}
+
+test("given a new workspace, an invoice for a new customer is recorded from the phone and shows on the full screens", async ({ page }) => {
+  const a = await start(page);
+  await invoice(page, { customer: "Bismillah Store", item: "Steel bracket" });
+  await expect(page.locator(".qk-entry.saved")).toContainText("INV-1000"); await expect(page.locator(".qk-entry")).toContainText("PKR 300");
+  const saved = await db(a); expect(saved.invoices[0]).toMatchObject({ id: "INV-1000", total: 300, cust_name: "Bismillah Store" }); expect(saved.customers).toHaveLength(1);
+  await page.getByRole("link", { name: "Open full workspace" }).click(); await expectSaved(page);
+  await page.goto("/app/invoices"); await expect(page.getByText("INV-1000").first()).toBeVisible();
+});
+
+test("given no connection, the app still opens, keeps entries, and sends each one once when the connection returns", async ({ page, context }) => {
+  const a = await start(page, "exporter");
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; }); await page.reload(); await expect(status(page)).toHaveText("All saved");
+  await context.setOffline(true); await page.reload();
+  await expect(page.getByRole("heading", { name: "What do you want to record?" })).toBeVisible();
+  await page.getByRole("button", { name: /^Expense/ }).click();
+  await page.getByLabel("What was it for?").selectOption({ index: 1 }); await page.getByLabel(/^Amount/).fill("450"); await page.getByRole("button", { name: "Save expense" }).click();
+  await expect(status(page)).toHaveText("1 waiting to send"); await page.reload(); await expect(page.locator(".qk-entry.waiting")).toHaveCount(1);
+  await context.setOffline(false); await expect(status(page)).toHaveText("All saved"); await page.reload(); await expect(status(page)).toHaveText("All saved");
+  expect((await db(a)).expenses.map(e => e.amount)).toEqual([450]);
+});
+
+test("given a computer with the workspace open, a phone entry appears there and neither person has to repeat work", async ({ page, otherPage }) => {
+  test.setTimeout(90_000);
+  const a = await start(page);
+  await otherPage.setViewportSize({ width: 1280, height: 900 }); await signIn(otherPage, a.email); await expectSaved(otherPage); await otherPage.goto("/app/customers"); await expectSaved(otherPage);
+  await invoice(page, { customer: "Phone Customer", item: "Bolt" }); await expect(status(page)).toHaveText("All saved");
+  await addCustomer(otherPage, "Computer Customer"); await expectSaved(otherPage);
+  await expect(otherPage.getByText("Phone Customer").first()).toBeVisible(); await expect(otherPage.getByRole("alertdialog")).toHaveCount(0);
+  const saved = await db(a); expect(saved.customers.map(c => c.name).sort()).toEqual(["Computer Customer", "Phone Customer"]); expect(saved.invoices).toHaveLength(1);
+});
+
+test("given a quotation from the phone, the office turns it into an invoice", async ({ page }) => {
+  const a = await start(page);
+  await page.getByRole("button", { name: /^Quotation/ }).click();
+  await page.getByRole("button", { name: "Save quotation" }).click(); await expect(page.getByRole("alert")).toHaveText("Choose the customer");
+  await page.getByLabel("Customer").fill("Quote Buyer"); await page.locator(".qk-new").click();
+  await page.goBack(); await page.getByRole("button", { name: /^Quotation Continue/ }).click(); await expect(page.getByText("Quote Buyer")).toBeVisible();   // Back keeps the draft
+  await page.getByLabel("Item", { exact: true }).fill("Gate"); await page.locator(".qk-new").click(); await page.getByLabel("Price of one").fill("9000");
+  await page.getByRole("button", { name: "Save quotation" }).click(); await expect(page.locator(".qk-entry.saved")).toContainText("QT-");
+  await page.setViewportSize({ width: 1280, height: 900 }); await page.goto("/app/quotes");
+  await page.getByRole("button", { name: "View" }).click(); await page.getByRole("button", { name: /Accept → Invoice/ }).click();
+  await expect(page).toHaveURL("/app/invoices"); await expectSaved(page);
+  await expect.poll(async () => { const s = await db(a); return [s.quotes[0].status, s.invoices[0]?.total]; }).toEqual(["Accepted", 9000]);
+});
+
+test("given an unsaved change in the workspace, opening quick entry saves it first", async ({ page }) => {
+  const a = await start(page); await page.setViewportSize({ width: 1280, height: 900 }); await page.goto("/app/customers"); await expectSaved(page);
+  await page.getByRole("button", { name: "Add customer" }).first().click(); await page.getByPlaceholder("Business name").fill("Just Typed"); await page.getByRole("button", { name: /💾 Add customer/i }).click();
+  await page.getByRole("link", { name: "Quick Entry" }).click(); await expect(status(page)).toHaveText("All saved");
+  expect((await db(a)).customers.map(c => c.name)).toEqual(["Just Typed"]);
+});

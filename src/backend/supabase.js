@@ -30,8 +30,10 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
   return {
     mode: "supabase",
     async getWorkspace() {
-      const { data } = await sb.auth.getSession();
+      const { data, error } = await sb.auth.getSession();
       const session = data?.session;
+      // With no connection an hour-old login cannot be renewed. That is not the same as being signed out.
+      if (!session && error?.name === "AuthRetryableFetchError") throw new Error("No connection");
       if (!session) return null;
       const w = await rpc("my_workspace");
       const u = session.user;
