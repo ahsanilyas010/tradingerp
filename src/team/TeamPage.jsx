@@ -7,6 +7,7 @@ import { G, Inp, Sel, Btn, TblWrap } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Pill } from "../verticals/shared.jsx";
 import { getRuntime } from "../lib/runtime.js";
 import { ROLES, ASSIGNABLE, CATEGORIES } from "../lib/access.js";
+import { useSite } from "../lib/site.js";
 
 const ROLE_C = { owner: [G.purple, "#F3E5F5"], admin: [G.blue, G.sky], accounts: [G.mid, G.pale], sales: [G.amber, "#FFF4E5"], storekeeper: [G.dark, G.pale], viewer: [G.muted, "#EEF2F3"], member: [G.muted, "#EEF2F3"] };
 const ago = d => { if (!d) return "never"; const h = (Date.now() - new Date(d).getTime()) / 3600e3; return h < 1 ? "just now" : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)}d ago`; };
@@ -14,7 +15,7 @@ const inviteLink = token => `${window.location.origin}/join#${token}`;
 const RolePill = ({ r }) => <Pill text={ROLES[r]?.label || r} color={ROLE_C[r]?.[0]} bg={ROLE_C[r]?.[1]} />;
 
 export default function TeamPage({ ctx }) {
-  const { backend } = getRuntime();
+  const { backend } = getRuntime(), { teamLimit } = useSite();
   const [team, setTeam] = useState(null); const [err, setErr] = useState("");
   const [email, setEmail] = useState(""); const [role, setRole] = useState("member"); const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState(null);                    // the invite just created
@@ -38,7 +39,7 @@ export default function TeamPage({ ctx }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <Grid cols={4} mb={0}>
-        <Stat l="People with access" v={team.members.length} sub="limit 25 per workspace" c={G.dark} />
+        <Stat l="People with access" v={team.members.length} sub={`limit ${teamLimit} per workspace`} c={G.dark} />
         <Stat l="Owner + admins" v={team.members.filter(m => m.role === "owner" || m.role === "admin").length} sub="full access" c={G.blue} />
         <Stat l="Pending invites" v={team.invites.length} c={G.amber} />
         <Stat l="Your role" v={ROLES[team.role]?.label || team.role} sub={ROLES[team.role]?.desc} c={G.purple} />

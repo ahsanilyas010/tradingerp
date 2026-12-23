@@ -4,10 +4,8 @@ import { motion, AnimatePresence, useReducedMotion, useInView } from "motion/rea
 import { ArrowRight, CheckCircle2, XCircle, Boxes, ShieldCheck, Sparkles, Zap, Smartphone, FileText, Banknote, BarChart3, Users, Clock, Globe, MessageCircle, ChevronDown, Star, TrendingUp, Lock, Rocket } from "lucide-react";
 import { VERTICAL_LIST } from "./verticals/index.js";
 import { THEMES } from "./lib/theme.js";
-
-// ── Edit these two lines to route the "Book a demo" buttons to your own contact details ──
-export const CONTACT = { whatsapp: "923422221633", email: "hello@assorted.group" };
-const waLink = msg => `https://wa.me/${CONTACT.whatsapp}?text=${encodeURIComponent(msg)}`;
+import { useSite } from "./lib/site.js";
+import { sections } from "./lib/siteText.js";
 
 const FEATURES = {
   distribution: ["Invoices, payments & AR aging", "Rider Hub: orders, routes, live locations", "Store assignment, areas & commission", "Returns, inventory & P&L"],
@@ -42,14 +40,6 @@ const COMPARE = {
   ],
 };
 
-const FAQ = [
-  ["Is my data safe?", "Every business gets its own private workspace that no other customer can open, with role-based access and an audit log of who changed what. This demo runs entirely in your browser with fictional data."],
-  ["Can my team use it on phones?", "Yes. The whole system is responsive, and riders or salesmen get a dedicated mobile app for orders, deliveries and collections."],
-  ["Do I have to migrate from my current system?", "We import your customers, products, opening balances and open invoices from Excel or your existing software. Most businesses are live within a week."],
-  ["Does it handle Pakistani tax and payments?", "Sales tax (18%), withholding, NTN/STRN on invoices, cheques and post-dated cheques, JazzCash, EasyPaisa and bank transfers are all first-class."],
-  ["What if I run more than one kind of business?", "Editions share one finance core, so a distributor that also imports can run both modules on the same customers, stock and ledger."],
-];
-
 const Section = ({ children, style, id }) => <section id={id} style={{ maxWidth: 1180, margin: "0 auto", padding: "64px 16px", ...style }}>{children}</section>;
 const Reveal = ({ children, delay = 0, y = 24, style }) => {
   const reduce = useReducedMotion(); const ref = useRef(null); const inView = useInView(ref, { once: true, margin: "-60px" });
@@ -65,7 +55,8 @@ const Mark = ({ v }) => v === "yes" ? <span style={{ color: "#4ADE80", display: 
 const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto-parts makers", "exporters"];
 
 export default function Landing({ onPick, onSignIn, onRegister }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotion(), site = useSite();
+  const waLink = msg => `https://wa.me/${site.whatsapp}?text=${encodeURIComponent(msg)}`;
   const [word, setWord] = useState(0); const [faq, setFaq] = useState(0); const [hover, setHover] = useState(null);
   useEffect(() => { const t = setInterval(() => setWord(w => (w + 1) % WORDS.length), 2200); return () => clearInterval(t); }, []);
   const go = id => document.getElementById(id)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
@@ -176,7 +167,7 @@ export default function Landing({ onPick, onSignIn, onRegister }) {
       <Section id="faq" style={{ paddingTop: 20, maxWidth: 860 }}>
         <Reveal><div style={{ textAlign: "center", marginBottom: 24 }}><div style={{ color: "#F472B6", fontWeight: 800, fontSize: 12, letterSpacing: "0.16em" }}>QUESTIONS</div><h2 style={{ fontSize: "clamp(26px,3.6vw,40px)", fontWeight: 800, margin: "8px 0 10px", letterSpacing: "-0.02em" }}>Frequently asked</h2></div></Reveal>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {FAQ.map(([q, a], i) => <Reveal key={q} delay={i * 0.04}><div style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, overflow: "hidden" }}><button onClick={() => setFaq(faq === i ? -1 : i)} style={{ width: "100%", background: "none", border: "none", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 18px", fontSize: 15, fontWeight: 700, cursor: "pointer", textAlign: "left" }}>{q}<motion.span animate={{ rotate: faq === i ? 180 : 0 }}><ChevronDown size={18} /></motion.span></button><AnimatePresence initial={false}>{faq === i && <motion.div initial={reduce ? false : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? {} : { height: 0, opacity: 0 }} transition={{ duration: 0.28 }} style={{ overflow: "hidden" }}><div style={{ padding: "0 18px 16px", fontSize: 13.5, opacity: 0.75, lineHeight: 1.65 }}>{a}</div></motion.div>}</AnimatePresence></div></Reveal>)}
+          {sections(site.faq, site).map(([q, a], i) => <Reveal key={i} delay={i * 0.04}><div style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, overflow: "hidden" }}><button onClick={() => setFaq(faq === i ? -1 : i)} style={{ width: "100%", background: "none", border: "none", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 18px", fontSize: 15, fontWeight: 700, cursor: "pointer", textAlign: "left" }}>{q}<motion.span animate={{ rotate: faq === i ? 180 : 0 }}><ChevronDown size={18} /></motion.span></button><AnimatePresence initial={false}>{faq === i && <motion.div initial={reduce ? false : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? {} : { height: 0, opacity: 0 }} transition={{ duration: 0.28 }} style={{ overflow: "hidden" }}><div style={{ padding: "0 18px 16px", fontSize: 13.5, opacity: 0.75, lineHeight: 1.65 }}>{a.map((t, j) => <p key={j} style={{ margin: j ? "8px 0 0" : 0 }}>{t}</p>)}</div></motion.div>}</AnimatePresence></div></Reveal>)}
         </div>
       </Section>
 
@@ -191,7 +182,7 @@ export default function Landing({ onPick, onSignIn, onRegister }) {
             <motion.a whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.97 }} href={waLink("Hi, I would like a TradeDesk ERP walkthrough.")} target="_blank" rel="noreferrer" style={{ background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.4)", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 22px", borderRadius: 12, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} /> WhatsApp us</motion.a>
           </div>
         </div></Reveal>
-        <div style={{ textAlign: "center", fontSize: 11, opacity: 0.5, marginTop: 28, lineHeight: 1.7 }}>TradeDesk ERP · {CONTACT.email} · All demo data is fictional and resets when you reload the page.<br /><a href="/terms" style={{ color: "inherit" }}>Terms of service</a> · <a href="/privacy" style={{ color: "inherit" }}>Privacy policy</a></div>
+        <div style={{ textAlign: "center", fontSize: 11, opacity: 0.5, marginTop: 28, lineHeight: 1.7 }}>TradeDesk ERP · {site.email} · All demo data is fictional and resets when you reload the page.<br /><a href="/terms" style={{ color: "inherit" }}>Terms of service</a> · <a href="/privacy" style={{ color: "inherit" }}>Privacy policy</a></div>
       </Section>
     </div>
   );

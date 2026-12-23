@@ -3,7 +3,7 @@
 //   /login  /register  /forgot   account screens; ?next= is the page to open after signing in
 //   /app/<screen>                a signed-in customer's workspace
 //   /demo/<edition>/<screen>     public sample-data demo
-//   /founder                     founder dashboard
+//   /founder  /founder/settings  founder dashboard and the site settings
 //   /terms  /privacy             legal pages
 //   /join#TOKEN /reset#TOKEN /verify#TOKEN   one-use links. The token sits after the # because browsers never send
 //                                that part to a server, so it cannot end up in access logs.
@@ -18,6 +18,7 @@ export function parseRoute(pathname, search = "", hash = "") {
   const [first, second, third, ...more] = pathname.split("/").filter(Boolean);
   if (!first) return { page: "home" };
   if (SIMPLE.includes(first) && !second) return { page: first, next: safeNext(new URLSearchParams(search).get("next")) };
+  if (first === "founder" && second === "settings" && !third) return { page: "founder", screen: second };
   if (WITH_TOKEN.includes(first) && !second) return { page: first, token: (hash.match(/^#([\w-]+)$/) || [])[1] || "" };
   if (first === "app" && !third) return { page: "app", screen: second || "" };
   if (first === "demo" && second && !more.length) return { page: "demo", edition: second, screen: third || "dashboard" };
