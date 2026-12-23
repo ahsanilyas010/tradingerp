@@ -110,15 +110,16 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
   </>;
 }
 
-// Shown until the person opens the link we emailed. It never blocks their work.
+// Shown until the person opens the link we emailed. It never blocks their work, and "Later" hides it until the tab is closed.
 function VerifyReminder({ backend, email }) {
-  const [s, setS] = useState(""); const [hide, setHide] = useState(false);
+  const [s, setS] = useState(""); const [hide, setHide] = useState(() => { try { return sessionStorage.getItem("td-verify-later") === email; } catch { return false; } });
   if (hide) return null;
+  const later = () => { setHide(true); try { sessionStorage.setItem("td-verify-later", email); } catch { /* private window: ask again on the next page load */ } };
   const send = async () => { setS("Sending…"); try { await backend.sendVerifyEmail(); setS("Sent. Check your inbox and spam folder."); } catch (e) { setS(e.message); } };
   const b = { background: "none", border: "none", padding: 0, color: "#4F46E5", fontWeight: 800, fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
   return <div role="status" style={{ position: "fixed", right: 14, bottom: 46, zIndex: 900, maxWidth: 330, background: "#fff", border: "1.5px solid #C7D2FE", borderRadius: 12, padding: "10px 13px", fontSize: 12, lineHeight: 1.5, color: "#0F172A", boxShadow: "0 6px 24px rgba(15,23,42,0.18)", fontFamily: "'DM Sans',system-ui,sans-serif" }}>
     <b>Please confirm your email.</b> Use the link we email to {email}.
-    <div style={{ display: "flex", gap: 14, marginTop: 5, alignItems: "baseline", flexWrap: "wrap" }}>{s ? <span style={{ color: "#475569" }}>{s}</span> : <button type="button" style={b} onClick={send}>Send the link</button>}<button type="button" style={{ ...b, color: "#64748B" }} onClick={() => setHide(true)}>Later</button></div>
+    <div style={{ display: "flex", gap: 14, marginTop: 5, alignItems: "baseline", flexWrap: "wrap" }}>{s ? <span style={{ color: "#475569" }}>{s}</span> : <button type="button" style={b} onClick={send}>Send the link</button>}<button type="button" style={{ ...b, color: "#64748B" }} onClick={later}>Later</button></div>
   </div>;
 }
 
