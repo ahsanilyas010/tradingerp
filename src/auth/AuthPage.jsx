@@ -102,7 +102,7 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
           {mode === "register" && <span style={{ opacity: 0.8 }}>Already have an account? <button type="button" style={link} onClick={() => go("login")}>Sign in</button></span>}
           {mode === "forgot" && <button type="button" style={link} onClick={() => go("login")}>Back to sign in</button>}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, justifyContent: "center", marginTop: 18, fontSize: 11, opacity: 0.55 }}><ShieldCheck size={13} /> Each business has its own isolated database</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, justifyContent: "center", marginTop: 18, fontSize: 11, opacity: 0.55 }}><ShieldCheck size={13} /> Each business gets its own private workspace</div>
       </form>
     </Shell>
   );

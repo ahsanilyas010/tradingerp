@@ -41,6 +41,15 @@ Set up Supabase:
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
 
+### Sharing a Supabase project that already runs other apps
+
+The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run the numbered migrations there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role. Use these instead:
+
+- `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, and a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read.
+- `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
+
+A schema change needs both a numbered migration and the same change in the shared file. If you add an APT CRM table that every signed-in user can read, give it the same `not for tradedesk logins` policy. Logins are shared by all apps in the project, so an email already used in APT CRM or Kamai cannot register again, and the auth settings (email templates, redirect addresses, confirmation) are shared too.
+
 Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. The invitation is emailed when email delivery is set up (below); otherwise, or if an email fails, the link can be copied or sent by WhatsApp. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
 
 Emailing invites (optional, but recommended): the email is sent by the `send-invite` edge function, which keeps your email-provider key on the server. It uses [Resend](https://resend.com); add and verify your sending domain there, then:

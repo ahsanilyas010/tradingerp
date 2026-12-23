@@ -30,7 +30,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
       return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
-      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { full_name: fullName, company, edition, phone, country, seed_mode: seedMode, invite_token: inviteToken || undefined } } });
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { app: "tradedesk", full_name: fullName, company, edition, phone, country, seed_mode: seedMode, invite_token: inviteToken || undefined } } });
       if (error) throw new Error(friendly(error));
       // An existing email returns a user with no identities when email confirmation is on.
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error(friendly("already registered"));
