@@ -28,8 +28,8 @@ const lineTotal = (i, currency) => roundMoney(num(i.qty) * num(i.rate), currency
  * paid to a vendor, expenses and stock are always in the books' currency.
  */
 export const abroad = (d, base = CONFIG.currency) => (d.currency && d.currency !== base && d.type !== "Made" ? { currency: d.currency, rate: num(d.fx_rate) } : {});
-/** The currencies an entry can be in. Quotations follow once the quotation screen shows and converts them. */
-export const FOREIGN = ["invoice", "payment"];
+/** The entries that can be in another currency than the books'. */
+export const FOREIGN = ["quote", "invoice", "payment"];
 /** The rate on a day, from what the phone keeps; 0 when the client never set one. */
 export const rateAt = (book, code, day) => rateOn(book.history?.[code], day, book.rates?.[code] || 0);
 /** The entry's rate for its date, unless the person typed one. A rate against another books' currency (`was`) never stays. */
