@@ -5,11 +5,12 @@ import { G, Badge, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, ageDaysOf, vali
 import { sbPost } from "../data/mockApi.js";
 import { balanceSheet, buildJournal, trialBalance } from "../data/stockRules.js";
 import { BANK_PURPOSES, bankBook, isTransfer } from "../data/bankRules.js";
-import { CONFIG, fmt, setCompany, setConfig, dayStr } from "../lib/config.js";
+import { CONFIG, fmt, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
 import { canOpen } from "../lib/access.js";
 import { Landmark, AlertTriangle, Bell, Wallet } from "lucide-react";
+import { listOf, options, startWith, ageBand } from "../lib/settings.js";
 
 export const Card = ({ title, color = G.dark, right, children, style }) => (
   <div className="td-card" style={{ background: G.card, borderRadius: 12, overflow: "hidden", boxShadow: "0 2px 12px rgba(15,23,42,0.07)", ...style }}>
@@ -173,7 +174,7 @@ export const BankPage = ({ ctx }) => {
 export const ChequesPage = ({ ctx }) => {
   const [rows, reload] = useTable("cheques", [ctx.dataVersion]);
   const [filter, setFilter] = useState("All"); const [modal, setModal] = useState(false);
-  const [f, setF] = useState({ type: "Received", party_id: "", number: "", bank: "HBL", amount: "", date: todayStr(), due_date: todayStr() });
+  const [f, setF] = useState({ type: "Received", party_id: "", number: "", bank: startWith("banks", "HBL"), amount: "", date: todayStr(), due_date: todayStr() });
   const today = todayStr();
   const fil = rows.filter(r => filter === "All" || r.status === filter || (filter === "Due Soon" && r.status !== "Cleared" && r.status !== "Bounced" && r.due_date <= dayStr(Date.now() + 7 * 864e5)));
   // A cleared cheque is money in (or out), so it is recorded as a payment. Until then it changes no balance.
@@ -203,7 +204,7 @@ export const ChequesPage = ({ ctx }) => {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Type" value={f.type} onChange={e => setF(p => ({ ...p, type: e.target.value, party_id: "" }))}><option>Received</option><option>Issued</option></Sel>
           <Sel label={f.type === "Received" ? "Customer" : "Vendor"} value={f.party_id} onChange={e => setF(p => ({ ...p, party_id: e.target.value }))}><option value="">— Select —</option>{(f.type === "Received" ? ctx.customers : ctx.vendors).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel>
-          <Inp label="Cheque Number" value={f.number} onChange={e => setF(p => ({ ...p, number: e.target.value }))} /><Sel label="Bank" value={f.bank} onChange={e => setF(p => ({ ...p, bank: e.target.value }))}>{["HBL", "UBL", "MCB", "Meezan", "Allied", "Bank Alfalah", "Askari", "Standard Chartered"].map(b => <option key={b}>{b}</option>)}</Sel>
+          <Inp label="Cheque Number" value={f.number} onChange={e => setF(p => ({ ...p, number: e.target.value }))} /><Sel label="Bank" value={f.bank} onChange={e => setF(p => ({ ...p, bank: e.target.value }))}>{options("banks", f.bank).map(b => <option key={b}>{b}</option>)}</Sel>
           <Inp label="Amount" type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} /><Inp label="Due Date" type="date" value={f.due_date} onChange={e => setF(p => ({ ...p, due_date: e.target.value }))} />
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(false)}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
@@ -248,7 +249,7 @@ export const LedgerPage = ({ ctx }) => {
         <Card title="Assets" color={G.mid}><div style={{ padding: 14, fontSize: 12 }}>{[["Cash & Bank", bs.cash], ["Accounts Receivable", bs.ar], ["Inventory (stock, on order and in production, at cost)", bs.inventory]].map(([l, v]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${G.pale}` }}><span>{l}</span><b>{fmt(v)}</b></div>)}<div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontWeight: 800 }}><span>Total Assets</span><span>{fmt(bs.assets)}</span></div></div></Card>
         <Card title="Liabilities & Equity" color={G.purple}><div style={{ padding: 14, fontSize: 12 }}>{[["Accounts Payable", bs.ap], ["Opening Capital", bs.opening], ["Opening balances (owed to you, less owed by you)", bs.brought], ["Owner's money, loans and other bank entries", bs.funding], ["Opening stock and stock adjustments", bs.adjustments], ["Retained Earnings (period profit)", bs.profit]].map(([l, v]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${G.pale}` }}><span>{l}</span><b style={{ color: v < 0 ? G.red : G.ink }}>{v < 0 ? `(${fmt(-v)})` : fmt(v)}</b></div>)}<div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontWeight: 800 }}><span>Total L + E</span><span>{fmt(bs.liabilitiesAndEquity)}</span></div><div style={{ fontSize: 10, color: G.muted, marginTop: 6 }}>Simplified statement: inventory is at average purchase cost, without labour, freight or duty (those are expenses). No depreciation or tax provisions.</div></div></Card>
       </div>}
-      {view === "coa" && <Card title="Chart of Accounts"><TblWrap compact heads={["Code", "Account", "Type", "Normal Balance"]} rows={[["1000", "Cash & Bank", "Asset", "Debit"], ["1100", "Accounts Receivable", "Asset", "Debit"], ["1200", "Inventory", "Asset", "Debit"], ["1300", "Advances & Prepayments", "Asset", "Debit"], ["1500", "Fixed Assets", "Asset", "Debit"], ["2000", "Accounts Payable", "Liability", "Credit"], ["2100", "Sales Tax Payable", "Liability", "Credit"], ["2200", "Accrued Salaries", "Liability", "Credit"], ["2500", "Bank Loan", "Liability", "Credit"], ["3000", "Owner's Capital", "Equity", "Credit"], ["3100", "Retained Earnings", "Equity", "Credit"], ["4000", "Sales Revenue", "Income", "Credit"], ["4100", "Other Income", "Income", "Credit"], ["5000", "Cost of Goods Sold", "Expense", "Debit"], ["5100", "Direct Costs", "Expense", "Debit"], ...(ctx.vertical.expenseCats || []).map((c, i) => [`6${String(i).padStart(3, "0")}`, `Expense — ${c}`, "Expense", "Debit"])].map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r[0]}</b>, <span style={{ fontSize: 11 }}>{r[1]}</span>, <Pill text={r[2]} />, <span style={{ fontSize: 10, color: G.muted }}>{r[3]}</span>])} /></Card>}
+      {view === "coa" && <Card title="Chart of Accounts"><TblWrap compact heads={["Code", "Account", "Type", "Normal Balance"]} rows={[["1000", "Cash & Bank", "Asset", "Debit"], ["1100", "Accounts Receivable", "Asset", "Debit"], ["1200", "Inventory", "Asset", "Debit"], ["1300", "Advances & Prepayments", "Asset", "Debit"], ["1500", "Fixed Assets", "Asset", "Debit"], ["2000", "Accounts Payable", "Liability", "Credit"], ["2100", "Sales Tax Payable", "Liability", "Credit"], ["2200", "Accrued Salaries", "Liability", "Credit"], ["2500", "Bank Loan", "Liability", "Credit"], ["3000", "Owner's Capital", "Equity", "Credit"], ["3100", "Retained Earnings", "Equity", "Credit"], ["4000", "Sales Revenue", "Income", "Credit"], ["4100", "Other Income", "Income", "Credit"], ["5000", "Cost of Goods Sold", "Expense", "Debit"], ["5100", "Direct Costs", "Expense", "Debit"], ...listOf("expenseCats").map((c, i) => [`6${String(i).padStart(3, "0")}`, `Expense — ${c}`, "Expense", "Debit"])].map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r[0]}</b>, <span style={{ fontSize: 11 }}>{r[1]}</span>, <Pill text={r[2]} />, <span style={{ fontSize: 10, color: G.muted }}>{r[3]}</span>])} /></Card>}
     </div>
   );
 };
@@ -275,8 +276,8 @@ export const AlertsPage = ({ ctx }) => {
   const [cheques] = useTable("cheques", [ctx.dataVersion]);
   const today = todayStr();
   const alerts = [];
-  ctx.unpaidInv.filter(i => (ageDaysOf(i) || 0) > 45).forEach(i => alerts.push({ sev: "high", t: `Invoice ${i.id} is ${ageDaysOf(i)} days overdue`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
-  ctx.unpaidInv.filter(i => { const a = ageDaysOf(i) || 0; return a > 30 && a <= 45; }).forEach(i => alerts.push({ sev: "med", t: `Invoice ${i.id} overdue (${ageDaysOf(i)}d)`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
+  ctx.unpaidInv.filter(i => ageBand(ageDaysOf(i)) === 3).forEach(i => alerts.push({ sev: "high", t: `Invoice ${i.id} is ${ageDaysOf(i)} days overdue`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
+  ctx.unpaidInv.filter(i => ageBand(ageDaysOf(i)) === 2).forEach(i => alerts.push({ sev: "med", t: `Invoice ${i.id} overdue (${ageDaysOf(i)}d)`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
   ctx.lowStock.forEach(p => alerts.push({ sev: p.stock === 0 ? "high" : "med", t: p.stock === 0 ? `Out of stock: ${p.pname}` : `Low stock: ${p.pname} (${p.stock} left, min ${p.minStock})`, d: "Reorder from vendor", tab: "inventory" }));
   cheques.filter(c => c.status === "Bounced").forEach(c => alerts.push({ sev: "high", t: `Cheque ${c.number} bounced`, d: `${c.party_name} · ${fmt(c.amount)}`, tab: "cheques" }));
   cheques.filter(c => c.status === "Pending" && c.due_date <= today).forEach(c => alerts.push({ sev: "med", t: `Cheque ${c.number} due for deposit`, d: `${c.party_name} · ${fmt(c.amount)} · due ${c.due_date}`, tab: "cheques" }));
@@ -333,23 +334,4 @@ export const AuditPage = ({ ctx }) => {
   );
 };
 
-// ── Settings ──
-export const SettingsPage = ({ ctx }) => {
-  const [c, setC] = useState({ ...CONFIG.company });
-  const [cur, setCur] = useState(CONFIG.currency); const [tax, setTax] = useState(CONFIG.taxRate);
-  const save = () => { setCompany(c); setConfig({ currency: cur, taxRate: Number(tax) || 0 }); ctx.bump(); ctx.notify(CONFIG.tenant ? "✅ Company settings saved" : "✅ Settings saved for this session"); };
-  const F = (k, label, ph) => <Inp label={label} value={c[k] || ""} placeholder={ph} onChange={e => setC(p => ({ ...p, [k]: e.target.value }))} />;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 820 }}>
-      <Card title="Company Profile (shown on invoices, PDFs and reports)"><div style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{F("name", "Company Name")}{F("tagline", "Tagline")}{F("address", "Address")}{F("phone", "Phone")}{F("email", "Email")}{F("ntn", "NTN")}{F("strn", "Sales Tax Reg. No.")}</div></Card>
-      <Card title="Finance Preferences" color={G.blue}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <Sel label="Currency" value={cur} onChange={e => setCur(e.target.value)}>{["PKR", "USD", "AED", "SAR", "GBP", "EUR"].map(x => <option key={x}>{x}</option>)}</Sel>
-        <Inp label="Sales Tax Rate (%)" type="number" value={tax} onChange={e => setTax(e.target.value)} />
-      </div></Card>
-      {CONFIG.tenant ? <Card title="Your workspace" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</div><Btn onClick={save}>💾 Save Settings</Btn></div></Card> : <Card title="Demo Data" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>All data in this demo is fictional and lives in your browser session. Nothing is sent to a server.</div><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn><Btn onClick={save}>💾 Save Settings</Btn></div></div></Card>}
-      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 10 }}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
-    </div>
-  );
-};
-
-export const SHARED_PAGES = { bank: BankPage, cheques: ChequesPage, cashflow: CashFlowPage, ledger: LedgerPage, tax: TaxPage, alerts: AlertsPage, users: UsersPage, audit: AuditPage, settings: SettingsPage };
+export const SHARED_PAGES = { bank: BankPage, cheques: ChequesPage, cashflow: CashFlowPage, ledger: LedgerPage, tax: TaxPage, alerts: AlertsPage, users: UsersPage, audit: AuditPage };

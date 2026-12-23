@@ -9,7 +9,7 @@ import { canDo, isReadOnly } from "../lib/access.js";
 import { getVertical } from "../verticals/index.js";
 import { linkTo } from "../lib/router.js";
 import { G } from "../apt/AptCrm.jsx";
-import { KINDS, METHODS, amountOf, blankEntry, linesTotal, problemWith, shareText } from "./entries.js";
+import { KINDS, amountOf, blankEntry, linesTotal, problemWith, shareText } from "./entries.js";
 import { addEntry, removeEntry, startSync } from "./sync.js";
 import { readBook, readDraft, readOutbox, writeDraft } from "./store.js";
 import { install, installWay, onInstallChange } from "./install.js";
@@ -128,9 +128,9 @@ function Form({ kind, data, replaces, book, ws, word, onSave, onClose }) {
           <label>Reason (optional)<input value={d.reason} onChange={e => set({ reason: e.target.value })} placeholder={d.direction === "in" ? "Stock count, returned goods…" : "Damaged, sample, own use…"} /></label>
           <p className="qk-tip">Invoices and purchases already move stock. Use this only for other changes.</p>
         </>}
-        {kind === "expense" && <label>What was it for?<select value={d.category} onChange={e => set({ category: e.target.value })}><option value="">Choose…</option>{[...new Set([...book.categories, "Misc"])].map(c => <option key={c}>{c}</option>)}</select></label>}
+        {kind === "expense" && <label>What was it for?<select value={d.category} onChange={e => set({ category: e.target.value })}><option value="">Choose…</option>{(book.categories.length ? book.categories : ["Misc"]).map(c => <option key={c}>{c}</option>)}</select></label>}
         {(kind === "payment" || kind === "expense") && <label>Amount ({CONFIG.currency})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
-        {kind === "payment" && <Choice label="How was it paid?" value={d.method} options={METHODS.map(m => [m, m])} onChange={method => set({ method })} />}
+        {kind === "payment" && <Choice label="How was it paid?" value={d.method} options={(book.methods || ["Cash"]).map(m => [m, m])} onChange={method => set({ method })} />}
         {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => set({ date: e.target.value })} /></label>
           {kind === "quote" && <label>Valid until<input type="date" value={d.valid_until} onChange={e => set({ valid_until: e.target.value })} /></label>}</div>}
         {kind !== "stock" && <label>Note (optional)<input value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>}

@@ -4,10 +4,11 @@ import { G, Inp, Sel, Btn, Modal, TblWrap, validNum } from "../../apt/AptCrm.jsx
 import { Card, Stat, Grid, Toolbar, Pill, useTable } from "../shared.jsx";
 import { sbPost } from "../../data/mockApi.js";
 import { fmt } from "../../lib/config.js";
-import { quoteFreight, quoteLocal, costConsignment, rateInIdr, toPkr, fmtIdr, GOODS_TYPES, FREIGHT_MODES, ARRIVAL_CITIES, PK_CITIES, LOCAL_BASIS } from "../../lib/exportCalc.js";
+import { quoteFreight, quoteLocal, costConsignment, rateInIdr, toPkr, fmtIdr, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
 import { useFx, usePrimary, dual, Money, FxStrip, Chips, Empty, Loading, ModePill, slabLabel, localWorkings, nextId } from "./common.jsx";
+import { listOf, options, startWith } from "../../lib/settings.js";
 
-const GOODS_ALL = ["General", ...GOODS_TYPES];
+const goodsAll = () => ["General", ...listOf("goodsTypes")];
 const BASIS_C = { kg: [G.blue, G.sky], carton: [G.purple, "#F3E5F5"], trip: [G.amber, "#FFF4E5"] };
 const BasisPill = ({ b }) => <Pill text={LOCAL_BASIS[b] || b} color={BASIS_C[b]?.[0]} bg={BASIS_C[b]?.[1]} />;
 
@@ -17,7 +18,7 @@ export const FreightRatesPage = ({ ctx }) => {
   const [carriers, reloadC, loadingC] = useTable("freight_carriers", [ctx.dataVersion]); const [addC, setAddC] = useState(false);
   const [rates, reload] = useTable("freight_rates", [ctx.dataVersion]);
   const [cons] = useTable("consignments", [ctx.dataVersion]); const [local] = useTable("local_rates", [ctx.dataVersion]);
-  const [q, setQ] = useState({ goods: GOODS_TYPES[0], kg: 120, mode: "Air", city: "Lahore" });
+  const [q, setQ] = useState({ goods: startWith("goodsTypes"), kg: 120, mode: "Air", city: startWith("arrivalCities", "Lahore") });
   const [sel, setSel] = useState({ carrier: "", mode: "" });
   const [edit, setEdit] = useState(null); const [add, setAdd] = useState(false);
   const paid = useMemo(() => { let kg = 0, idr = 0; cons.forEach(c => { const t = costConsignment(c, { freightRates: rates, localRates: local }).totals; kg += t.kg; idr += t.freightIdr; }); return kg ? idr / kg : 0; }, [cons, rates, local]);
@@ -29,10 +30,11 @@ export const FreightRatesPage = ({ ctx }) => {
   const mode = carrier.modes.includes(sel.mode) ? sel.mode : carrier.modes[0];
   const card = rates.filter(r => r.carrier_id === carrier.id && r.mode === mode);
   const slabs = [...new Map(card.map(r => [`${r.min_kg}|${r.max_kg}`, r])).values()].sort((a, b) => a.min_kg - b.min_kg);
-  const goodsList = GOODS_ALL.filter(g => card.some(r => r.goods === g));
-  const cities = ARRIVAL_CITIES.filter(c => card.some(r => r.city === c));
-  const best = (m, city) => quoteFreight(rates, carriers, { mode: m, city, goods: "General", kg: 100 }, fx.rate)[0];
-  const bestAir = best("Air", "Lahore"), bestSea = best("Sea", "Karachi");
+  const goodsList = [...new Set([...goodsAll(), ...card.map(r => r.goods)])].filter(g => card.some(r => r.goods === g));
+  const cities = [...new Set([...listOf("arrivalCities"), ...card.map(r => r.city)])].filter(c => card.some(r => r.city === c));
+  // The cheapest way to bring in 100 kg of general goods, over every arrival city with a rate.
+  const best = m => [...new Set(rates.filter(r => r.mode === m).map(r => r.city))].flatMap(city => quoteFreight(rates, carriers, { mode: m, city, goods: "General", kg: 100 }, fx.rate).slice(0, 1).map(x => ({ ...x, city }))).sort((a, b) => a.costIdr - b.costIdr)[0];
+  const bestAir = best("Air"), bestSea = best("Sea");
   const saveCell = async () => { const v = Number(edit.value); if (!(v > 0)) return setEdit(null); const r = rates.find(x => x.id === edit.id); await sbPost("upsert", { table: "freight_rates", label: "Freight rate", row: { ...r, rate: v } }); ctx.notify("✅ Rate updated"); setEdit(null); reload(); };
   const removeCell = async () => { await sbPost("remove", { table: "freight_rates", id: edit.id }); ctx.notify("Rate removed"); setEdit(null); reload(); };
   return (
@@ -40,17 +42,17 @@ export const FreightRatesPage = ({ ctx }) => {
       <FxStrip fx={fx} ctx={ctx} note="Freight is quoted per kg in Rupiah; the PKR value follows today's rate." />
       <Grid cols={4}>
         <Stat l="Freight companies" v={carriers.length} sub={`${rates.length} rates on file`} />
-        {bestAir && (() => { const [a, b] = dual(p, { idr: bestAir.perKgIdr, rate: fx.rate }); return <Stat l="Cheapest air / kg (Lahore, 100 kg)" v={a} sub={`${b} · ${bestAir.carrier.name}`} c={G.purple} />; })()}
-        {bestSea && (() => { const [a, b] = dual(p, { idr: bestSea.perKgIdr, rate: fx.rate }); return <Stat l="Cheapest sea / kg (Karachi, 100 kg)" v={a} sub={`${b} · ${bestSea.carrier.name}`} c={G.blue} />; })()}
+        {bestAir && (() => { const [a, b] = dual(p, { idr: bestAir.perKgIdr, rate: fx.rate }); return <Stat l={`Cheapest air / kg (${bestAir.city}, 100 kg)`} v={a} sub={`${b} · ${bestAir.carrier.name}`} c={G.purple} />; })()}
+        {bestSea && (() => { const [a, b] = dual(p, { idr: bestSea.perKgIdr, rate: fx.rate }); return <Stat l={`Cheapest sea / kg (${bestSea.city}, 100 kg)`} v={a} sub={`${b} · ${bestSea.carrier.name}`} c={G.blue} />; })()}
         {(() => { const [a, b] = dual(p, { idr: paid, rate: fx.rate }); return <Stat l="Average paid / kg (all consignments)" v={a} sub={b} c={G.amber} />; })()}
       </Grid>
       <Card title="Compare companies for a load" color={G.blue} style={{ marginBottom: 14 }}>
         <div style={{ padding: 14 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 12 }}>
-            <Sel label="Type of goods" value={q.goods} onChange={e => setQ(s => ({ ...s, goods: e.target.value }))}>{GOODS_ALL.map(g => <option key={g}>{g}</option>)}</Sel>
+            <Sel label="Type of goods" value={q.goods} onChange={e => setQ(s => ({ ...s, goods: e.target.value }))}>{goodsAll().map(g => <option key={g}>{g}</option>)}</Sel>
             <Inp label="Weight (kg)" type="number" value={q.kg} onChange={e => setQ(s => ({ ...s, kg: e.target.value }))} />
             <Sel label="Air or sea" value={q.mode} onChange={e => setQ(s => ({ ...s, mode: e.target.value }))}>{FREIGHT_MODES.map(m => <option key={m}>{m}</option>)}</Sel>
-            <Sel label="Arrival city in Pakistan" value={q.city} onChange={e => setQ(s => ({ ...s, city: e.target.value }))}>{ARRIVAL_CITIES.map(c => <option key={c}>{c}</option>)}</Sel>
+            <Sel label="Arrival city in Pakistan" value={q.city} onChange={e => setQ(s => ({ ...s, city: e.target.value }))}>{options("arrivalCities", q.city).map(c => <option key={c}>{c}</option>)}</Sel>
           </div>
           {quotes.length ? <TblWrap compact heads={["", "Company", "Weight slab", "Rate per kg", "Charged weight", "Freight cost", "Transit", "Notes"]} rows={quotes.map((x, i) => [
             i === 0 ? <Pill text="Cheapest" color={G.mid} bg={G.pale} /> : <span style={{ fontSize: 10, color: G.muted }}>+{((x.costIdr / quotes[0].costIdr - 1) * 100).toFixed(0)}%</span>,
@@ -115,7 +117,7 @@ const CarrierForm = ({ ctx, carriers, onClose, onSaved }) => {
 };
 
 const RateForm = ({ ctx, carriers, rates, init, onClose, onSaved }) => {
-  const [f, setF] = useState({ carrier_id: init.carrier_id, mode: init.mode, city: "Lahore", goods: "General", min_kg: 0, max_kg: "", rate: "", transit_days: 5 });
+  const [f, setF] = useState({ carrier_id: init.carrier_id, mode: init.mode, city: startWith("arrivalCities", "Lahore"), goods: "General", min_kg: 0, max_kg: "", rate: "", transit_days: 5 });
   const c = carriers.find(x => x.id === f.carrier_id);
   const save = async () => {
     if (!validNum(f.rate) || !(+f.rate > 0)) return ctx.notify("Enter the rate per kg", "err");
@@ -129,8 +131,8 @@ const RateForm = ({ ctx, carriers, rates, init, onClose, onSaved }) => {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Freight company" value={f.carrier_id} onChange={e => { const n = carriers.find(x => x.id === e.target.value); setF(s => ({ ...s, carrier_id: e.target.value, mode: n.modes.includes(s.mode) ? s.mode : n.modes[0] })); }}>{carriers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</Sel>
           <Sel label="Air or sea" value={f.mode} onChange={e => setF(s => ({ ...s, mode: e.target.value }))}>{(c?.modes || FREIGHT_MODES).map(m => <option key={m}>{m}</option>)}</Sel>
-          <Sel label="Arrival city" value={f.city} onChange={e => setF(s => ({ ...s, city: e.target.value }))}>{ARRIVAL_CITIES.map(x => <option key={x}>{x}</option>)}</Sel>
-          <Sel label="Type of goods" value={f.goods} onChange={e => setF(s => ({ ...s, goods: e.target.value }))}>{GOODS_ALL.map(x => <option key={x}>{x}</option>)}</Sel>
+          <Sel label="Arrival city" value={f.city} onChange={e => setF(s => ({ ...s, city: e.target.value }))}>{options("arrivalCities", f.city).map(x => <option key={x}>{x}</option>)}</Sel>
+          <Sel label="Type of goods" value={f.goods} onChange={e => setF(s => ({ ...s, goods: e.target.value }))}>{goodsAll().map(x => <option key={x}>{x}</option>)}</Sel>
           <Inp label="From weight (kg)" type="number" value={f.min_kg} onChange={e => setF(s => ({ ...s, min_kg: e.target.value }))} />
           <Inp label="Up to (kg, blank = no limit)" type="number" value={f.max_kg} onChange={e => setF(s => ({ ...s, max_kg: e.target.value }))} />
           <Inp label="Rate per kg (Rp)" type="number" value={f.rate} onChange={e => setF(s => ({ ...s, rate: e.target.value }))} />
@@ -146,11 +148,13 @@ const RateForm = ({ ctx, carriers, rates, init, onClose, onSaved }) => {
 export const LocalDeliveryPage = ({ ctx }) => {
   const fx = useFx(ctx);
   const [rows, reload] = useTable("local_rates", [ctx.dataVersion]);
-  const [c, setC] = useState({ from: "Lahore", to: "Islamabad", kg: 300, cartons: 20 });
-  const [from, setFrom] = useState("Lahore"); const [form, setForm] = useState(null);
+  const [picked, setC] = useState({ from: "", to: "", kg: 300, cartons: 20 });
+  const [chip, setFrom] = useState("All"); const [form, setForm] = useState(null);
   if (!fx.ready) return <Loading />;
-  const froms = [...new Set(rows.map(r => r.from))];
-  const tos = [...new Set(rows.filter(r => r.from === c.from).map(r => r.to))];
+  // Only routes with a rate can be compared, so the choice falls back to one that exists.
+  const froms = [...new Set(rows.map(r => r.from))], from = froms.includes(chip) ? chip : "All";
+  const start = froms.includes(picked.from) ? picked.from : froms[0], tos = [...new Set(rows.filter(r => r.from === start).map(r => r.to))];
+  const c = { ...picked, from: start, to: tos.includes(picked.to) ? picked.to : tos.find(x => x !== start) || tos[0] };
   const load = { kg: Number(c.kg) || 0, cartons: Number(c.cartons) || 0 };
   const quotes = quoteLocal(rows, { from: c.from, to: c.to, ...load });
   const list = rows.filter(r => from === "All" || r.from === from).sort((a, b) => a.from.localeCompare(b.from) || a.km - b.km || a.to.localeCompare(b.to) || a.transporter.localeCompare(b.transporter));
@@ -158,9 +162,9 @@ export const LocalDeliveryPage = ({ ctx }) => {
     <div>
       <FxStrip fx={fx} ctx={ctx} note="Local delivery is paid in PKR; the Rupiah value is shown for comparison." />
       <Grid cols={4}>
-        <Stat l="Routes covered" v={new Set(rows.map(r => `${r.from}>${r.to}`)).size} sub={`from ${froms.join(", ")}`} />
+        <Stat l="Routes covered" v={new Set(rows.map(r => `${r.from}>${r.to}`)).size} sub={froms.length ? `from ${froms.join(", ")}` : "no rates yet"} />
         <Stat l="Transporters" v={new Set(rows.map(r => r.transporter)).size} sub="per kg · per carton · flat per trip" c={G.blue} />
-        <Stat l={`Cheapest ${c.from} → ${c.to}`} v={quotes[0] ? fmt(quotes[0].cost) : "—"} sub={quotes[0] ? `${quotes[0].row.transporter} · ${fmtIdr(quotes[0].cost / fx.rate)}` : "no rate on file"} c={G.mid} />
+        <Stat l={quotes[0] ? `Cheapest ${c.from} → ${c.to}` : "Cheapest delivery"} v={quotes[0] ? fmt(quotes[0].cost) : "—"} sub={quotes[0] ? `${quotes[0].row.transporter} · ${fmtIdr(quotes[0].cost / fx.rate)}` : "no rate on file"} c={G.mid} />
         <Stat l="Dearest option" v={quotes.length ? fmt(quotes[quotes.length - 1].cost) : "—"} sub={quotes.length ? quotes[quotes.length - 1].row.transporter : ""} c={G.red} />
       </Grid>
       <Card title="Work out a local delivery" color={G.blue} style={{ marginBottom: 14 }}>
@@ -203,7 +207,7 @@ export const LocalDeliveryPage = ({ ctx }) => {
 };
 
 const LocalForm = ({ ctx, rows, init, onClose, onSaved }) => {
-  const [f, setF] = useState({ from: "Lahore", to: "Islamabad", transporter: "", basis: "kg", rate: "", min_charge: 0, capacity_kg: 1000, transit_days: 1, km: 0, ...init });
+  const [f, setF] = useState({ from: startWith("deliveryCities", "Lahore"), to: startWith("deliveryCities", "Islamabad"), transporter: "", basis: "kg", rate: "", min_charge: 0, capacity_kg: 1000, transit_days: 1, km: 0, ...init });
   const names = [...new Set(rows.map(r => r.transporter))];
   const save = async () => {
     if (!f.transporter.trim()) return ctx.notify("Enter the transporter", "err");
@@ -216,8 +220,8 @@ const LocalForm = ({ ctx, rows, init, onClose, onSaved }) => {
     <Modal title={f.id ? `✏️ ${f.from} → ${f.to}` : "➕ Add local delivery rate"} onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <Sel label="From (arrival city)" value={f.from} onChange={e => setF(s => ({ ...s, from: e.target.value }))}>{PK_CITIES.map(x => <option key={x}>{x}</option>)}</Sel>
-          <Sel label="To" value={f.to} onChange={e => setF(s => ({ ...s, to: e.target.value }))}>{PK_CITIES.map(x => <option key={x}>{x}</option>)}</Sel>
+          <Sel label="From (arrival city)" value={f.from} onChange={e => setF(s => ({ ...s, from: e.target.value }))}>{options("deliveryCities", f.from).map(x => <option key={x}>{x}</option>)}</Sel>
+          <Sel label="To" value={f.to} onChange={e => setF(s => ({ ...s, to: e.target.value }))}>{options("deliveryCities", f.to).map(x => <option key={x}>{x}</option>)}</Sel>
           <Inp label="Transporter" list="td-transporters" value={f.transporter} onChange={e => setF(s => ({ ...s, transporter: e.target.value }))} />
           <datalist id="td-transporters">{names.map(n => <option key={n} value={n} />)}</datalist>
           <Sel label="Charged" value={f.basis} onChange={e => setF(s => ({ ...s, basis: e.target.value }))}>{Object.entries(LOCAL_BASIS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Sel>

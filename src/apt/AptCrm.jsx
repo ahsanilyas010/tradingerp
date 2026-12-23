@@ -21,6 +21,7 @@ import { AccountSel } from "./AccountSel.jsx";
 import { CONFIG, fmt, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
+import { options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
@@ -136,7 +137,8 @@ export const ageDaysOf = inv => {
   const diff = Math.floor((Date.now() - d.getTime()) / 86400000);
   return diff < 0 ? 0 : diff;
 };
-export const ageColor = a => a == null ? G.muted : a > 45 ? G.red : a > 30 ? G.amber : a > 15 ? G.blue : G.light;
+const AGE_COLORS = () => [G.light, G.blue, G.amber, G.red];
+export const ageColor = a => a == null ? G.muted : AGE_COLORS()[ageBand(a)];
 // Normalizers for fuzzy matching store/customer/product names across systems.
 export const normTxt = s => (s || "").toString().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export const digitsOnly = s => (s || "").toString().replace(/\D+/g, "");
@@ -325,6 +327,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const mainRef = useRef(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pnlPeriod, setPnlPeriod] = useState("all");
   const [showWelcome, setShowWelcome] = useState(!CONFIG.tenant);
   useEffect(() => { const h = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(o => !o); } }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const isMobile              = useIsMobile();
@@ -538,7 +541,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
 
-  const nextInvoiceId = () => `INV-${String(Math.max(999, ...invoices.map(i => Number(/^INV-(\d+)$/.exec(i.id)?.[1]) || 0)) + 1).padStart(4, "0")}`;
+  const nextInvoiceId = () => nextInvoiceNo(invoices);
   const saveInvoice = async (formData) => {
   try {
     const cust = customers.find(c => c.id === formData.custId);
@@ -759,7 +762,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       {id:"rider-commission",label:"Commission"},
     ]}]:[]),
     {group:"Administration",items:[
-      {id:"alerts",    label:"Alerts", badge:((canDo(role,"stock")?lowStock.length:0)+(canDo(role,"sales")?unpaidInv.filter(i=>(ageDaysOf(i)||0)>30).length:0))||null},
+      {id:"alerts",    label:"Alerts", badge:((canDo(role,"stock")?lowStock.length:0)+(canDo(role,"sales")?unpaidInv.filter(i=>ageBand(ageDaysOf(i))>1).length:0))||null},
       {id:"users",     label:"Users & Roles"},
       ...(CONFIG.tenant?[{id:"team",label:"Team"}]:[]),
       {id:"audit",     label:"Audit Log"},
@@ -780,7 +783,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     { cat: "purchasing", label: "New purchase", icon: QUICK_ICONS.purchase, color: G.purple, run: () => setModal({ t: "newPurchase" }) },
   ].filter(a => canDo(role, a.cat));
   const NAV_FLAT = NAV_OPEN.flatMap(g => g.items.map(n => ({ ...n, group: g.group })));
-  const alertCount = (canDo(role, "stock") ? lowStock.length : 0) + (showSales ? unpaidInv.filter(i => (ageDaysOf(i) || 0) > 30).length : 0);
+  const alertCount = (canDo(role, "stock") ? lowStock.length : 0) + (showSales ? unpaidInv.filter(i => ageBand(ageDaysOf(i)) > 1).length : 0);
   const trendMonths = (() => { const o = []; const d = new Date(); for (let i = 5; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); o.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); } return o; })();
   const trendSeries = [
     { label: "Invoiced", color: G.dark, values: trendMonths.map(k => invoices.filter(i => i.status !== "VOIDED" && String(i.date).slice(0, 7) === k).reduce((s, i) => s + Number(i.total || 0), 0)) },
@@ -913,8 +916,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         {(()=>{
           const open=invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial");
           if(!open.length) return null;
-          const buckets=[{l:"Current (0–15d)",c:G.light,v:0},{l:"Caution (16–30d)",c:G.blue,v:0},{l:"Overdue (31–45d)",c:G.amber,v:0},{l:"Critical (45+d)",c:G.red,v:0}];
-          open.forEach(i=>{const a=ageDaysOf(i)||0; if(a<=15)buckets[0].v+=i.due; else if(a<=30)buckets[1].v+=i.due; else if(a<=45)buckets[2].v+=i.due; else buckets[3].v+=i.due;});
+          const buckets=ageBands().map((b,i)=>({l:`${b.name} (${b.days}d)`,c:AGE_COLORS()[i],v:0}));
+          open.forEach(i=>{buckets[ageBand(ageDaysOf(i))].v+=i.due;});
           return(
             <div style={{marginBottom:12}}>
               <div style={{fontSize:9,color:G.muted,fontWeight:800,textTransform:"uppercase",marginBottom:6,letterSpacing:0.5}}>Outstanding by Age</div>
@@ -1192,8 +1195,19 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     );
   };
 
-  const PnL = () => (
+  const PnL = () => {
+    // The same figures as above, for the chosen period only.
+    const choices=periods(todayStr()), period=choices.find(p=>p.key===pnlPeriod)||choices[0], inPeriod=within(period);
+    const sold=invoices.filter(inPeriod), spent=expenses.filter(inPeriod);
+    const profit=profitFigures({invoices:sold,purchases:purchases.filter(inPeriod),expenses:spent,payments:payments.filter(inPeriod),returns:(data?.returns||[]).filter(inPeriod)});
+    const {costOfSales,gross:grossProfit,net:netProfit,revenue:netSales,expenses:totalExpenses}=profit, totalRevenue=netSales+profit.returned;
+    const gpMargin=netSales?((grossProfit/netSales)*100).toFixed(1):0, npMargin=netSales?((netProfit/netSales)*100).toFixed(1):0;
+    return (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"flex",alignItems:"end",gap:12,flexWrap:"wrap"}}>
+        <Sel label="Period" value={period.key} onChange={e=>setPnlPeriod(e.target.value)} style={{width:230}}>{choices.map(p=><option key={p.key} value={p.key}>{p.label}</option>)}</Sel>
+        {period.from&&<span style={{fontSize:11,color:G.muted,paddingBottom:10}}>{period.from} to {period.to}</span>}
+      </div>
       {profit.uncosted.length>0&&<div style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:600,color:G.ink}}>⚠️ Profit is shown too high: {profit.uncosted.length===1?"a product was":`${profit.uncosted.length} products were`} sold with no cost recorded ({profit.uncosted.slice(0,3).join(", ")}{profit.uncosted.length>3?" and more":""}). Record the purchase, or enter the cost under Products.</div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
         {[{l:"Revenue",v:fmt(netSales),c:G.mid},{l:"COGS",v:fmt(costOfSales),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
@@ -1205,9 +1219,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1.3fr 1fr",gap:14}}>
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement</span></div>
+          <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement{period.from?` · ${period.label}`:""}</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},...(profit.returned?[{l:"Customer returns",v:-profit.returned,indent:true}]:[]),{l:"Total Revenue",v:netSales,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},...(profit.returned?[{l:"Customer returns",v:-profit.returned,indent:true}]:[]),{l:"Total Revenue",v:netSales,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>=0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>=0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;
@@ -1224,14 +1238,15 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             {[{l:"Revenue",v:netSales,max:netSales,c:G.mid},{l:"COGS",v:costOfSales,max:netSales,c:G.purple},{l:"Gross Profit",v:grossProfit,max:netSales,c:G.light},{l:"Expenses",v:totalExpenses,max:netSales,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:netSales,c:netProfit>=0?G.mid:G.red}].map(row=>(
               <div key={row.l}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}><span style={{fontSize:10,fontWeight:600,color:G.ink}}>{row.l}</span><span style={{fontSize:10,fontWeight:700,color:row.c}}>{fmt(row.v)}</span></div>
-                <div style={{height:7,background:G.pale,borderRadius:4}}><div style={{height:"100%",width:`${Math.min(100,Math.max(0,(row.v/row.max)*100)).toFixed(1)}%`,background:row.c,borderRadius:4}}/></div>
+                <div style={{height:7,background:G.pale,borderRadius:4}}><div style={{height:"100%",width:`${(row.max>0?Math.min(100,Math.max(0,(row.v/row.max)*100)):0).toFixed(1)}%`,background:row.c,borderRadius:4}}/></div>
               </div>
             ))}
           </div>
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   const ARAp = () => (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
@@ -1398,7 +1413,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       const editing = modal.t==="editInvoice" ? modal.d : null;
       const prefill = modal.t==="newInvoice" ? modal.prefill : null;
       const InvForm=stable("InvForm",()=>()=>{
-        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||"COD",notes:editing?.notes||prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
+        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||startWith("payTerms","COD"),notes:editing?.notes||prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
         const [loading, setLoading] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(!!editing);
         const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
@@ -1456,7 +1471,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               </Sel>
               <Inp label="Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
               <Sel label="Payment Terms" value={f.payTerms} onChange={e=>setF(p=>({...p,payTerms:e.target.value}))}>
-                {(vertical.payTerms||["COD","NET 7","NET 15","NET 30"]).map(t=><option key={t}>{t}</option>)}
+                {options("payTerms", f.payTerms).map(t=><option key={t}>{t}</option>)}
               </Sel>
               <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Ref / notes"/>
             </div>
@@ -1536,12 +1551,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="agingReport"){
       const open=invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial");
       const sorted=[...open].sort((a,b)=>(ageDaysOf(b)||0)-(ageDaysOf(a)||0));
-      const ageBuckets=[
-        {label:"Critical — 45+ days",  c:G.red,   items:sorted.filter(i=>(ageDaysOf(i)||0)>45)},
-        {label:"Overdue — 31–45 days", c:G.amber, items:sorted.filter(i=>{const a=ageDaysOf(i)||0;return a>30&&a<=45;})},
-        {label:"Caution — 16–30 days", c:G.blue,  items:sorted.filter(i=>{const a=ageDaysOf(i)||0;return a>15&&a<=30;})},
-        {label:"Current — 0–15 days",  c:G.light, items:sorted.filter(i=>(ageDaysOf(i)||0)<=15)},
-      ];
+      const ageBuckets=ageBands().map((b,n)=>({label:`${b.name} — ${b.days} days`,c:AGE_COLORS()[n],items:sorted.filter(i=>ageBand(ageDaysOf(i))===n)})).reverse();
       const totalOpen=open.reduce((s,i)=>s+i.due,0);
       return(
         <Modal title="📊 AR Aging Report" onClose={closeModal} wide>
@@ -1615,7 +1625,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               </Sel>
               <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
-                {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
+                {options("payMethods", f.method).map(m=><option key={m}>{m}</option>)}
               </Sel>
               <AccountSel label="Received into" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
@@ -1657,7 +1667,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               </div>}
               <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
-                {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
+                {options("payMethods", f.method).map(m=><option key={m}>{m}</option>)}
               </Sel>
               <AccountSel label="Paid from" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
@@ -1676,13 +1686,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="addExpense"){
       const ExpForm=stable("ExpForm",()=>()=>{
         const old=modal.d;
-        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||"",account_id:old.account_id||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
+        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||"",account_id:old.account_id||""}:{date:todayStr(),category:startWith("expenseCats"),amount:"",notes:""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
               <Sel label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))}>
-                {[...new Set([...(vertical.expenseCats||["Salaries","Utilities","Marketing","Misc"]),f.category])].map(c=><option key={c}>{c}</option>)}
+                {options("expenseCats", f.category).map(c=><option key={c}>{c}</option>)}
               </Sel>
             </div>
             <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>

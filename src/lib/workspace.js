@@ -2,7 +2,8 @@
 import { loadDb, setCurrentUser } from "../data/mockApi.js";
 import { buildSeed, buildBlank } from "../data/seed.js";
 import { PROFILES } from "../data/profiles.js";
-import { setCompany, setConfig, CONFIG } from "./config.js";
+import { setCompany, setConfig } from "./config.js";
+import { cleanSettings } from "./settings.js";
 
 const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
@@ -21,7 +22,7 @@ export function openWorkspace(ws, snap) {
   const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
   loadDb(snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample(), t.edition);
   setCompany(ownCompany(profile.company, snap?.company, t.name));
-  setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
+  setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? 18, settings: cleanSettings(snap?.config?.settings, t.edition), vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
   setCurrentUser({ email: owner.email, displayName: owner.name });
 }
 

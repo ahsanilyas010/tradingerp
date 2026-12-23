@@ -4,6 +4,7 @@
 // A later assistant can create the same entries: check them with `problemWith`, show them to the person, then add them.
 import { getDb, sbPost } from "../data/mockApi.js";
 import { todayStr, dayStr } from "../lib/config.js";
+import { nextInvoiceId, startWith } from "../lib/settings.js";
 
 export const KINDS = {
   quote:   { label: "Quotation", needs: "sales" },
@@ -12,7 +13,6 @@ export const KINDS = {
   stock:   { label: "Stock",     needs: "stock" },
   expense: { label: "Expense",   needs: "finance" },
 };
-export const METHODS = ["Cash", "Bank Transfer", "EasyPaisa", "JazzCash", "Cheque"];
 const KEEP = 500, KEEP_DATA = 100;             // how many applied entries a workspace remembers, and with their details
 
 const num = v => Number(v) || 0;
@@ -20,7 +20,6 @@ const norm = s => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
 export const linesTotal = items => items.reduce((s, i) => s + num(i.qty) * num(i.rate), 0);
 export const amountOf = e => (e.kind === "quote" || e.kind === "invoice" ? linesTotal(e.data.items) : e.kind === "stock" ? null : num(e.data.amount));
-export const nextInvoiceNo = invoices => `INV-${String(Math.max(999, ...invoices.map(i => Number(/^INV-(\d+)$/.exec(i.id)?.[1]) || 0)) + 1).padStart(4, "0")}`;
 
 export function blankEntry(kind) {
   const date = todayStr();
@@ -68,9 +67,9 @@ const APPLY = {
     return row.id;
   },
   async invoice(e, d, ref) {
-    const c = await customerFor(d.party, e), db = getDb(), id = ref || nextInvoiceNo(db.invoices);
+    const c = await customerFor(d.party, e), db = getDb(), id = ref || nextInvoiceId(db.invoices);
     const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), total: num(i.qty) * num(i.rate), notes: "" }));
-    await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, total: linesTotal(items), status: "Unpaid", pay_terms: "COD", created_by: e.by, notes: d.notes, items } });
+    await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, total: linesTotal(items), status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: e.by, notes: d.notes, items } });
     return id;
   },
   async payment(e, d) {

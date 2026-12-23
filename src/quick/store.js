@@ -5,7 +5,7 @@ import { getDb } from "../data/mockApi.js";
 import { isStocked } from "../data/stockRules.js";
 import { canDo } from "../lib/access.js";
 import { CONFIG } from "../lib/config.js";
-import { PROFILES } from "../data/profiles.js";
+import { listOf } from "../lib/settings.js";
 
 const WS = "td.quick.workspace", BOOK = "td.quick.book";
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -33,7 +33,8 @@ export function makeBook(ws) {
     customers: can("sales") ? db.customers.map(c => ({ id: c.id, name: c.name, mobile: c.mobile || "" })).sort(byName) : [],
     vendors: can("finance") ? db.vendors.map(v => ({ id: v.id, name: v.name })).sort(byName) : [],
     products: can("sales") || can("stock") ? db.products.filter(p => p.active !== false).map(p => ({ id: p.id, name: p.name, unit: p.unit || "", price: Number(p.trade_price) || 0, stock: isStocked(p) ? Number(p.current_stock) || 0 : null })).sort(byName) : [],
-    categories: can("finance") ? [...new Set([...(PROFILES[ws.tenant.edition]?.expenseCats || []), ...used])] : [],
+    categories: can("finance") ? [...new Set([...listOf("expenseCats"), ...used])] : [],
+    methods: listOf("payMethods"),
   };
   try { write(BOOK, book); } catch { drop(BOOK); }
   return book;

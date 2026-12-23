@@ -68,6 +68,14 @@ test("an entry that cannot be saved says why and does not hold up the others", a
   const bad = readOutbox(ws).find(e => e.kind === "stock");
   assert.equal(bad.state, "problem"); assert.match(bad.error, /Old nut is no longer/); assert.equal(online().invoices.length, 1);
 });
+test("a phone keeps the client's own settings and uses them", async () => {
+  const settings = { lists: { payMethods: ["Cash", "Raast"], expenseCats: ["Diesel"], payTerms: ["Advance"] }, fiscalMonth: 1, invoicePrefix: "AB" };
+  saved.snapshot.config.settings = settings;
+  inv(); await sendWaiting(backend, ws);
+  assert.deepEqual(saved.snapshot.config.settings, settings);
+  assert.deepEqual([online().invoices[0].id, online().invoices[0].pay_terms], ["AB-1000", "Advance"]);
+  const book = makeBook(ws); assert.deepEqual([book.methods, book.categories], [["Cash", "Raast"], ["Diesel"]]);
+});
 test("an older app on the phone does not erase what a newer one saved", async () => {
   saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
   inv(); await sendWaiting(backend, ws);

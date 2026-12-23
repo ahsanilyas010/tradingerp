@@ -10,6 +10,7 @@ import { MANUFACTURING } from "./manufacturing.jsx";
 import { AUTOMOTIVE } from "./automotive.jsx";
 import { EXPORTER } from "./exporter.jsx";
 import { ProductsPage } from "./products.jsx";
+import { SettingsPage } from "./settings.jsx";
 
 const ICONS = { truck: Truck, ship: Ship, store: Store, warehouse: Warehouse, briefcase: Briefcase, factory: Factory, car: Car, plane: PlaneTakeoff };
 const EXT = { importer: IMPORTER, retail: RETAIL, wholesale: WHOLESALE, services: SERVICES, manufacturing: MANUFACTURING, automotive: AUTOMOTIVE, exporter: EXPORTER };
@@ -21,11 +22,11 @@ export function getVertical(key) {
   return {
     key: p.key, label: p.label, title: p.title, blurb: p.blurb, accent: p.accent, riderHub: p.riderHub,
     company: p.company, customerWord: p.customerWord, customerWordPlural: p.customerWordPlural,
-    expenseCats: p.expenseCats, payTerms: p.payTerms, defaultCity: p.cityOf(p.areas[0]),
+    defaultCity: p.cityOf(p.areas[0]),
     LogoIcon: ICONS[p.icon],
     // Distribution keeps its products in the Rider Hub; every other edition gets the shared Products screen.
     navGroups: p.riderHub ? extra : [{ group: "Catalogue", items: [{ id: "products", label: "Products" }] }, ...extra],
-    pages: { ...SHARED_PAGES, products: ProductsPage, quotes: QuotesPage, ...(ext.pages || {}) },
+    pages: { ...SHARED_PAGES, products: ProductsPage, quotes: QuotesPage, settings: SettingsPage, ...(ext.pages || {}) },
     DashboardExtra: ext.DashboardExtra || null,
     TopBarExtra: ext.TopBarExtra || null,
   };
