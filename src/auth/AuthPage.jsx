@@ -18,7 +18,7 @@ export const Err = ({ children }) => children ? <div role="alert" style={{ displ
 const Ok = ({ children }) => <div role="status" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", color: "#BBF7D0", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div>;
 
 // Opens in a new tab so a half-filled form is not lost.
-export const Terms = () => <>I agree to the <a href="#terms" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>terms of service</a> and <a href="#privacy" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>privacy policy</a>.</>;
+export const Terms = () => <>I agree to the <a href="/terms" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>terms of service</a> and <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>privacy policy</a>.</>;
 
 export const PasswordInput = ({ value, onChange, id, autoComplete, placeholder }) => {
   const [show, setShow] = useState(false);

@@ -7,13 +7,13 @@
 // to someone you would not trust with that business's figures.
 
 export const CATEGORIES = {
-  overview:   { label: "Overview",   eg: "Dashboard, alerts, team list" },
+  overview:   { label: "Overview",   eg: "Dashboard, alerts, team list, own settings" },
   sales:      { label: "Sales",      eg: "Customers, invoices, payments, returns, quotations, POS, riders, projects" },
   purchasing: { label: "Purchasing", eg: "Purchases, vendors, shipments, freight (no payments or amounts owed)" },
   stock:      { label: "Stock & production", eg: "Inventory, bills of material, production, lots, quality, tooling" },
   finance:    { label: "Finance",    eg: "Expenses, vendor payments and advances, P&L, AR/AP, bank, cheques, ledger, tax, landed cost" },
   reports:    { label: "Reports",    eg: "Reports" },
-  admin:      { label: "Administration", eg: "Users & roles, audit log, settings" },
+  admin:      { label: "Administration", eg: "Users & roles, audit log, company settings" },
 };
 const ALL = Object.keys(CATEGORIES);
 
@@ -31,7 +31,7 @@ export const ASSIGNABLE = ["admin", "member", "accounts", "sales", "storekeeper"
 export const MANAGERS = ["owner", "admin"];
 
 const SCREEN = {
-  dashboard: "overview", alerts: "overview", team: "overview",
+  dashboard: "overview", alerts: "overview", team: "overview", "my-settings": "overview",
   customers: "sales", invoices: "sales", payments: "sales", returns: "sales", quotes: "sales", "sales-orders": "sales", "price-lists": "sales", credit: "sales",
   pos: "sales", "pos-sales": "sales", shifts: "sales", loyalty: "sales", branches: "sales", projects: "sales", timesheets: "sales", retainers: "sales", staff: "sales", oem: "sales", complaints: "sales",
   "rider-orders": "sales", "rider-stores": "sales", riders: "sales", locations: "sales", "rider-products": "sales", "store-assign": "sales", areas: "sales", "rider-reports": "sales",
