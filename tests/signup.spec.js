@@ -98,6 +98,18 @@ test("given an invited colleague, the emailed link lets them join that workspace
   expect(sql(`select tenant_id from public.tenant_members where email = '${mate}'`)).toBe(tenant.id);
 });
 
+test("given an invitation email that is refused, the link is still there to copy and the attempt is not counted", async ({ page }) => {
+  const owner = newEmail("owner"), mate = newEmail("refused"); await createAccount({ email: owner, company: "Refused Co" });
+  await signIn(page, owner);
+  await page.goto("/app/team");
+  await page.getByPlaceholder("name@company.com").fill(mate);
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await expect(page.getByText("The email service did not accept the message. Share the invite link instead.").first()).toBeVisible();
+  const token = sql(`select token from public.tenant_invites where email = '${mate}'`);
+  await expect(page.getByText(`/join#${token}`).or(page.locator(`input[value$="/join#${token}"]`)).first()).toBeVisible();
+  expect(sql(`select count(*) from public.tenant_invite_emails where email = '${mate}'`)).toBe("0");
+});
+
 test("given a project of its own, the stand-alone setup gives a new client the same workspace", () => {
   const out = sql(`begin;
     insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000000001', 'plain@example.com', '{"company":"Plain Co","full_name":"Plain Owner","edition":"exporter","seed_mode":"blank"}');
