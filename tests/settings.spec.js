@@ -86,3 +86,23 @@ test("given a manufacturer's own steps and stock costing, production follows the
   await page.goto("/app/production"); for (const s of ["Planned", "Stitching", "Completed", "Packed"]) await expect(page.getByRole("button", { name: s, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "QC", exact: true })).toHaveCount(0);
 });
+
+test("given an importer's and an exporter's own steps, goods follow them and come into stock once", async ({ page, otherPage }) => {
+  const product = { id: "P1", name: "Lamp", unit: "Pcs", current_stock: 0 };
+  const goods = async (who, edition, table, row, open, last) => {
+    const email = newEmail(edition), a = await createAccount({ email, company: `${edition} steps`, edition }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
+    await signIn(who, email); await expectSaved(who); await who.goto("/app/settings");
+    await who.getByRole("button", { name: "+ Add step" }).click();
+    const names = who.getByLabel(/^Name of step/); await names.last().fill("Papers filed"); await names.nth(await names.count() - 2).fill("At our store");
+    await who.getByRole("button", { name: "Save Settings" }).first().click(); await expect.poll(() => stored("snapshot->'config'->'settings'->'flows'")).toContain("At our store"); await expectSaved(who);
+    await who.goto("about:blank");
+    sql(`update public.tenant_data set snapshot = jsonb_set(jsonb_set(snapshot, '{db,products}', '${JSON.stringify([product])}'), '{db,${table}}', '${JSON.stringify([row])}') where tenant_id = '${a.tenant.id}'`);
+    await who.goto(open); who.on("dialog", d => d.accept("GD-1"));
+    for (const step of last) { await who.getByRole("button", { name: `→ ${step}` }).first().click(); await expect(who.getByRole("button", { name: `→ ${step}` })).toHaveCount(0); }
+    await expect.poll(() => stored(`concat(snapshot->'db'->'products'->0->>'current_stock', ' ', snapshot->'db'->'${table}'->0->>'did', ' ', snapshot->'db'->'${table}'->0->>'step_name')`)).toBe('6 ["stock_in"] Papers filed');
+    return stored;
+  };
+  const shipment = await goods(page, "importer", "shipments", { id: "SHP-1", ref: "A/1", vendor_name: "Far Co", stage: "Customs", currency: "USD", fx_rate: 280, fob_value: 60, eta: "2026-01-01", total_qty: 6, items: [{ product_id: "P1", product_name: "Lamp", qty: 6, unit_price_fc: 10 }] }, "/app/shipments", ["Cleared", "At our store", "Papers filed"]);
+  expect(shipment("snapshot->'db'->'shipments'->0->>'gd_no'")).toBe("GD-1");
+  await goods(otherPage, "exporter", "consignments", { id: "CSG-1", ref: "B/1", mode: "Air", origin: "Jakarta", arrival_city: "Karachi", status: "Local Delivery", booked_on: "2026-01-01", eta: "2026-01-06", currency: "USD", fx_rate: 280, charges: [], lines: [{ product_id: "P1", product_name: "Lamp", qty: 6, unit_weight_kg: 1, per_carton: 6, unit_price_fc: 10, carrier_id: "x", deliver_to: "Karachi" }] }, "/app/consignments", ["At our store", "Papers filed"]);
+});

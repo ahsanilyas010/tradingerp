@@ -1,7 +1,7 @@
 // Each client's own order steps: work happens once, whatever they change. Run with "npm run test:rules".
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { cleanFlows, cleanSteps, isDone, nextStep, stepFilters, stepName, stepsOf, taken } from "./flows.js";
+import { cleanFlows, cleanSteps, isDone, nextStep, phaseOf, stepFilters, stepName, stepsOf, taken } from "./flows.js";
 import { cleanSettings, settingsOf, settingsTable } from "./settings.js";
 import { setConfig } from "./config.js";
 import { getDb, initDb, sbPost } from "../data/mockApi.js";
@@ -29,7 +29,7 @@ test("orders on their way when the steps change get every piece of work exactly 
 });
 test("an order whose step was removed goes on", () => {
   use({ sales_order: S("Confirmed", ["q", "Quality"], "Dispatched", "Invoiced") }); let row = { status: "Confirmed" }; row = { ...row, ...taken("sales_order", row, nextStep("sales_order", row)) };
-  use(undefined); assert.equal(nextStep("sales_order", row).id, "Confirmed" === row.status ? "Picking" : "Confirmed"); assert.deepEqual(walk("sales_order", row).did, ["stock_out", "invoice"]);
+  use(undefined); assert.equal(nextStep("sales_order", row).id, "Picking"); assert.deepEqual(walk("sales_order", row).did, ["stock_out", "invoice"]);
 });
 test("steps that make no sense are refused", () => {
   assert.equal(cleanSteps("sales_order", S("Confirmed", "Dispatched")), null, "no invoice"); assert.equal(cleanSteps("sales_order", S("Dispatched", "Confirmed", "Invoiced")), null, "another start");
@@ -60,4 +60,21 @@ test("an order at a removed step keeps the name of that step", () => {
 test("a version that does not know costing and steps cannot lose them", () => {
   const own = cleanSettings({ costing: "fifo", flows: { sales_order: S("Confirmed", "Dispatched", "Invoiced") } }, "wholesale");
   assert.deepEqual(settingsOf({ config: { settings: {} }, db: { tax_settings: settingsTable(own) } }, "wholesale"), own);
+});
+
+test("shipments keep their step under `stage`, and take the client's own steps", () => {
+  use(undefined);
+  const usual = walk("shipment", { stage: "Quotation" }); assert.deepEqual(usual.did, ["stock_in"]); assert.equal(usual.row.stage, "In Warehouse"); assert.equal(usual.row.status, undefined); assert.equal(usual.row.finished, true);
+  assert.equal(nextStep("shipment", { stage: "In Warehouse" }), null);                                  // saved before steps were recorded
+  use({ shipment: S("Quotation", "Shipped", ["bank", "Bank papers"], ["In Warehouse", "At our store"], ["closed", "Closed"]) });
+  const own = walk("shipment", { stage: "Quotation" }); assert.deepEqual(own.names, ["Shipped", "Bank papers", "At our store", "Closed"]); assert.deepEqual(own.did, ["stock_in"]);
+  assert.deepEqual(walk("shipment", { stage: "Customs" }).names, ["Bank papers", "At our store", "Closed"]); assert.deepEqual(walk("shipment", { stage: "Customs" }).did, ["stock_in"]);
+  assert.deepEqual(stepFilters("shipment", [{ stage: "Customs" }]).map(s => s.name).at(-1), "Customs");
+});
+test("goods on the move are counted with the client's own steps too", () => {
+  use({ consignment: S("Sourcing", ["check", "Checked"], "With Cargo Co.", ["sea", "At sea"], "Arrived", ["port", "Port papers"], ["Delivered", "In our store"], ["paid", "Paid"]) });
+  const at = status => phaseOf("consignment", { status });
+  assert.deepEqual(["Sourcing", "check", "With Cargo Co.", "sea", "Arrived", "port", "Delivered"].map(at), [undefined, undefined, "way", "way", "here", "here", undefined]);
+  assert.equal(at("In Transit"), "way");                                                                  // a removed step that some are still at
+  assert.equal(phaseOf("consignment", { status: "paid", did: ["stock_in"] }), undefined); assert.equal(phaseOf("shipment", { stage: "Customs" }), "customs");
 });

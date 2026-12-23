@@ -11,7 +11,13 @@ export const FLOWS = {
     { id: "Confirmed" }, { id: "Picking" }, { id: "Dispatched", does: "stock_out", note: "Goods leave stock" }, { id: "Delivered" }, { id: "Invoiced", does: "invoice", note: "The invoice is made", free: true }] },
   lot: { label: "Lots", editions: ["automotive"], steps: [
     { id: "In Production" }, { id: "QC" }, { id: "Ready", does: "stock_in", note: "Finished parts come into stock" }, { id: "Shipped", does: "ship", note: "Parts leave stock and the invoice is made" }, { id: "Delivered" }] },
+  // `phase` says where the goods are, for the figures about goods on the move. A step the client adds counts like the one before it.
+  consignment: { label: "Consignments", editions: ["exporter"], steps: [
+    { id: "Sourcing" }, { id: "Packed" }, { id: "With Cargo Co.", phase: "way" }, { id: "In Transit", phase: "way" }, { id: "Arrived", phase: "here" }, { id: "Local Delivery", phase: "here" }, { id: "Delivered", does: "stock_in", note: "Products come into stock" }] },
+  shipment: { label: "Shipments", editions: ["importer"], field: "stage", steps: [
+    { id: "Quotation" }, { id: "PI Confirmed" }, { id: "Production" }, { id: "Shipped", phase: "way" }, { id: "At Port", phase: "here" }, { id: "Customs", phase: "customs" }, { id: "Cleared", phase: "cleared", note: "Asks for the goods declaration number" }, { id: "In Warehouse", does: "stock_in", note: "Items come into stock" }] },
 };
+const fieldOf = flow => FLOWS[flow].field || "status";
 export const flowsOf = edition => Object.keys(FLOWS).filter(f => FLOWS[f].editions.includes(edition));
 const usual = flow => FLOWS[flow].steps.map(s => ({ ...s, name: s.id }));
 
@@ -45,26 +51,36 @@ export function stepsOf(flow) {
 /** What a step is called. An order at a step the client has removed since then still knows its name (`step_name`). */
 export const stepName = (flow, id, row) => stepsOf(flow).find(s => s.id === id)?.name || row?.step_name || id;
 /** The steps to filter a list by: the client's own, and removed ones that some orders are still at. */
-export const stepFilters = (flow, rows) => { const steps = stepsOf(flow), gone = new Map(rows.filter(r => !steps.some(s => s.id === r.status)).map(r => [r.status, { id: r.status, name: stepName(flow, r.status, r) }])); return [...steps, ...gone.values()]; };
+export const stepFilters = (flow, rows) => { const steps = stepsOf(flow), gone = new Map(rows.filter(r => !steps.some(s => s.id === r[fieldOf(flow)])).map(r => [r[fieldOf(flow)], { id: r[fieldOf(flow)], name: stepName(flow, r[fieldOf(flow)], r) }])); return [...steps, ...gone.values()]; };
 /** Whether a step's work was done for this order. Orders from before this was recorded went through the usual steps. */
 export function isDone(flow, row, does) {
   if (row.did) return row.did.includes(does);
-  const steps = FLOWS[flow].steps, now = steps.findIndex(s => s.id === row.status);
+  const steps = FLOWS[flow].steps, now = steps.findIndex(s => s.id === row[fieldOf(flow)]);
   return now >= 0 && now >= steps.findIndex(s => s.does === does);
 }
 const doneList = (flow, row) => FLOWS[flow].steps.filter(s => s.does && isDone(flow, row, s.does)).map(s => s.does);
 // An order that reached the end stays finished, whatever steps are added or moved later.
-const ended = (flow, row) => (row.finished ?? (!row.did && row.status === FLOWS[flow].steps.at(-1).id)) && FLOWS[flow].steps.every(s => !s.does || isDone(flow, row, s.does));
+const ended = (flow, row) => (row.finished ?? (!row.did && row[fieldOf(flow)] === FLOWS[flow].steps.at(-1).id)) && FLOWS[flow].steps.every(s => !s.does || isDone(flow, row, s.does));
 /** The step after this one, or null at the end. Work the client moved to an earlier step is caught up first. */
 export function nextStep(flow, row) {
   if (ended(flow, row)) return null;
-  const steps = stepsOf(flow), open = s => !(s.does && isDone(flow, row, s.does)); let now = steps.findIndex(s => s.id === row.status);
-  if (now < 0) now = steps.findLastIndex(s => s.does && !open(s));         // its step was removed: go on after the last work done
+  const steps = stepsOf(flow), open = s => !(s.does && isDone(flow, row, s.does)); let now = steps.findIndex(s => s.id === row[fieldOf(flow)]);
+  if (now < 0) {                                                           // its step was removed: go on after the steps it had passed
+    const usual = FLOWS[flow].steps.map(s => s.id), was = usual.indexOf(row[fieldOf(flow)]);
+    now = Math.max(0, steps.findLastIndex(s => (s.does && !open(s)) || (usual.includes(s.id) && usual.indexOf(s.id) < was)));
+  }
   return steps.find((s, i) => i <= now && s.does && open(s)) || steps.slice(now + 1).find(open) || null;
 }
 /** What to save on the order when it takes a step. */
 export function taken(flow, row, step) {
-  const now = { status: step.id, did: [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])], step_name: FLOWS[flow].steps.some(s => s.id === step.id) ? null : step.name };
+  const now = { [fieldOf(flow)]: step.id, did: [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])], step_name: FLOWS[flow].steps.some(s => s.id === step.id) ? null : step.name };
   return { ...now, finished: !nextStep(flow, { ...row, ...now, finished: false }) };
+}
+/** Where the goods of a consignment or shipment are: "way", "here", "customs", "cleared", or nothing before they leave and once they are in stock. */
+export function phaseOf(flow, row) {
+  if (isDone(flow, row, "stock_in")) return undefined;
+  const usual = id => FLOWS[flow].steps.find(s => s.id === id), id = row[fieldOf(flow)], steps = stepsOf(flow);
+  if (usual(id)) return usual(id).phase;
+  return usual(steps.slice(0, steps.findIndex(s => s.id === id) + 1).findLast(s => usual(s.id))?.id)?.phase;
 }
 export const isFinished = (flow, row) => !nextStep(flow, row);

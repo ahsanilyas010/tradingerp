@@ -8,16 +8,16 @@ import { fmt, fmtCur, roundMoney } from "../../lib/config.js";
 import { isZero } from "../../lib/currency.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
 import { celebrate } from "../../ui/motion.jsx";
-import { costConsignment, quoteFreight, quoteLocal, latestPrices, toBase, toFc, convert, suggestPrice, currencyOf, CONSIGNMENT_STAGES, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
+import { costConsignment, quoteFreight, quoteLocal, latestPrices, toBase, toFc, convert, suggestPrice, currencyOf, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
 import { usePrimary, dual, Money, FxStrip, Chips, BigModal, InfoGrid, Row, Empty, Loading, ModePill, slabLabel, localWorkings, esc, nextId } from "./common.jsx";
 import { useFx, useRateField, rememberRate, CurrencySel } from "../money.jsx";
+import { isDone, isFinished, nextStep, phaseOf, stepFilters, stepName, stepsOf, taken } from "../../lib/flows.js";
 import { options, startWith, country, shipmentRef } from "../../lib/settings.js";
 
 const STAGE_C = { Sourcing: [G.muted, "#EEF2F3"], Packed: [G.blue, G.sky], "With Cargo Co.": [G.purple, "#F3E5F5"], "In Transit": [G.blue, G.sky], Arrived: [G.amber, "#FFF4E5"], "Local Delivery": [G.amber, "#FFF4E5"], Delivered: [G.mid, G.pale] };
-const StagePill = ({ s }) => { const [c, b] = STAGE_C[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
-const MOVING = ["With Cargo Co.", "In Transit", "Arrived", "Local Delivery"];
+const FLOW = "consignment", inStock = c => isDone(FLOW, c, "stock_in"), nextName = c => nextStep(FLOW, c)?.name;
+const StagePill = ({ c: row }) => { const [c, b] = STAGE_C[row.status] || [G.dark, G.pale]; return <Pill text={stepName(FLOW, row.status, row)} color={c} bg={b} />; };
 const plusDays = (d, n) => !d ? "" : new Date(new Date(d).getTime() + n * 864e5).toISOString().slice(0, 10);
-const nextStage = c => CONSIGNMENT_STAGES[CONSIGNMENT_STAGES.indexOf(c.status) + 1];
 
 export const ConsignmentsPage = ({ ctx }) => {
   const fx = useFx(ctx); const [p] = usePrimary();
@@ -29,7 +29,7 @@ export const ConsignmentsPage = ({ ctx }) => {
   if (!fx.ready) return <Loading />;
   const name = id => carriers.find(x => x.id === id)?.name || id;
   const fil = costed.filter(({ c }) => (stage === "All" || c.status === stage) && (!q || `${c.id} ${c.ref} ${c.doc_no} ${c.arrival_city} ${(c.lines || []).map(l => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
-  const moving = costed.filter(({ c }) => MOVING.includes(c.status));
+  const moving = costed.filter(({ c }) => phaseOf(FLOW, c));
   const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
   const allKg = sum(costed, x => x.r.totals.kg), allFreight = sum(costed, x => x.r.totals.freightBase);
   const advance = async c0 => {
@@ -37,13 +37,14 @@ export const ConsignmentsPage = ({ ctx }) => {
     moving_.current.add(c0.id);
     try {
       const c = (await sbPost("list", { table: "consignments" }))?.find?.(x => x.id === c0.id) || c0;   // the latest stage, not the one on screen
-      const next = nextStage(c); if (!next) return;
+      const step = nextStep(FLOW, c); if (!step) return;
+      const receiving = step.does === "stock_in";
       const lines = (c.lines || []).map(l => ({ ...l }));
-      // Receive the stock first, line by line, and only mark the consignment Delivered if every line went in.
-      if (next === "Delivered") {
+      // Receive the stock first, line by line, and only take the step if every line went in.
+      if (receiving) {
         const known = new Set(((await sbPost("list", { table: "products" })) || []).map(p => p.id));
         const missing = lines.filter(l => !l.received && !known.has(l.product_id)).map(l => l.product_name || l.product_id);
-        if (missing.length) return ctx.notify(`Not marked delivered: ${missing.join(", ")} no longer exist in Products. Nothing was received into stock.`, "err");
+        if (missing.length) return ctx.notify(`Not marked ${step.name}: ${missing.join(", ")} no longer exist in Products. Nothing was received into stock.`, "err");
         // Each line that goes into stock is flagged `received` and saved straight away, so if a later line fails the
         // next click only receives the lines that are still missing and nothing is counted twice.
         const failed = [];
@@ -55,11 +56,11 @@ export const ConsignmentsPage = ({ ctx }) => {
             await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines } });
           } catch { failed.push(lines[i].product_name || lines[i].product_id); break; }
         }
-        if (failed.length) { await ctx.loadData(true); reload(); return ctx.notify(`Not marked delivered: stock could not be updated for ${failed.join(", ")}. Lines already received are remembered, so click again once it is fixed and nothing is counted twice.`, "err"); }
+        if (failed.length) { await ctx.loadData(true); reload(); return ctx.notify(`Not marked ${step.name}: stock could not be updated for ${failed.join(", ")}. Lines already received are remembered, so click again once it is fixed and nothing is counted twice.`, "err"); }
       }
-      await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines, status: next, ...(next === "Delivered" ? { delivered_on: todayStr() } : {}) } });
-      if (next === "Delivered") { await ctx.loadData(true); ctx.notify(`📦 ${c.id} delivered · ${(c.lines || []).length} products received into stock`); celebrate(); }
-      else ctx.notify(`✅ ${c.id} → ${next}`);
+      await sbPost("upsert", { table: "consignments", label: "Consignment", row: { ...c, lines, ...taken(FLOW, c, step), ...(receiving ? { delivered_on: todayStr() } : {}) } });
+      if (receiving) { await ctx.loadData(true); ctx.notify(`📦 ${c.id} → ${step.name} · ${(c.lines || []).length} products received into stock`); celebrate(); }
+      else ctx.notify(`✅ ${c.id} → ${step.name}`);
       reload();
     } finally { moving_.current.delete(c0.id); }
   };
@@ -69,28 +70,28 @@ export const ConsignmentsPage = ({ ctx }) => {
       <FxStrip fx={fx} ctx={ctx} note="Each consignment is costed at the rate of its booking date." />
       <Toolbar>
         <Search value={q} onChange={setQ} placeholder="Search consignment, AWB / B/L, product…" />
-        <Sel value={stage} onChange={e => setStage(e.target.value)} style={{ width: 170 }}><option>All</option>{CONSIGNMENT_STAGES.map(s => <option key={s}>{s}</option>)}</Sel>
+        <Sel value={stage} onChange={e => setStage(e.target.value)} style={{ width: 170 }}><option>All</option>{stepFilters(FLOW, rows).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</Sel>
         <Btn sm onClick={() => setForm({})}>+ New Consignment</Btn>
-        <Btn sm v="secondary" onClick={() => ctx.exportCsv("consignments.csv", fil.map(({ c, r }) => ({ id: c.id, ref: c.ref, mode: c.mode, arrival: c.arrival_city, status: c.status, booked: c.booked_on, eta: c.eta, kg: Math.round(r.totals.kg), cartons: r.totals.cartons, currency: r.currency, rate: r.rate, goods: roundMoney(r.totals.purchaseBase), freight: roundMoney(r.totals.freightBase), other: roundMoney(r.totals.otherBase), local: roundMoney(r.totals.localBase), landed: roundMoney(r.totals.landedBase), landed_fc: roundMoney(r.totals.landedFc, r.currency) })), [["id", "Consignment"], ["ref", "Ref"], ["mode", "Mode"], ["arrival", "Arrival city"], ["status", "Stage"], ["booked", "Booked"], ["eta", "ETA"], ["kg", "Kg"], ["cartons", "Cartons"], ["goods", `Goods ${fx.base}`], ["freight", `Freight ${fx.base}`], ["other", `Other ${fx.base}`], ["local", `Local delivery ${fx.base}`], ["landed", `Landed ${fx.base}`], ["currency", "Currency"], ["rate", `Rate (${fx.base} per 1)`], ["landed_fc", "Landed in that currency"]])}>⬇ Export</Btn>
+        <Btn sm v="secondary" onClick={() => ctx.exportCsv("consignments.csv", fil.map(({ c, r }) => ({ id: c.id, ref: c.ref, mode: c.mode, arrival: c.arrival_city, status: stepName(FLOW, c.status, c), booked: c.booked_on, eta: c.eta, kg: Math.round(r.totals.kg), cartons: r.totals.cartons, currency: r.currency, rate: r.rate, goods: roundMoney(r.totals.purchaseBase), freight: roundMoney(r.totals.freightBase), other: roundMoney(r.totals.otherBase), local: roundMoney(r.totals.localBase), landed: roundMoney(r.totals.landedBase), landed_fc: roundMoney(r.totals.landedFc, r.currency) })), [["id", "Consignment"], ["ref", "Ref"], ["mode", "Mode"], ["arrival", "Arrival city"], ["status", "Stage"], ["booked", "Booked"], ["eta", "ETA"], ["kg", "Kg"], ["cartons", "Cartons"], ["goods", `Goods ${fx.base}`], ["freight", `Freight ${fx.base}`], ["other", `Other ${fx.base}`], ["local", `Local delivery ${fx.base}`], ["landed", `Landed ${fx.base}`], ["currency", "Currency"], ["rate", `Rate (${fx.base} per 1)`], ["landed_fc", "Landed in that currency"]])}>⬇ Export</Btn>
       </Toolbar>
       <Grid cols={4}>
-        <Stat l="Active consignments" v={costed.filter(x => x.c.status !== "Delivered").length} sub={`${costed.length} in total`} c={G.blue} />
+        <Stat l="Active consignments" v={costed.filter(x => !isFinished(FLOW, x.c)).length} sub={`${costed.length} in total`} c={G.blue} />
         <Stat l="On the move" v={`${Math.round(sum(moving, x => x.r.totals.kg)).toLocaleString()} kg`} sub={`${moving.length} consignments · ${sum(moving, x => x.r.totals.cartons)} cartons`} c={G.purple} />
         {(() => { const [a, b] = dual(p, { base: sum(moving, x => x.r.totals.landedBase), doc: fx }); return <Stat l="Landed value on the move" v={a} sub={b} c={G.amber} />; })()}
         {(() => { const [a, b] = dual(p, { base: allKg ? allFreight / allKg : 0, doc: fx }); return <Stat l="Average freight per kg" v={a} sub={b} c={G.mid} />; })()}
       </Grid>
-      <div style={{ display: "flex", gap: 6, marginBottom: 12, overflowX: "auto", paddingBottom: 4 }}>{CONSIGNMENT_STAGES.map((s, i) => { const n = rows.filter(r => r.status === s).length; const on = stage === s; return <div key={s} onClick={() => setStage(on ? "All" : s)} style={{ flex: "1 0 110px", background: on ? G.dark : G.card, color: on ? G.white : G.ink, borderRadius: 9, padding: "8px 10px", cursor: "pointer", boxShadow: "0 1px 6px rgba(15,23,42,0.08)", borderLeft: `3px solid ${STAGE_C[s][0]}` }}><div style={{ fontSize: 9, fontWeight: 700, opacity: 0.75 }}>{i + 1}. {s}</div><div style={{ fontSize: 16, fontWeight: 800 }}>{n}</div></div>; })}</div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 12, overflowX: "auto", paddingBottom: 4 }}>{stepsOf(FLOW).map(({ id: s, name: title }, i) => { const n = rows.filter(r => r.status === s).length; const on = stage === s; return <div key={s} onClick={() => setStage(on ? "All" : s)} style={{ flex: "1 0 110px", background: on ? G.dark : G.card, color: on ? G.white : G.ink, borderRadius: 9, padding: "8px 10px", cursor: "pointer", boxShadow: "0 1px 6px rgba(15,23,42,0.08)", borderLeft: `3px solid ${(STAGE_C[s] || [G.muted])[0]}` }}><div style={{ fontSize: 9, fontWeight: 700, opacity: 0.75 }}>{i + 1}. {title}</div><div style={{ fontSize: 16, fontWeight: 800 }}>{n}</div></div>; })}</div>
       <Card title="Consignments">
         <TblWrap compact heads={["Consignment", "Route / ETA", "Stage", "Load", "Freight companies", "Freight", "Local delivery", "Landed total", ""]} rows={fil.map(({ c, r }) => [
           <div><b style={{ fontSize: 11, color: G.dark }}>{c.id}</b><div style={{ fontSize: 9, color: G.muted }}>{c.ref}</div></div>,
-          <div style={{ whiteSpace: "nowrap" }}><ModePill mode={c.mode} /><div style={{ fontSize: 10, color: G.muted, marginTop: 2 }}>{c.origin} → {c.arrival_city}</div><div style={{ fontSize: 9, fontWeight: 700, color: c.eta < todayStr() && MOVING.slice(0, 2).includes(c.status) ? G.red : G.muted }}>ETA {c.eta}</div></div>,
-          <StagePill s={c.status} />,
+          <div style={{ whiteSpace: "nowrap" }}><ModePill mode={c.mode} /><div style={{ fontSize: 10, color: G.muted, marginTop: 2 }}>{c.origin} → {c.arrival_city}</div><div style={{ fontSize: 9, fontWeight: 700, color: c.eta < todayStr() && phaseOf(FLOW, c) === "way" ? G.red : G.muted }}>ETA {c.eta}</div></div>,
+          <StagePill c={c} />,
           <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{Math.round(r.totals.kg).toLocaleString()} kg<div style={{ fontSize: 9, color: G.muted, fontWeight: 500 }}>{r.totals.cartons} cartons · {(c.lines || []).length} products</div></div>,
           <div style={{ fontSize: 10, lineHeight: 1.4 }}>{r.byCarrier.map(b => <div key={b.carrier_id} style={{ whiteSpace: "nowrap" }}><b>{name(b.carrier_id)}</b> <span style={{ color: G.muted }}>{Math.round(b.kg)} kg @ {fmtCur(b.chargeableKg ? b.freightFc / b.chargeableKg : 0, r.currency)}</span></div>)}</div>,
           <Money fc={r.totals.freightFc} doc={r} />,
           r.totals.localBase > 0 ? <Money base={r.totals.localBase} doc={r} /> : <span style={{ color: G.muted }}>—</span>,
           <Money base={r.totals.landedBase} doc={r} size={12} color={G.dark} />,
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}><Btn sm v="ghost" onClick={() => setViewId(c.id)}>Cost sheet</Btn>{nextStage(c) && <Btn sm v="success" onClick={() => advance(c)}>→ {nextStage(c)}</Btn>}</div>,
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}><Btn sm v="ghost" onClick={() => setViewId(c.id)}>Cost sheet</Btn>{nextName(c) && <Btn sm v="success" onClick={() => advance(c)}>→ {nextName(c)}</Btn>}</div>,
         ])} />
         {!fil.length && <Empty>No consignments match.</Empty>}
       </Card>
@@ -129,10 +130,10 @@ const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onE
     } catch (e) { ctx.notify(`❌ ${e.message}`, "err"); } finally { setBusy(false); }
   };
   const pct = v => (t.landedBase ? `${(v / t.landedBase * 100).toFixed(1)}%` : "—");
-  const print = () => openPrintable(`Consignment cost sheet ${c.id} — ${c.ref}`, `<p><b>${esc(c.mode)}</b> · ${esc(c.origin)} → ${esc(c.arrival_city)} · ${esc(c.doc_no || "")} · Stage: ${esc(c.status)} · Booked ${esc(c.booked_on)} · ETA ${esc(c.eta)}</p><p class="muted">Costed at ${esc(fx.text(r.currency, r.rate))} (${basis === "today" ? "today's rate" : "rate on booking date"})</p><table><tr><th>Product</th><th class="r">Qty</th><th class="r">Kg</th><th>Freight company</th><th class="r">Rate / kg</th><th>Deliver to</th><th class="r">Goods / unit</th><th class="r">Freight / unit</th><th class="r">Other / unit</th><th class="r">Local / unit</th><th class="r">Landed / unit (${fx.base})</th><th class="r">Landed / unit (${r.currency})</th></tr>${r.lines.map(l => `<tr><td>${esc(l.product_name)}</td><td class="r">${l.qty}</td><td class="r">${Math.round(l.kg)}</td><td>${esc(name(l.carrier_id))}</td><td class="r">${fmtCur(l.freightRateFc, r.currency)}</td><td>${esc(l.localTo)}</td><td class="r">${fmt(l.unit.purchaseBase)}</td><td class="r">${fmt(l.unit.freightBase)}</td><td class="r">${fmt(l.unit.otherBase)}</td><td class="r">${fmt(l.unit.localBase)}</td><td class="r"><b>${fmt(l.unit.landedBase)}</b></td><td class="r">${fmtCur(l.unit.landedFc, r.currency)}</td></tr>`).join("")}</table><h2>Cost build-up</h2><table>${[["Goods (vendor invoices)", t.purchaseBase], ["International freight", t.freightBase], ["Other charges", t.otherBase], [`Local delivery in ${esc(country("homeCountry"))}`, t.localBase]].map(([k, v]) => `<tr><td>${k}</td><td class="r">${fmt(v)}</td><td class="r">${fmtCur(toFc(v, r.rate), r.currency)}</td></tr>`).join("")}<tr><td><b>Total landed</b></td><td class="r"><b>${fmt(t.landedBase)}</b></td><td class="r"><b>${fmtCur(t.landedFc, r.currency)}</b></td></tr></table><h2>Local delivery</h2><table><tr><th>Route</th><th>Transporter</th><th>Workings</th><th class="r">Cost</th></tr>${r.legs.map(g => `<tr><td>${esc(g.from)} → ${esc(g.to)}</td><td>${esc(g.row?.transporter || "—")}</td><td>${esc(g.row ? localWorkings(g.row, g) : g.from === g.to ? "Stays in the arrival city" : "No rate on file")}</td><td class="r">${fmt(g.cost)}</td></tr>`).join("")}</table>`);
+  const print = () => openPrintable(`Consignment cost sheet ${c.id} — ${c.ref}`, `<p><b>${esc(c.mode)}</b> · ${esc(c.origin)} → ${esc(c.arrival_city)} · ${esc(c.doc_no || "")} · Stage: ${esc(stepName(FLOW, c.status, c))} · Booked ${esc(c.booked_on)} · ETA ${esc(c.eta)}</p><p class="muted">Costed at ${esc(fx.text(r.currency, r.rate))} (${basis === "today" ? "today's rate" : "rate on booking date"})</p><table><tr><th>Product</th><th class="r">Qty</th><th class="r">Kg</th><th>Freight company</th><th class="r">Rate / kg</th><th>Deliver to</th><th class="r">Goods / unit</th><th class="r">Freight / unit</th><th class="r">Other / unit</th><th class="r">Local / unit</th><th class="r">Landed / unit (${fx.base})</th><th class="r">Landed / unit (${r.currency})</th></tr>${r.lines.map(l => `<tr><td>${esc(l.product_name)}</td><td class="r">${l.qty}</td><td class="r">${Math.round(l.kg)}</td><td>${esc(name(l.carrier_id))}</td><td class="r">${fmtCur(l.freightRateFc, r.currency)}</td><td>${esc(l.localTo)}</td><td class="r">${fmt(l.unit.purchaseBase)}</td><td class="r">${fmt(l.unit.freightBase)}</td><td class="r">${fmt(l.unit.otherBase)}</td><td class="r">${fmt(l.unit.localBase)}</td><td class="r"><b>${fmt(l.unit.landedBase)}</b></td><td class="r">${fmtCur(l.unit.landedFc, r.currency)}</td></tr>`).join("")}</table><h2>Cost build-up</h2><table>${[["Goods (vendor invoices)", t.purchaseBase], ["International freight", t.freightBase], ["Other charges", t.otherBase], [`Local delivery in ${esc(country("homeCountry"))}`, t.localBase]].map(([k, v]) => `<tr><td>${k}</td><td class="r">${fmt(v)}</td><td class="r">${fmtCur(toFc(v, r.rate), r.currency)}</td></tr>`).join("")}<tr><td><b>Total landed</b></td><td class="r"><b>${fmt(t.landedBase)}</b></td><td class="r"><b>${fmtCur(t.landedFc, r.currency)}</b></td></tr></table><h2>Local delivery</h2><table><tr><th>Route</th><th>Transporter</th><th>Workings</th><th class="r">Cost</th></tr>${r.legs.map(g => `<tr><td>${esc(g.from)} → ${esc(g.to)}</td><td>${esc(g.row?.transporter || "—")}</td><td>${esc(g.row ? localWorkings(g.row, g) : g.from === g.to ? "Stays in the arrival city" : "No rate on file")}</td><td class="r">${fmt(g.cost)}</td></tr>`).join("")}</table>`);
   return (
     <BigModal title={`📦 ${c.id} — ${c.ref}`} onClose={onClose} width={1120}>
-      <InfoGrid items={[["Stage", <StagePill s={c.status} />], ["Mode / route", `${c.mode} · ${c.origin} → ${c.arrival_city}`], ["AWB / B/L", c.doc_no || "—"], ["Booked / ETA", `${c.booked_on} → ${c.eta}`], ["Rate on booking", fx.text(r.currency, booked.rate)], ["Today's rate", fx.text(r.currency)], ["Load", `${Math.round(t.kg).toLocaleString()} kg · ${t.cartons} cartons`], ["Landed total", <Money base={t.landedBase} doc={r} size={12} />]]} />
+      <InfoGrid items={[["Stage", <StagePill c={c} />], ["Mode / route", `${c.mode} · ${c.origin} → ${c.arrival_city}`], ["AWB / B/L", c.doc_no || "—"], ["Booked / ETA", `${c.booked_on} → ${c.eta}`], ["Rate on booking", fx.text(r.currency, booked.rate)], ["Today's rate", fx.text(r.currency)], ["Load", `${Math.round(t.kg).toLocaleString()} kg · ${t.cartons} cartons`], ["Landed total", <Money base={t.landedBase} doc={r} size={12} />]]} />
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}><span style={{ fontSize: 11, fontWeight: 700, color: G.muted }}>Cost at</span><Chips options={[["booked", "Booking rate"], ["today", "Today's rate"]]} value={basis} onChange={setBasis} />{basis === "today" && !isZero(move, fx.base) && !today.missing.length && <span style={{ fontSize: 11, fontWeight: 700, color: move > 0 ? G.red : G.mid }}>{move > 0 ? "▲" : "▼"} {fmt(Math.abs(move))} vs booking rate</span>}<NoRates r={r} /></div>
       <Card title="Landed cost per unit" color={G.mid} style={{ marginBottom: 12 }}>
         <TblWrap compact heads={["Product", "Qty / weight", "Freight company", "Delivered to", "Goods / unit", "Freight / unit", "Other / unit", "Local / unit", "Landed / unit"]} rows={r.lines.map(l => [
@@ -168,7 +169,7 @@ const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onE
       {costs.length > 0 && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 12, background: open.length ? "#FFF4E5" : G.pale, borderRadius: 9, padding: "10px 14px", fontSize: 12 }}>
         {open.length ? <><span>Freight, delivery and other charges of <b>{fmt(total)}</b> are not in your profit yet. Profit counts them once they are under Expenses.</span><Btn sm disabled={busy} onClick={recordCosts}>Record as expenses</Btn></> : <span>Freight, delivery and other charges are recorded under Expenses.</span>}
       </div>}
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 12, flexWrap: "wrap" }}><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={print}>🖨 Print cost sheet</Btn>{c.status !== "Delivered" && <Btn v="ghost" onClick={onEdit}>✏️ Edit</Btn>}</div><div style={{ display: "flex", gap: 8 }}>{nextStage(c) && <Btn v="success" onClick={onAdvance}>→ {nextStage(c)}</Btn>}<Btn v="secondary" onClick={onClose}>Close</Btn></div></div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 12, flexWrap: "wrap" }}><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={print}>🖨 Print cost sheet</Btn>{!inStock(c) && <Btn v="ghost" onClick={onEdit}>✏️ Edit</Btn>}</div><div style={{ display: "flex", gap: 8 }}>{nextName(c) && <Btn v="success" onClick={onAdvance}>→ {nextName(c)}</Btn>}<Btn v="secondary" onClick={onClose}>Close</Btn></div></div>
     </BigModal>
   );
 };
