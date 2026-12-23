@@ -3,11 +3,12 @@
 // Only what differs from the edition's own list is stored (CONFIG.settings, saved with the workspace), so a client who
 // never touched a list also gets later improvements to it. Records keep the wording they were saved with.
 //
-// Order stages, calculations and what each role may do are rules, not wording, and stay in the code.
+// Taxes and import charges are the client's own too (lib/taxes.js). Without `taxes` they have not set them up yet.
 import { PROFILES } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
 import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
 import { isCurrency } from "./currency.js";
+import { cleanTaxes } from "./taxes.js";
 
 const only = (edition, items) => key => (key === edition ? items : null);
 const perEdition = lists => key => lists[key] || null;
@@ -35,6 +36,11 @@ export const LISTS = {
 };
 // The countries of the client's trade, used in the wording of the screens.
 export const COUNTRIES = { sourceCountry: { label: "You buy in", editions: { exporter: "Indonesia" } }, homeCountry: { label: "Goods arrive in", editions: { exporter: "Pakistan", importer: "Pakistan" } } };
+// What the two tax numbers on printed documents are called in the client's country.
+export const TAX_NUMBERS = { taxNumberLabel: "NTN", salesTaxNumberLabel: "STRN" };
+// What customs charges on a shipment. Each one is on the value on arrival, or on that plus the charges before it.
+const charge = (id, name, rate, compound) => ({ id, name, rate, kind: "percent", on: "purchases", compound, auto: true, claim: false });
+export const IMPORT_CHARGES = [charge("duty", "Customs duty", 20, false), charge("sales-tax", "Sales tax", 18, true), charge("income-tax", "Advance income tax", 5.5, true)];
 export const OVERDUE = [15, 30, 45], FISCAL_MONTH = 7, PREFIX = "INV";   // Pakistan's financial year starts in July
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -54,6 +60,10 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
   if (validOverdue(s?.overdue) && !same(s.overdue, OVERDUE)) out.overdue = [...s.overdue];
   if (Number.isInteger(s?.fiscalMonth) && s.fiscalMonth >= 1 && s.fiscalMonth <= 12) out.fiscalMonth = s.fiscalMonth;
   for (const [name, { editions }] of Object.entries(COUNTRIES)) if (editions[edition] && typeof s?.[name] === "string" && s[name].trim() && s[name] !== editions[edition]) out[name] = s[name].trim().slice(0, 60);
+  const taxes = cleanTaxes(s?.taxes), charges = cleanTaxes(s?.importCharges);
+  if (taxes) Object.assign(out, { taxes, salesPricesIncludeTax: !!s.salesPricesIncludeTax, purchasePricesIncludeTax: !!s.purchasePricesIncludeTax });
+  if (charges && edition === "importer" && JSON.stringify(charges) !== JSON.stringify(IMPORT_CHARGES)) out.importCharges = charges;
+  for (const name of Object.keys(TAX_NUMBERS)) { const label = String(s?.[name] || "").trim().slice(0, 40); if (label && label !== TAX_NUMBERS[name]) out[name] = label; }
   if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
   return out;
 }
@@ -68,6 +78,8 @@ export const startWith = (name, usual) => { const l = listOf(name); return l.inc
 
 // The foreign currencies this client works with, the main one first.
 export const tradeCurrencies = () => listOf("buyingCurrencies").filter(c => c !== CONFIG.currency);
+export const importCharges = () => saved().importCharges || IMPORT_CHARGES;
+export const taxNumberLabel = name => saved()[name] || TAX_NUMBERS[name];
 export const country = name => saved()[name] || COUNTRIES[name].editions[CONFIG.vertical] || "";
 // A client's own reference for shipments: the initials of their name, the year and a running number.
 export const shipmentRef = n => `${(CONFIG.company.name || "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(w => w[0]).join("").slice(0, 4).toUpperCase() || "SHP"}/${new Date().getFullYear()}/${String(n).padStart(3, "0")}`;

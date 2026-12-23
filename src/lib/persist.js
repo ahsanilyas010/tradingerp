@@ -116,7 +116,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     return log.length > 0;
   };
   const putAll = ({ company, ...config }) => { if (company) setCompany(company); setConfig(config); };
-  const text = v => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? "(empty)" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  const text = v => (Array.isArray(v) ? v.map(x => (x?.name ? `${x.name} ${x.rate}` : x)).join(", ") : v == null || v === "" ? "(empty)" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
   // Retry temporary failures (network, server) after 5s, 10s, 20s, 40s, then stop. Do not retry a refusal: the person
   // was removed, became a Viewer, or the workspace is closed, and asking again every few seconds cannot help.

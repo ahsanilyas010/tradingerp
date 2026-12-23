@@ -31,7 +31,8 @@ function targetOf(action, p) {
   if (DELETES[action]) return { table: DELETES[action], key: "id", id: p.id, gone: true };
   return EDITS[action] || null;
 }
-const NOT_TYPED = new Set(["id", "invoice_id", "purchase_id", "cost", "unit_cost"]);
+const NOT_TYPED = new Set(["id", "invoice_id", "purchase_id", "cost", "unit_cost", "net", "gross", "cost_total"]);
+const TOGETHER = ["items", "total", "taxes", "tax_total", "tax_claimed", "net_total", "exempt_total", "tax_included"];
 const lineOf = l => Object.entries(l).filter(([k, v]) => !NOT_TYPED.has(k) && v != null && v !== "").map(([k, v]) => `${k}=${v}`).sort();
 /** The record an action is about, as it stands in `db`, with its lines; null when it does not exist. */
 export function recordIn(db, action, params) {
@@ -95,8 +96,8 @@ export function rebase(action, params, was, names, { group = false, form = false
     if (!eq(v, now[f])) clash.push(f);
   }
   // Lines and their total belong together.
-  if (t.lines && clash.some(f => f === "items" || f === "total")) for (const f of ["items", "total"]) if (f in keep) { delete keep[f]; clash.push(f); }
-  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
+  if (t.lines && clash.some(f => TOGETHER.includes(f))) for (const f of TOGETHER) if (f in keep) { delete keep[f]; clash.push(f); }
+  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => (f === "items" || f === "total" || !TOGETHER.includes(f)) && !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
   return { params: t.wrap(keep), now, notes, skip: Object.keys(keep).length === 1 && action !== "insert_product" };
 }
 function shown(f, v) {

@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { G, Inp, Sel, Btn } from "../apt/AptCrm.jsx";
 import { Card, AllCurrencies } from "./shared.jsx";
-import { CONFIG, setCompany, setConfig, todayStr } from "../lib/config.js";
+import { CONFIG, fmt, setCompany, setConfig, todayStr } from "../lib/config.js";
 import { sbPost, getDb } from "../data/mockApi.js";
 import { currencyName, currencyUse } from "../lib/currency.js";
 import { COUNTRY_NAMES } from "../lib/countries.js";
-import { COUNTRIES, country, LISTS, listsOf, listOf, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
+import { cleanTaxes, KINDS, newTax, pricesInclude, SIDES, splitLine } from "../lib/taxes.js";
+import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const grid = min => ({ padding: 16, display: "grid", gridTemplateColumns: `repeat(auto-fit,minmax(${min}px,1fr))`, gap: 12 });
@@ -36,6 +37,35 @@ const CurrencyList = ({ id, value, onChange, base }) => {
   </div>;
 };
 
+const check = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: G.ink, cursor: "pointer" };
+// One tax (or customs charge) per row. `customs` leaves out what only matters on invoices and purchases.
+const TaxRows = ({ rows, onChange, customs }) => {
+  const set = (i, patch) => onChange(rows.map((t, k) => (k === i ? { ...t, ...patch } : t))), what = customs ? "charge" : "tax";
+  return <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    {rows.map((t, i) => <div key={t.id} style={{ border: `1.5px solid ${G.border}`, borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 10, alignItems: "end" }}>
+        <Inp label="Name" aria-label={`Name of ${what} ${i + 1}`} value={t.name} maxLength={40} placeholder={customs ? "Customs duty" : "VAT, GST, Sales tax…"} onChange={e => set(i, { name: e.target.value })} />
+        <Inp label={t.kind === "unit" ? "Amount per unit" : "Rate (%)"} aria-label={`Rate of ${what} ${i + 1}`} type="number" min="0" step="any" value={t.rate} onChange={e => set(i, { rate: e.target.value })} />
+        <Sel label="Worked out as" value={t.kind} onChange={e => set(i, { kind: e.target.value })}>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{customs && k === "percent" ? "% of the value on arrival" : l}</option>)}</Sel>
+        {!customs && <Sel label="Used on" value={t.on} onChange={e => set(i, { on: e.target.value })}>{Object.entries(SIDES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Sel>}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
+        {!customs && <label style={check}><input type="checkbox" checked={t.auto} onChange={e => set(i, { auto: e.target.checked })} /> Put it on new documents by itself</label>}
+        {i > 0 && t.kind === "percent" && <label style={check}><input type="checkbox" checked={t.compound} onChange={e => set(i, { compound: e.target.checked })} /> Also charged on the {customs ? "charges" : "taxes"} above it</label>}
+        {!customs && t.on !== "sales" && <label style={check}><input type="checkbox" checked={t.claim} onChange={e => set(i, { claim: e.target.checked })} /> You can claim it back on purchases</label>}
+        <button type="button" onClick={() => onChange(rows.filter((_, k) => k !== i))} style={{ marginLeft: "auto", border: "none", background: "none", color: G.red, fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Remove</button>
+      </div>
+    </div>)}
+    <div><Btn sm v="ghost" onClick={() => onChange([...rows, newTax(`tax-${Date.now().toString(36)}`)])}>+ Add a {what}</Btn></div>
+  </div>;
+};
+const TAX_STEPS = [["sales", "salesPrices", "Your selling prices"], ["purchases", "purchasePrices", "The prices you type on purchases"]];
+// What 1,000 becomes, so the choice is clear before it is saved.
+const example = (rows, side, included) => {
+  const taxes = (cleanTaxes(rows) || []).filter(t => t.auto && (t.on === "both" || t.on === side)), x = splitLine(1000, 1, taxes, included);
+  return `Example: 1 item at ${fmt(1000)} comes to ${fmt(x.gross)}, of which ${fmt(x.gross - x.net)} is tax.`;
+};
+
 export const SettingsPage = ({ ctx }) => {
   const edition = CONFIG.vertical;
   const [c, setC] = useState({ ...CONFIG.company });
@@ -43,6 +73,9 @@ export const SettingsPage = ({ ctx }) => {
   const [prefix, setPrefix] = useState(invoicePrefix()), [month, setMonth] = useState(fiscalMonth()), [days, setDays] = useState(overdueDays().map(String));
   const [lists, setLists] = useState(() => allLists(edition));
   const [places, setPlaces] = useState(() => Object.fromEntries(countriesOf(edition).map(k => [k, country(k)])));
+  // Null until the client sets taxes up. Then every new document records its taxes.
+  const [taxes, setTaxes] = useState(CONFIG.settings.taxes || null), [included, setIncluded] = useState({ sales: pricesInclude("sales"), purchases: pricesInclude("purchases") });
+  const [charges, setCharges] = useState(importCharges), [numbers, setNumbers] = useState(() => Object.fromEntries(Object.keys(TAX_NUMBERS).map(k => [k, taxNumberLabel(k)])));
   const use = currencyUse(getDb());
   const setCountry = (k, name) => {
     setPlaces(p => ({ ...p, [k]: name }));
@@ -52,13 +85,17 @@ export const SettingsPage = ({ ctx }) => {
   const save = async () => {
     const rate = Number(tax), overdue = days.map(Number);
     if (String(tax).trim() === "" || !(rate >= 0 && rate <= 100)) return ctx.notify("Enter a sales tax rate from 0 to 100", "err");
+    for (const [rows, what] of [[taxes || [], "tax"], [edition === "importer" ? charges : [], "customs charge"]]) {
+      if (rows.length !== cleanTaxes(rows).length) return ctx.notify(`Every ${what} needs a name and a rate of 0 or more`, "err");
+      if (new Set(rows.map(t => t.name.trim().toLowerCase())).size !== rows.length) return ctx.notify(`Two rows for a ${what} have the same name`, "err");
+    }
     if (!validOverdue(overdue)) return ctx.notify("Overdue days must be whole numbers, each higher than the one before", "err");
     const empty = Object.keys(lists).find(name => !lists[name].trim());
     if (empty) return ctx.notify(`"${LISTS[empty].label}" needs at least one entry`, "err");
     const old = CONFIG.currency;
     if (cur !== old && currencyUse(getDb()).locked) return ctx.notify(`The books already have entries in ${old}, so the currency can no longer change`, "err");
     if (cur !== old && use.prices.length && !confirm(`Keep your books in ${cur}?\n\nThe amounts in ${counted(use.prices)} are not converted. They will count as ${cur}, so check them afterwards.`)) return;
-    const settings = cleanSettings({ lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places }, edition);
+    const settings = cleanSettings({ lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
     setCompany(c); setConfig({ currency: cur, taxRate: rate, settings });
     if (cur !== old) await moveToCurrency(old, cur);
     setLists(allLists(edition)); setPrefix(invoicePrefix());
@@ -68,13 +105,24 @@ export const SettingsPage = ({ ctx }) => {
   const number = nextInvoiceId(ctx.invoices).split("-").pop(), year = fiscalYear(todayStr(), 0, Number(month));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 900 }}>
-      <Card title="Company Profile (shown on invoices, PDFs and reports)" right={<Btn sm v="secondary" onClick={save}>💾 Save Settings</Btn>}><div style={grid(220)}>{F("name", "Company Name")}{F("tagline", "Tagline")}{F("address", "Address")}{F("phone", "Phone")}{F("email", "Email")}{F("ntn", "NTN")}{F("strn", "Sales Tax Reg. No.")}</div></Card>
+      <Card title="Company Profile (shown on invoices, PDFs and reports)" right={<Btn sm v="secondary" onClick={save}>💾 Save Settings</Btn>}><div style={grid(220)}>{F("name", "Company Name")}{F("tagline", "Tagline")}{F("address", "Address")}{F("phone", "Phone")}{F("email", "Email")}{F("ntn", numbers.taxNumberLabel || "Tax number")}{F("strn", numbers.salesTaxNumberLabel || "Sales tax number")}{[["taxNumberLabel", "Your tax number is called"], ["salesTaxNumberLabel", "Your sales tax number is called"]].map(([k, l]) => <Inp key={k} label={l} value={numbers[k]} maxLength={40} onChange={e => setNumbers(n => ({ ...n, [k]: e.target.value }))} />)}</div></Card>
       <Card title="Money and invoices" color={G.blue}><div style={grid(220)}>
         <div><Sel label="Your currency (for your books and reports)" aria-label="Currency" value={cur} disabled={use.locked} onChange={e => setCur(e.target.value)}><AllCurrencies /></Sel><div style={{ ...note, marginTop: 5 }}>{use.locked ? <>Fixed, because entries are already recorded in {CONFIG.currency}: {counted(use.documents)}. Changing it would misstate them.</> : <>You can change this until the first entry is recorded in it.</>}</div></div>
-        <Inp label="Sales Tax Rate (%)" type="number" min="0" max="100" value={tax} onChange={e => setTax(e.target.value)} />
         <div><Inp label="Invoice Prefix" aria-label="Invoice Prefix" value={prefix} maxLength={12} onChange={e => setPrefix(e.target.value)} /><div style={{ ...note, marginTop: 5 }}>Next invoice: <b>{cleanPrefix(prefix)}-{number}</b>. Earlier invoices keep their number.</div></div>
         <div><Sel label="Financial Year Starts In" value={month} onChange={e => setMonth(e.target.value)}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Sel><div style={{ ...note, marginTop: 5 }}>This year: {year.from} to {year.to}. Used in the P&L report.</div></div>
       </div></Card>
+      <Card title="Taxes" color={G.purple}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+        {taxes ? <>
+          <div style={note}>Add every tax you charge or pay, under your own names. A rate of 0 is for zero-rated goods. For exempt goods, choose "Exempt" on the product. Documents you already saved keep the tax they were issued with.</div>
+          <TaxRows rows={taxes} onChange={setTaxes} />
+          {taxes.length > 0 && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 12 }}>{TAX_STEPS.map(([side, id, label]) => <div key={id}><Sel label={label} aria-label={label} value={included[side] ? "in" : "out"} onChange={e => setIncluded(p => ({ ...p, [side]: e.target.value === "in" }))}><option value="out">Without tax: it is added on top</option><option value="in">Tax is already included</option></Sel><div style={{ ...note, marginTop: 5 }}>{example(taxes, side, included[side])}</div></div>)}</div>}
+          {!CONFIG.settings.taxes && <div style={note}>Not switched on until you save. <button type="button" onClick={() => setTaxes(null)} style={{ border: "none", background: "none", padding: 0, color: G.blue, fontWeight: 700, fontSize: 11, cursor: "pointer" }}>Cancel</button></div>}
+        </> : <>
+          <div style={note}>Your documents do not record any tax yet. The Taxes page only estimates it, as if your prices included {tax || 0}%. Set up your own taxes to put them on invoices, purchases and quotations.</div>
+          <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap" }}><Btn onClick={() => setTaxes([{ ...newTax("tax-1"), name: "Sales Tax", rate: tax }])}>Set up my taxes</Btn><div style={{ width: 200 }}><Inp label="Rate for the estimate (%)" type="number" min="0" max="100" value={tax} onChange={e => setTax(e.target.value)} /></div></div>
+        </>}
+      </div></Card>
+      {edition === "importer" && <Card title="Customs charges" color={G.purple}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}><div style={note}>What customs charges when a shipment arrives. New shipments start with these; shipments already saved keep their amounts.</div><TaxRows customs rows={charges} onChange={setCharges} /></div></Card>}
       <Card title="Unpaid invoices" color={G.amber}><div style={grid(180)}>
         {["Caution after (days)", "Overdue after (days)", "Critical after (days)"].map((l, i) => <Inp key={l} label={l} aria-label={l} type="number" min="1" value={days[i]} onChange={e => setDays(d => d.map((x, k) => (k === i ? e.target.value : x)))} />)}
         <div style={{ ...note, gridColumn: "1/-1" }}>Counted from the invoice date. Overdue and critical invoices appear under Alerts.</div>
