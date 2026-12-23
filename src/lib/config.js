@@ -13,7 +13,7 @@ export const CONFIG = {
     strn: "32-77-8899-123-45",
   },
   taxRate: 18,
-  invoicePrefix: "INV",
+  settings: { lists: {} }, // what the client changed under Company Settings (lib/settings.js)
   vertical: null,
   tenant: null, // set when a signed-in customer workspace is open (hides demo-only controls)
 };

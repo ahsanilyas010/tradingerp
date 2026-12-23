@@ -5,8 +5,9 @@ import { G, Inp, Sel, Btn, TblWrap } from "../../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, useTable } from "../shared.jsx";
 import { fmt } from "../../lib/config.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
-import { productLandedCosts, costConsignment, quoteFreight, quoteLocal, newestFirst, latestPrices, toIdr, fmtIdr, GOODS_TYPES, FREIGHT_MODES, ARRIVAL_CITIES, PK_CITIES, LOCAL_BASIS } from "../../lib/exportCalc.js";
+import { productLandedCosts, costConsignment, quoteFreight, quoteLocal, newestFirst, latestPrices, toIdr, fmtIdr, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
 import { useFx, usePrimary, dual, Money, FxStrip, Chips, Row, Empty, Loading, ModePill, slabLabel, localWorkings, perK, esc } from "./common.jsx";
+import { listOf, options, startWith } from "../../lib/settings.js";
 
 const marginColor = m => (m < 0 ? [G.red, G.pink] : m < 15 ? [G.amber, "#FFF4E5"] : [G.mid, G.pale]);
 const MarginPill = ({ m }) => { const [c, b] = marginColor(m); return <Pill text={`${m.toFixed(1)}%`} color={c} bg={b} />; };
@@ -35,8 +36,8 @@ export const LandedCostPage = ({ ctx }) => {
       {tab === "products" && <>
         <Toolbar>
           <Search value={q} onChange={setQ} placeholder="Search product…" />
-          <Sel value={goods} onChange={e => setGoods(e.target.value)} style={{ width: 200 }}><option value="All">All goods types</option>{GOODS_TYPES.map(g => <option key={g}>{g}</option>)}</Sel>
-          <Sel value={city} onChange={e => setCity(e.target.value)} style={{ width: 190 }}><option value="All">Delivered to: latest</option>{PK_CITIES.map(c => <option key={c} value={c}>Delivered to: {c}</option>)}</Sel>
+          <Sel value={goods} onChange={e => setGoods(e.target.value)} style={{ width: 200 }}><option value="All">All goods types</option>{listOf("goodsTypes").map(g => <option key={g}>{g}</option>)}</Sel>
+          <Sel value={city} onChange={e => setCity(e.target.value)} style={{ width: 190 }}><option value="All">Delivered to: latest</option>{listOf("deliveryCities").map(c => <option key={c} value={c}>Delivered to: {c}</option>)}</Sel>
           <Sel value={basis} onChange={e => setBasis(e.target.value)} style={{ width: 170 }}><option value="today">At today's rate</option><option value="booked">At booking-date rate</option></Sel>
           <Sel value={estMode} onChange={e => setEstMode(e.target.value)} style={{ width: 170 }}>{FREIGHT_MODES.map(m => <option key={m} value={m}>Estimates by {m.toLowerCase()}</option>)}</Sel>
           <Btn sm v="secondary" onClick={print}>🖨 Print</Btn>
@@ -73,7 +74,7 @@ const Calculator = ({ ctx, fx, products, carriers, fr, lr, prices, pre }) => {
   const [p] = usePrimary();
   const first = products.find(x => x.id === pre?.product_id) || products[0];
   const seed = pr => ({ product_id: pr.id, price: String(prices[pr.id]?.price ?? Math.round(pr.cost_price / fx.rate / 500) * 500), weight: String(pr.weight_kg ?? 0.5), per_carton: String(pr.per_carton ?? 1) });
-  const [c, setC] = useState({ ...seed(first), qty: "300", mode: pre?.mode || "Air", arrival: pre?.arrival || "Lahore", carrier: "auto", to: pre?.to || "Islamabad", local: "auto", otherIdr: "", otherPkr: "", rateK: perK(fx.rate), markup: "25" });
+  const [c, setC] = useState({ ...seed(first), qty: "300", mode: pre?.mode || "Air", arrival: pre?.arrival || startWith("arrivalCities", "Lahore"), carrier: "auto", to: pre?.to || "Islamabad", local: "auto", otherIdr: "", otherPkr: "", rateK: perK(fx.rate), markup: "25" });
   const set = patch => setC(s => ({ ...s, ...patch }));
   const pr = products.find(x => x.id === c.product_id) || first;
   const rate = Number(c.rateK) / 1000 || fx.rate;
@@ -107,7 +108,7 @@ const Calculator = ({ ctx, fx, products, carriers, fr, lr, prices, pre }) => {
         <div style={{ fontSize: 10, fontWeight: 800, color: G.muted, textTransform: "uppercase", marginTop: 4 }}>International freight (per kg)</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
           <Sel label="Air or sea" value={c.mode} onChange={e => set({ mode: e.target.value, carrier: "auto" })}>{FREIGHT_MODES.map(m => <option key={m}>{m}</option>)}</Sel>
-          <Sel label="Arrives at" value={c.arrival} onChange={e => set({ arrival: e.target.value, local: "auto" })}>{ARRIVAL_CITIES.map(x => <option key={x}>{x}</option>)}</Sel>
+          <Sel label="Arrives at" value={c.arrival} onChange={e => set({ arrival: e.target.value, local: "auto" })}>{options("arrivalCities", c.arrival).map(x => <option key={x}>{x}</option>)}</Sel>
           <Sel label="Freight company" value={able.some(x => x.id === c.carrier) ? c.carrier : "auto"} onChange={e => set({ carrier: e.target.value })}><option value="auto">Cheapest{fq[0] ? ` (${fq[0].carrier.name})` : ""}</option>{fq.map(x => <option key={x.carrier.id} value={x.carrier.id}>{x.carrier.name} · {fmtIdr(x.perKgIdr)}/kg</option>)}</Sel>
         </div>
         <div style={{ fontSize: 10, fontWeight: 800, color: G.muted, textTransform: "uppercase", marginTop: 4 }}>Local delivery in Pakistan</div>

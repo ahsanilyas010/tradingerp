@@ -7,8 +7,9 @@ import { sbPost } from "../../data/mockApi.js";
 import { fmt } from "../../lib/config.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
 import { celebrate } from "../../ui/motion.jsx";
-import { costConsignment, quoteFreight, quoteLocal, latestPrices, toPkr, fmtIdr, CONSIGNMENT_STAGES, FREIGHT_MODES, ARRIVAL_CITIES, LOCAL_BASIS } from "../../lib/exportCalc.js";
+import { costConsignment, quoteFreight, quoteLocal, latestPrices, toPkr, fmtIdr, CONSIGNMENT_STAGES, FREIGHT_MODES, LOCAL_BASIS } from "../../lib/exportCalc.js";
 import { useFx, usePrimary, dual, Money, FxStrip, Chips, BigModal, InfoGrid, Row, Empty, Loading, ModePill, slabLabel, localWorkings, perK, esc, nextId } from "./common.jsx";
+import { options, startWith } from "../../lib/settings.js";
 
 const STAGE_C = { Sourcing: [G.muted, "#EEF2F3"], Packed: [G.blue, G.sky], "With Cargo Co.": [G.purple, "#F3E5F5"], "In Transit": [G.blue, G.sky], Arrived: [G.amber, "#FFF4E5"], "Local Delivery": [G.amber, "#FFF4E5"], Delivered: [G.mid, G.pale] };
 const StagePill = ({ s }) => { const [c, b] = STAGE_C[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
@@ -171,7 +172,7 @@ const blankLine = city => ({ product_id: "", product_name: "", goods: "", qty: "
 const ConsignmentForm = ({ ctx, fx, rows, carriers, fr, lr, init, onClose, onSaved }) => {
   const [products] = useTable("products", [ctx.dataVersion]); const [pItems] = useTable("purchase_items", [ctx.dataVersion]);
   const editing = !!init.id;
-  const [f, setF] = useState({ mode: init.mode || "Air", arrival_city: init.arrival_city || "Lahore", booked_on: init.booked_on || todayStr(), doc_no: init.doc_no || "", notes: init.notes || "" });
+  const [f, setF] = useState({ mode: init.mode || "Air", arrival_city: init.arrival_city || startWith("arrivalCities", "Lahore"), booked_on: init.booked_on || todayStr(), doc_no: init.doc_no || "", notes: init.notes || "" });
   const [lines, setLines] = useState(() => (init.lines?.length ? init.lines.map(l => ({ ...l, qty: String(l.qty), unit_price_fc: String(l.unit_price_fc), rate_override: l.rate_override ?? "", local_rate_id: l.local_rate_id || "" })) : [blankLine(init.arrival_city || "Lahore")]));
   const [charges, setCharges] = useState(() => (init.charges?.length ? init.charges.map(c => ({ ...c, amount: String(c.amount) })) : [{ label: "Packing & cartons", amount: "", currency: "IDR" }]));
   const [busy, setBusy] = useState(false);
@@ -208,7 +209,7 @@ const ConsignmentForm = ({ ctx, fx, rows, carriers, fr, lr, init, onClose, onSav
     <BigModal title={editing ? `✏️ Edit ${init.id}` : "📦 New Consignment"} onClose={onClose} width={1120}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 12 }}>
         <Sel label="Air or sea" value={f.mode} onChange={e => setF(s => ({ ...s, mode: e.target.value }))}>{FREIGHT_MODES.map(m => <option key={m}>{m}</option>)}</Sel>
-        <Sel label="Arrives in Pakistan at" value={f.arrival_city} onChange={e => { const city = e.target.value; setF(s => ({ ...s, arrival_city: city })); setLines(ls => ls.map(l => ({ ...l, deliver_to: l.deliver_to === f.arrival_city ? city : l.deliver_to, local_rate_id: "" }))); }}>{ARRIVAL_CITIES.map(c => <option key={c}>{c}</option>)}</Sel>
+        <Sel label="Arrives in Pakistan at" value={f.arrival_city} onChange={e => { const city = e.target.value; setF(s => ({ ...s, arrival_city: city })); setLines(ls => ls.map(l => ({ ...l, deliver_to: l.deliver_to === f.arrival_city ? city : l.deliver_to, local_rate_id: "" }))); }}>{options("arrivalCities", f.arrival_city).map(c => <option key={c}>{c}</option>)}</Sel>
         <Inp label="Booking date" type="date" value={f.booked_on} disabled={editing} onChange={e => setF(s => ({ ...s, booked_on: e.target.value }))} />
         <Inp label="AWB / B/L number" value={f.doc_no} onChange={e => setF(s => ({ ...s, doc_no: e.target.value }))} placeholder="Optional" />
       </div>
