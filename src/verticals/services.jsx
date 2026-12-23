@@ -3,7 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
-import { fmt } from "../lib/config.js";
+import { fmt, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { FolderKanban, Timer, Repeat, Users } from "lucide-react";
 
@@ -13,7 +13,7 @@ const nextInvId = ctx => `INV-${String(Math.max(1000, ...ctx.invoices.map(i => p
 const ProjectsPage = ({ ctx }) => {
   const [rows, reload] = useTable("projects", [ctx.dataVersion]); const [ts] = useTable("timesheets", [ctx.dataVersion]);
   const [q, setQ] = useState(""); const [view, setView] = useState(null); const [add, setAdd] = useState(false);
-  const [f, setF] = useState({ name: "", cust_id: "", manager: STAFF[0], budget: "", hours_est: "", due: new Date(Date.now() + 45 * 864e5).toISOString().slice(0, 10) });
+  const [f, setF] = useState({ name: "", cust_id: "", manager: STAFF[0], budget: "", hours_est: "", due: dayStr(Date.now() + 45 * 864e5) });
   const fil = rows.filter(r => !q || `${r.name} ${r.cust_name} ${r.manager}`.toLowerCase().includes(q.toLowerCase()));
   const save = async () => { if (!f.name || !f.cust_id) return ctx.notify("Enter project name and client", "err"); await sbPost("upsert", { table: "projects", prefix: "PRJ", label: "Project", row: { ...f, cust_name: ctx.custMap[f.cust_id]?.name, budget: +f.budget || 0, hours_est: +f.hours_est || 0, billed: 0, hours_logged: 0, start: todayStr(), status: "Planning", progress: 0 } }); ctx.notify("✅ Project created"); setAdd(false); reload(); };
   const setStatus = async (r, status) => { await sbPost("upsert", { table: "projects", label: "Project", row: { ...r, status, progress: status === "Completed" ? 100 : r.progress } }); reload(); setView(null); };
@@ -54,7 +54,7 @@ const TimesheetsPage = ({ ctx }) => {
     for (const [cid, g] of Object.entries(byClient)) { const id = `INV-${String(++seq).padStart(4, "0")}`; const items = g.items.map(t => ({ product_id: "", product_name: `${t.project_name} — ${t.task} (${t.staff}, ${t.date})`, qty: t.hours, rate: t.rate, total: t.hours * t.rate, notes: "" })); await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: cid, cust_name: g.name, total: items.reduce((s, i) => s + i.total, 0), status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: "Time & materials billing", items } }); for (const t of g.items) await sbPost("upsert", { table: "timesheets", label: "Timesheet", row: { ...t, invoiced: id } }); n++; }
     ctx.notify(`🧾 ${n} time & materials invoice(s) raised`); await ctx.loadData(true); reload();
   };
-  const weekly = STAFF.map(s => { const w = rows.filter(r => r.staff === s && r.date >= new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)); return { s, h: w.reduce((a, r) => a + r.hours, 0), b: w.filter(r => r.billable).reduce((a, r) => a + r.hours, 0) }; });
+  const weekly = STAFF.map(s => { const w = rows.filter(r => r.staff === s && r.date >= dayStr(Date.now() - 7 * 864e5)); return { s, h: w.reduce((a, r) => a + r.hours, 0), b: w.filter(r => r.billable).reduce((a, r) => a + r.hours, 0) }; });
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <Card title="Log Time" color={G.mid}><div style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr 1.2fr 1.6fr 0.7fr 1fr 0.8fr auto", gap: 8, alignItems: "end" }}><Inp label="Date" type="date" value={f.date} onChange={e => setF(p => ({ ...p, date: e.target.value }))} /><Sel label="Staff" value={f.staff} onChange={e => setF(p => ({ ...p, staff: e.target.value }))}>{STAFF.map(s => <option key={s}>{s}</option>)}</Sel><Sel label="Project" value={f.project_id} onChange={e => setF(p => ({ ...p, project_id: e.target.value }))}><option value="">— Select —</option>{projects.filter(p => p.status !== "Completed").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel><Inp label="Hours" type="number" step="0.5" value={f.hours} onChange={e => setF(p => ({ ...p, hours: e.target.value }))} /><Sel label="Task" value={f.task} onChange={e => setF(p => ({ ...p, task: e.target.value }))}>{["Development", "Design", "Client call", "QA", "Reporting", "Research", "Support tickets", "Admin"].map(t => <option key={t}>{t}</option>)}</Sel><Sel label="Billable" value={f.billable ? "yes" : "no"} onChange={e => setF(p => ({ ...p, billable: e.target.value === "yes" }))}><option value="yes">Yes</option><option value="no">No</option></Sel><Btn onClick={log}>+ Log</Btn></div></Card>
@@ -71,7 +71,7 @@ const RetainersPage = ({ ctx }) => {
   const [rows, reload] = useTable("retainers", [ctx.dataVersion]); const [add, setAdd] = useState(false);
   const [f, setF] = useState({ cust_id: "", service: "SEO Retainer", monthly_fee: "", hours_included: 20 });
   const mrr = rows.filter(r => r.status === "Active").reduce((s, r) => s + r.monthly_fee, 0);
-  const due = rows.filter(r => r.status === "Active" && r.next_invoice <= new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10));
+  const due = rows.filter(r => r.status === "Active" && r.next_invoice <= dayStr(Date.now() + 7 * 864e5));
   const generate = async () => { let seq = Math.max(1000, ...ctx.invoices.map(i => parseInt((i.id.match(/INV-(\d+)/) || [])[1] || 0))); for (const r of due) { const id = `INV-${String(++seq).padStart(4, "0")}`; await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.monthly_fee, status: "Unpaid", pay_terms: "Retainer", created_by: ctx.user.email, notes: `Monthly retainer — ${r.service}`, items: [{ product_id: "", product_name: `${r.service} — monthly retainer`, qty: 1, rate: r.monthly_fee, total: r.monthly_fee, notes: "" }] } }); const nx = new Date(r.next_invoice); nx.setMonth(nx.getMonth() + 1); await sbPost("upsert", { table: "retainers", label: "Retainer", row: { ...r, next_invoice: nx.toISOString().slice(0, 10) } }); } ctx.notify(`🧾 ${due.length} retainer invoice(s) generated`); await ctx.loadData(true); reload(); };
   const toggle = async r => { await sbPost("upsert", { table: "retainers", label: "Retainer", row: { ...r, status: r.status === "Active" ? "Paused" : "Active" } }); reload(); };
   const save = async () => { if (!f.cust_id || !validNum(f.monthly_fee) || +f.monthly_fee <= 0) return ctx.notify("Select client and fee", "err"); await sbPost("upsert", { table: "retainers", prefix: "RET", label: "Retainer", row: { ...f, monthly_fee: +f.monthly_fee, cust_name: ctx.custMap[f.cust_id]?.name, start: todayStr(), next_invoice: todayStr(), status: "Active" } }); ctx.notify("✅ Retainer added"); setAdd(false); reload(); };

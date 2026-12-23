@@ -13,7 +13,7 @@ import { useFx, usePrimary, dual, Money, FxStrip, Chips, BigModal, InfoGrid, Row
 const STAGE_C = { Sourcing: [G.muted, "#EEF2F3"], Packed: [G.blue, G.sky], "With Cargo Co.": [G.purple, "#F3E5F5"], "In Transit": [G.blue, G.sky], Arrived: [G.amber, "#FFF4E5"], "Local Delivery": [G.amber, "#FFF4E5"], Delivered: [G.mid, G.pale] };
 const StagePill = ({ s }) => { const [c, b] = STAGE_C[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
 const MOVING = ["With Cargo Co.", "In Transit", "Arrived", "Local Delivery"];
-const plusDays = (d, n) => new Date(new Date(d).getTime() + n * 864e5).toISOString().slice(0, 10);
+const plusDays = (d, n) => !d ? "" : new Date(new Date(d).getTime() + n * 864e5).toISOString().slice(0, 10);
 const nextStage = c => CONSIGNMENT_STAGES[CONSIGNMENT_STAGES.indexOf(c.status) + 1];
 
 export const ConsignmentsPage = ({ ctx }) => {

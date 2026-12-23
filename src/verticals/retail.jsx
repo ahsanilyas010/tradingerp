@@ -4,11 +4,12 @@ import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../ap
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
 import { CONFIG, fmt } from "../lib/config.js";
-import { openPrintable } from "../lib/invoiceDoc.js";
+import { esc, openPrintable } from "../lib/invoiceDoc.js";
+import { nextId } from "./exporter/common.jsx";
 import { celebrate } from "../ui/motion.jsx";
 import { Monitor, ShoppingBag, Clock, Building2 } from "lucide-react";
 
-const receiptHtml = (sale, items, branch) => `<div style="max-width:320px;margin:0 auto;font-family:monospace;font-size:12px"><div style="text-align:center"><b>${CONFIG.company.name}</b><br/>${branch?.name || ""}<br/>${CONFIG.company.phone}<br/>STRN ${CONFIG.company.strn}</div><hr/>Receipt: ${sale.id}<br/>Date: ${new Date(sale.date).toLocaleString()}<br/>Cashier: ${sale.cashier}<hr/>${items.map(i => `<div style="display:flex;justify-content:space-between"><span>${i.product_name.slice(0, 22)} x${i.qty}</span><span>${i.total.toLocaleString()}</span></div>`).join("")}<hr/><div style="display:flex;justify-content:space-between"><span>Subtotal</span><span>${sale.subtotal.toLocaleString()}</span></div>${sale.discount ? `<div style="display:flex;justify-content:space-between"><span>Discount</span><span>-${sale.discount.toLocaleString()}</span></div>` : ""}<div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px"><span>TOTAL ${CONFIG.currency}</span><span>${sale.total.toLocaleString()}</span></div><div style="display:flex;justify-content:space-between"><span>Paid by</span><span>${sale.method}</span></div><hr/><div style="text-align:center">Thank you for shopping with us!<br/>Prices include ${CONFIG.taxRate}% sales tax</div></div>`;
+const receiptHtml = (sale, items, branch) => `<div style="max-width:320px;margin:0 auto;font-family:monospace;font-size:12px"><div style="text-align:center"><b>${esc(CONFIG.company.name)}</b><br/>${esc(branch?.name)}${CONFIG.company.phone ? `<br/>${esc(CONFIG.company.phone)}` : ""}${CONFIG.company.strn ? `<br/>STRN ${esc(CONFIG.company.strn)}` : ""}</div><hr/>Receipt: ${sale.id}<br/>Date: ${new Date(sale.date).toLocaleString()}<br/>Cashier: ${esc(sale.cashier)}<hr/>${items.map(i => `<div style="display:flex;justify-content:space-between"><span>${esc(i.product_name.slice(0, 22))} x${i.qty}</span><span>${i.total.toLocaleString()}</span></div>`).join("")}<hr/><div style="display:flex;justify-content:space-between"><span>Subtotal</span><span>${sale.subtotal.toLocaleString()}</span></div>${sale.discount ? `<div style="display:flex;justify-content:space-between"><span>Discount</span><span>-${sale.discount.toLocaleString()}</span></div>` : ""}<div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px"><span>TOTAL ${CONFIG.currency}</span><span>${sale.total.toLocaleString()}</span></div><div style="display:flex;justify-content:space-between"><span>Paid by</span><span>${sale.method}</span></div><hr/><div style="text-align:center">Thank you for shopping with us!<br/>Prices include ${CONFIG.taxRate}% sales tax</div></div>`;
 
 const PosPage = ({ ctx }) => {
   const [branches] = useTable("branches", [ctx.dataVersion]);
@@ -22,9 +23,12 @@ const PosPage = ({ ctx }) => {
   const sub = cart.reduce((s, x) => s + x.price * x.qty, 0); const total = Math.max(0, sub - (+disc || 0)); const change = method === "Cash" && tendered ? +tendered - total : 0;
   useEffect(() => { const h = e => { if (e.key === "F9" && cart.length) charge(); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }); // eslint-disable-line
   const charge = async () => {
-    if (!cart.length) return; setBusy(true);
+    if (!cart.length || busy) return;
+    const short = cart.find(x => x.qty > (ctx.prodMap[x.id]?.currentStock ?? Infinity));
+    if (short && !confirm(`Only ${ctx.prodMap[short.id].currentStock} of ${short.name} in stock. Sell ${short.qty} anyway?`)) return;
+    setBusy(true);
     try {
-      const id = `R-${Math.floor(20000 + Math.random() * 79999)}`; const date = new Date().toISOString();
+      const id = nextId(await sbPost("list", { table: "pos_sales" }), "R"); const date = `${todayStr()}T${new Date().toTimeString().slice(0, 8)}`; // the shop's own clock
       const items = cart.map(x => ({ sale_id: id, product_id: x.id, product_name: x.name, qty: x.qty, price: x.price, total: x.price * x.qty }));
       const sale = { id, branch_id: branch, date, cashier: ctx.user.displayName, customer_id: cust || null, subtotal: sub, discount: +disc || 0, tax: 0, total, method, status: "Completed", items_count: cart.length };
       await sbPost("upsert", { table: "pos_sales", label: "POS sale", row: sale });
@@ -110,7 +114,7 @@ const BranchesPage = ({ ctx }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 12 }}>{branches.map((b, i) => { const bs = sales.filter(s => s.branch_id === b.id && s.status === "Completed"); const t = bs.filter(s => s.date.slice(0, 10) === today); return <div key={b.id} style={{ background: G.card, borderRadius: 12, padding: 16, boxShadow: "0 2px 10px rgba(15,59,76,0.07)", borderTop: `4px solid ${[G.mid, G.blue, G.amber][i % 3]}` }}><div style={{ display: "flex", justifyContent: "space-between" }}><div style={{ fontWeight: 800, fontSize: 14 }}>{b.name}</div><Pill text={`${b.tills} tills`} /></div><div style={{ fontSize: 10, color: G.muted, margin: "2px 0 10px" }}>{b.city} · Manager {b.manager}</div><div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>{[["Today", fmt(t.reduce((a, s) => a + s.total, 0))], ["Receipts", t.length], ["30-day", fmt(bs.reduce((a, s) => a + s.total, 0))]].map(([l, v]) => <div key={l} style={{ background: G.pale, borderRadius: 6, padding: "6px 5px", textAlign: "center" }}><div style={{ fontSize: 10, fontWeight: 700 }}>{v}</div><div style={{ fontSize: 8, color: G.muted }}>{l}</div></div>)}</div><div style={{ marginTop: 10, fontSize: 10, color: G.muted }}>Top sellers: {top(b).map(([n, q]) => `${n} (${q})`).join(" · ") || "—"}</div></div>; })}</div>
       <Card title="Monthly Sales by Branch"><div style={{ padding: 16 }}><Bars series={series} /></div></Card>
-      <Card title="Stock Allocation by Branch (demo split 50 / 30 / 20)" color={G.blue}><TblWrap compact heads={["Product", "Total Stock", ...branches.map(b => b.name), "Min"]} rows={ctx.inventory.slice(0, 40).map(p => [<span style={{ fontSize: 11, fontWeight: 600 }}>{p.pname}</span>, <b style={{ fontSize: 11 }}>{p.stock}</b>, ...[0.5, 0.3, 0.2].slice(0, branches.length).map((f, i) => <span key={i} style={{ fontSize: 11, color: Math.round(p.stock * f) <= Math.ceil(p.minStock * f) ? G.red : G.ink }}>{Math.round(p.stock * f)}</span>), <span style={{ fontSize: 10, color: G.muted }}>{p.minStock}</span>])} /></Card>
+      {!CONFIG.tenant && <Card title="Stock Allocation by Branch (demo split 50 / 30 / 20)" color={G.blue}><TblWrap compact heads={["Product", "Total Stock", ...branches.map(b => b.name), "Min"]} rows={ctx.inventory.slice(0, 40).map(p => [<span style={{ fontSize: 11, fontWeight: 600 }}>{p.pname}</span>, <b style={{ fontSize: 11 }}>{p.stock}</b>, ...[0.5, 0.3, 0.2].slice(0, branches.length).map((f, i) => <span key={i} style={{ fontSize: 11, color: Math.round(p.stock * f) <= Math.ceil(p.minStock * f) ? G.red : G.ink }}>{Math.round(p.stock * f)}</span>), <span style={{ fontSize: 10, color: G.muted }}>{p.minStock}</span>])} /></Card>}
     </div>
   );
 };

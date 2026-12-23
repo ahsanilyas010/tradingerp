@@ -164,8 +164,14 @@ export function stockSummary(db) {
   const live = new Set(db.invoices.filter(i => i.status !== VOID).map(i => i.id));
   db.invoice_items.forEach(i => { if (i.product_id && live.has(i.invoice_id)) at(i.product_id).sold += num(i.qty); });
   Object.values(moved).forEach(m => { m.in = roundQty(m.in); m.sold = roundQty(m.sold); });
-  const look = purchaseLookup(db);
+  const look = purchaseLookup(db), on_order = {}, waiting = new Map(db.vendors_purchases.filter(p => p.status === "Ordered").map(p => [p.id, { ...p.received }]));
+  db.purchase_items.forEach(i => {
+    const got = waiting.get(i.purchase_id); if (!got || !i.product_id) return;
+    const here = Math.min(num(i.qty), got[i.product_id] || 0); got[i.product_id] = (got[i.product_id] || 0) - here;
+    on_order[i.product_id] = roundQty((on_order[i.product_id] || 0) + num(i.qty) - here);
+  });
   return {
+    on_order,
     on_hand: sum(db.products.filter(isStocked), p => num(p.current_stock) * costOf(p)),
     in_transit: sum(db.vendors_purchases, p => purchaseFigures(p, look).in_transit),
     in_production: sum((db.production_orders || []).filter(m => m.status === "In Progress" || m.status === "QC"), m => m.material_value),
@@ -181,8 +187,10 @@ export function profitFigures({ invoices, purchases, expenses }) {
 }
 
 // The journal behind the ledger. It uses the same figures as the profit report, so the two always agree.
-export function buildJournal({ invoices, purchases, payments, expenses, partyName = id => id }) {
+export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], partyName = id => id }) {
   const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
+  customers.forEach(c => post("", c.id, `Opening balance of ${c.name}`, "Accounts Receivable", "Opening Balances", c.openBal));
+  vendors.forEach(v => post("", v.id, `Opening balance of ${v.name}`, "Opening Balances", "Accounts Payable", v.openBal));
   invoices.filter(i => i.status !== VOID).forEach(i => {
     post(i.date, i.id, `Sale to ${i.custName}`, "Accounts Receivable", "Sales Revenue", i.total);
     post(i.date, i.id, `Cost of goods sold to ${i.custName}`, "Cost of Goods Sold", "Inventory", i.cogs);
@@ -210,5 +218,6 @@ export function balanceSheet({ tb, stock, opening }) {
   const inventory = num(stock.on_hand) + num(stock.in_transit) + num(stock.in_production);
   const profit = -get("Sales Revenue") - get("Cost of Goods Sold") - get("Direct Costs") - sum(tb.filter(r => r.acc.startsWith("Expense")), r => r.bal);
   const adjustments = inventory - get("Inventory");
-  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, adjustments, profit, liabilitiesAndEquity: ap + opening + adjustments + profit };
+  const brought = -get("Opening Balances");
+  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, brought, adjustments, profit, liabilitiesAndEquity: ap + opening + brought + adjustments + profit };
 }

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
-import { CONFIG, fmt } from "../lib/config.js";
+import { CONFIG, fmt, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { celebrate } from "../ui/motion.jsx";
 import { Quote, PackageCheck, ShieldAlert, Tags } from "lucide-react";
@@ -22,12 +22,12 @@ const docHtml = (title, d, extra = "") => `<p><b>${d.cust_name}</b> · Date ${d.
 
 const QuotesPage = ({ ctx }) => {
   const [rows, reload] = useTable("quotes", [ctx.dataVersion]); const [q, setQ] = useState(""); const [add, setAdd] = useState(false); const [view, setView] = useState(null);
-  const [f, setF] = useState({ cust_id: "", date: todayStr(), valid_until: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), notes: "" }); const [items, setItems] = useState([{ product_id: "", product_name: "", qty: 10, rate: 0 }]);
+  const [f, setF] = useState({ cust_id: "", date: todayStr(), valid_until: dayStr(Date.now() + 14 * 864e5), notes: "" }); const [items, setItems] = useState([{ product_id: "", product_name: "", qty: 10, rate: 0 }]);
   const fil = rows.filter(r => !q || `${r.id} ${r.cust_name}`.toLowerCase().includes(q.toLowerCase()));
   const total = items.reduce((s, i) => s + (+i.qty || 0) * (+i.rate || 0), 0);
   const save = async () => { if (!f.cust_id || items.some(i => !i.product_id)) return ctx.notify("Select buyer and products", "err"); const c = ctx.custMap[f.cust_id]; await sbPost("upsert", { table: "quotes", prefix: "QT", label: "Quotation", row: { ...f, cust_name: c?.name, items: items.map(i => ({ ...i, qty: +i.qty, rate: +i.rate })), total, status: "Draft" } }); ctx.notify("✅ Quotation saved"); setAdd(false); setItems([{ product_id: "", product_name: "", qty: 10, rate: 0 }]); reload(); };
   const setStatus = async (r, status) => { await sbPost("upsert", { table: "quotes", label: "Quotation", row: { ...r, status } }); reload(); if (view) setView({ ...r, status }); };
-  const convert = async r => { await sbPost("upsert", { table: "sales_orders", prefix: "SO", label: "Sales order", row: { date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Confirmed", items: r.items, delivery_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10), godown: "Godown A (Jodia)", quote_id: r.id } }); await setStatus(r, "Accepted"); ctx.notify(`✅ ${r.id} converted to sales order`); setView(null); ctx.setTab("sales-orders"); };
+  const convert = async r => { await sbPost("upsert", { table: "sales_orders", prefix: "SO", label: "Sales order", row: { date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Confirmed", items: r.items, delivery_date: dayStr(Date.now() + 3 * 864e5), godown: "Godown A (Jodia)", quote_id: r.id } }); await setStatus(r, "Accepted"); ctx.notify(`✅ ${r.id} converted to sales order`); setView(null); ctx.setTab("sales-orders"); };
   const byS = s => rows.filter(r => r.status === s);
   return (
     <div>
@@ -42,13 +42,17 @@ const QuotesPage = ({ ctx }) => {
 
 const SalesOrdersPage = ({ ctx }) => {
   const [rows, reload] = useTable("sales_orders", [ctx.dataVersion]); const [q, setQ] = useState(""); const [st, setSt] = useState("All"); const [add, setAdd] = useState(false); const [view, setView] = useState(null);
-  const [f, setF] = useState({ cust_id: "", date: todayStr(), delivery_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10), godown: "Godown A (Jodia)" }); const [items, setItems] = useState([{ product_id: "", product_name: "", qty: 10, rate: 0 }]);
+  const [f, setF] = useState({ cust_id: "", date: todayStr(), delivery_date: dayStr(Date.now() + 3 * 864e5), godown: "Godown A (Jodia)" }); const [items, setItems] = useState([{ product_id: "", product_name: "", qty: 10, rate: 0 }]);
   const fil = rows.filter(r => (st === "All" || r.status === st) && (!q || `${r.id} ${r.cust_name}`.toLowerCase().includes(q.toLowerCase())));
   const total = items.reduce((s, i) => s + (+i.qty || 0) * (+i.rate || 0), 0);
   const creditOk = cid => { const c = ctx.custMap[cid]; const bal = ctx.ar.find(r => r.custId === cid)?.balance || 0; return !c?.credit_limit || bal + total <= c.credit_limit; };
   const save = async () => { if (!f.cust_id || items.some(i => !i.product_id)) return ctx.notify("Select buyer and products", "err"); if (!creditOk(f.cust_id)) { if (!confirm("This order exceeds the buyer's credit limit. Create anyway (requires approval)?")) return; } const c = ctx.custMap[f.cust_id]; await sbPost("upsert", { table: "sales_orders", prefix: "SO", label: "Sales order", row: { ...f, cust_name: c?.name, items: items.map(i => ({ ...i, qty: +i.qty, rate: +i.rate })), total, status: "Confirmed" } }); ctx.notify("✅ Sales order created"); setAdd(false); reload(); };
   const advance = async r => {
     const next = SO_FLOW[r.status]; if (!next) return;
+    if (next === "Dispatched") {
+      const short = r.items.filter(i => (ctx.prodMap[i.product_id]?.currentStock || 0) < i.qty);
+      if (short.length && !confirm(`Not enough stock of ${short.map(i => i.product_name).join(", ")}. Dispatch anyway?`)) return;
+    }
     if (next === "Invoiced") {
       const id = `INV-${String(Math.max(1000, ...ctx.invoices.map(i => parseInt((i.id.match(/INV-(\d+)/) || [])[1] || 0))) + 1).padStart(4, "0")}`;
       await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: `From ${r.id}`, moves_stock: false /* left stock at dispatch */, items: r.items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.rate, total: i.qty * i.rate, notes: "" })) } });
