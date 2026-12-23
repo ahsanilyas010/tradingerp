@@ -1,5 +1,6 @@
 {
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
+  "git": { "deploymentEnabled": { "claude/*": false } },
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
 }
