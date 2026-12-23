@@ -1,0 +1,50 @@
+// Each client's own order steps: work happens once, whatever they change. Run with "npm run test:rules".
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { cleanFlows, cleanSteps, isDone, nextStep, stepName, stepsOf, taken } from "./flows.js";
+import { cleanSettings } from "./settings.js";
+import { setConfig } from "./config.js";
+import { getDb, initDb, sbPost } from "../data/mockApi.js";
+
+const use = flows => setConfig({ vertical: "wholesale", settings: { flows } });
+const S = (...ids) => ids.map(id => (Array.isArray(id) ? { id: id[0], name: id[1] } : { id }));
+beforeEach(() => use(undefined));
+/** Takes an order to the end and says which work was done. */
+function walk(flow, row) { const did = [], names = []; for (let s; (s = nextStep(flow, row)); ) { if (s.does) did.push(s.does); names.push(s.name); row = { ...row, ...taken(flow, row, s) }; assert.ok(names.length < 20); } return { did, names, row }; }
+
+test("the usual steps", () => {
+  assert.deepEqual(walk("sales_order", { status: "Confirmed" }).names, ["Picking", "Dispatched", "Delivered", "Invoiced"]);
+  assert.deepEqual(walk("sales_order", { status: "Delivered" }).did, ["invoice"]);
+});
+test("a client renames, adds, removes and moves steps", () => {
+  use({ sales_order: S("Confirmed", ["x1", "Approved by manager"], ["Invoiced", "Billed"], ["Dispatched", "On the truck"]) });
+  assert.deepEqual(walk("sales_order", { status: "Confirmed" }).names, ["Approved by manager", "Billed", "On the truck"]); assert.equal(stepName("sales_order", "Dispatched"), "On the truck");
+});
+test("orders on their way when the steps change get every piece of work exactly once", () => {
+  const orders = ["Confirmed", "Picking", "Dispatched", "Delivered", "Invoiced"].map(status => ({ status, before: ["stock_out", "invoice"].filter(d => isDone("sales_order", { status }, d)) }));
+  for (const flow of [S("Confirmed", "Invoiced", "Dispatched"), S("Confirmed", "Dispatched", "Invoiced", ["z", "Archived"]), S("Confirmed", ["a", "Check"], "Picking", "Invoiced", "Dispatched", "Delivered")]) {
+    use({ sales_order: flow });
+    for (const o of orders) { const { did, row } = walk("sales_order", { status: o.status }); assert.deepEqual([...o.before, ...did].sort(), ["invoice", "stock_out"], `${o.status} → ${JSON.stringify(flow)}`); assert.equal(nextStep("sales_order", row), null); }
+  }
+});
+test("an order whose step was removed goes on", () => {
+  use({ sales_order: S("Confirmed", ["q", "Quality"], "Dispatched", "Invoiced") }); let row = { status: "Confirmed" }; row = { ...row, ...taken("sales_order", row, nextStep("sales_order", row)) };
+  use(undefined); assert.equal(nextStep("sales_order", row).id, "Confirmed" === row.status ? "Picking" : "Confirmed"); assert.deepEqual(walk("sales_order", row).did, ["stock_out", "invoice"]);
+});
+test("steps that make no sense are refused", () => {
+  assert.equal(cleanSteps("sales_order", S("Confirmed", "Dispatched")), null, "no invoice"); assert.equal(cleanSteps("sales_order", S("Dispatched", "Confirmed", "Invoiced")), null, "another start");
+  assert.equal(cleanSteps("sales_order", S("Confirmed", "Dispatched", ["y", "dispatched"], "Invoiced")), null, "same name"); assert.equal(cleanSteps("production", S("Planned", "Completed", "In Progress")), null, "finished before started");
+  assert.equal(cleanSteps("sales_order", S("Confirmed", "Dispatched", ["y", "Picking"], "Invoiced")), null, "the name of a removed step");
+  assert.equal(cleanSteps("sales_order", S("Confirmed", "Picking", "Dispatched", "Delivered", "Invoiced")), undefined, "the usual ones"); assert.equal(cleanFlows({ production: S("Planned") }, "wholesale"), undefined);
+  assert.deepEqual(cleanSettings({ flows: { sales_order: S("Confirmed", "Dispatched", "Invoiced") } }, "wholesale").flows, { sales_order: S("Confirmed", "Dispatched", "Invoiced") });
+});
+test("production moves stock once with a client's own steps", async () => {
+  initDb("manufacturing"); const db = getDb(); setConfig({ vertical: "manufacturing", settings: { flows: { production: S("Planned", ["c", "Cutting"], ["In Progress", "Stitching"], ["Completed", "In store"], ["p", "Packed"]) } } });
+  db.products = [{ id: "W", name: "Shirt", type: "finished", cost_price: 0, current_stock: 0 }, { id: "R", name: "Cloth", type: "raw", category: "Raw Material", trade_price: 5, current_stock: 100 }];
+  db.boms = [{ id: "B", product_id: "W", components: [{ product_id: "R", qty: 2 }] }]; db.production_orders = [{ id: "MO", bom_id: "B", product_id: "W", product_name: "Shirt", qty: 10, status: "Planned" }];
+  const mo = () => db.production_orders[0], step = async () => { const s = nextStep("production", mo()); if (s.does === "materials") await sbPost("issue_materials", { id: "MO" }); else if (s.does === "finish") await sbPost("complete_production", { id: "MO", scrap: 1 }); else await sbPost("upsert", { table: "production_orders", row: { id: "MO", ...taken("production", mo(), s) } }); };
+  await step(); assert.equal(db.products[1].current_stock, 100); await assert.rejects(sbPost("complete_production", { id: "MO" }), /not started/);
+  await step(); assert.equal(db.products[1].current_stock, 80); assert.equal((await sbPost("stock_summary")).in_production, 100); await assert.rejects(sbPost("issue_materials", { id: "MO" }), /already started/);
+  await step(); await step(); assert.deepEqual([mo().status, db.products[0].current_stock, db.products[1].current_stock, nextStep("production", mo())], ["p", 9, 80, null]); await assert.rejects(sbPost("complete_production", { id: "MO" }), /already completed/);
+  assert.equal((await sbPost("stock_summary")).in_production, 0); assert.equal(stepsOf("production").length, 5);
+});

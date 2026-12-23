@@ -1,10 +1,12 @@
 // The rules for stock and its cost: what every purchase, sale and production run does to them.
 //
-// Cost is a weighted average per product. Every purchase and invoice remembers exactly what it moved (`stock_in`,
+// Every purchase and invoice remembers exactly what it moved (`stock_in`,
 // `stock_out`), so saving it again, editing, voiding, restoring or deleting it moves only the difference, never twice.
 // Documents saved before these rules existed have no `moves_stock` flag, and they are never applied to stock later.
 // Screens that already move stock themselves (point of sale, order dispatch, consignments) save with moves_stock: false.
 
+import { CONFIG } from "../lib/config.js";
+import { isDone, nextStep, stepsOf, taken } from "../lib/flows.js";
 import { BANK_PURPOSES, SALES_TAX, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
 
 const num = x => Number(x) || 0;
@@ -25,16 +27,66 @@ const lookup = (db, items, key) => { const byId = new Map(db.products.map(p => [
 export const invoiceLookup = db => lookup(db, db.invoice_items, "invoice_id");
 export const purchaseLookup = db => lookup(db, db.purchase_items, "purchase_id");
 
-// Moves stock. With a unit cost, the average cost follows, so the stock value changes by exactly qty × unit cost.
-// Without one, goods come and go at the current average.
-export function moveStock(p, qty, unitCost) {
-  const before = num(p.current_stock), after = roundQty(before + num(qty)), cost = costOf(p), at = num(unitCost);
-  if (at > 0) {
+// ── How stock is valued ── each client chooses this under Company Settings:
+//  average   every unit costs the average of what was paid;
+//  fifo      the goods bought first leave first, each at the price paid for it (`layers`, oldest first);
+//  standard  every unit costs what the client entered as its cost. Paying more or less is a direct cost of that purchase.
+// Sales, returns and production runs remember the cost they used, so changing the method never changes past figures: it
+// only decides how goods come and go from then on. With every method, stock value = current_stock × costOf.
+export const COSTING = ["average", "fifo", "standard"];
+export const costing = () => (COSTING.includes(CONFIG.settings?.costing) ? CONFIG.settings.costing : "average");
+
+// What is in stock, by purchase. After a stock count, a new cost price or a change of method, it starts from what is there.
+function layersOf(p) {
+  const have = num(p.current_stock), cost = costOf(p); if (have <= 0) return [];
+  const kept = (p.layers || []).map(l => ({ ...l })), qty = roundQty(sum(kept, l => l.qty)), value = sum(kept, l => l.qty * l.cost);
+  if (!kept.length || Math.abs(value / qty - cost) > Math.max(1e-4, cost * 1e-6)) return [{ qty: have, cost }];
+  if (qty < have) kept.unshift({ qty: roundQty(have - qty), cost }); else if (qty > have) take(kept, qty - have);
+  return kept;
+}
+// Takes goods out of `layers`, oldest first, and returns what they cost together.
+function take(layers, qty) {
+  let left = roundQty(qty), value = 0;
+  while (left > 0 && layers.length) { const l = layers[0], n = Math.min(left, l.qty); value += n * l.cost; left = roundQty(left - n); l.qty = roundQty(l.qty - n); if (l.qty <= 0) layers.shift(); }
+  return { value, left };
+}
+/** What one unit costs when `qty` of a product leaves now. */
+export function costOut(p, qty) {
+  if (costing() !== "fifo" || !(num(qty) > 0)) return costOf(p);
+  const layers = layersOf(p), { value, left } = take(layers, qty);
+  return roundCost((value + left * costOf(p)) / num(qty));
+}
+
+// Moves stock. With a unit cost, the stock value changes by exactly qty × unit cost (except with standard costs).
+// Without one, goods come at the current cost and go at costOut. `back` puts goods from a sale in front: they left first.
+export function moveStock(p, qty, unitCost, { back = false } = {}) {
+  const how = costing(), before = num(p.current_stock), after = roundQty(before + num(qty)), cost = costOf(p), at = num(unitCost);
+  if (how !== "fifo") delete p.layers;
+  if (how === "standard") { if (at > 0 && !cost) setCost(p, at); }
+  else if (how === "fifo") {
+    const layers = layersOf(p), value = sum(layers, l => l.qty * l.cost);
+    if (qty > 0) { const l = { qty: before < 0 ? Math.max(0, after) : num(qty), cost: at > 0 ? at : cost }; if (l.qty > 0) { if (back) layers.unshift(l); else layers.push(l); } }
+    else if (qty < 0) {
+      const same = at > 0 && !back ? layers.findLastIndex(l => Math.abs(l.cost - at) < 1e-6 && l.qty >= -qty) : -1;
+      if (same >= 0) { layers[same].qty = roundQty(layers[same].qty + num(qty)); if (layers[same].qty <= 0) layers.splice(same, 1); }
+      else {
+        take(layers, -qty);
+        // It left at another cost than the oldest goods have (a corrected document): the rest carries the difference.
+        const rest = sum(layers, l => l.qty * l.cost), want = value + qty * at;
+        if (at > 0 && rest > 0 && want > 0) layers.forEach(l => { l.cost = roundCost(l.cost * want / rest); });
+      }
+    }
+    p.current_stock = after;
+    if (after > 0 && layers.length) setCost(p, sum(layers, l => l.qty * l.cost) / sum(layers, l => l.qty)); else if (at > 0 && !cost) setCost(p, at);
+    p.layers = layers; return;
+  } else if (at > 0) {
     if (qty > 0 && (before <= 0 || !cost)) setCost(p, at);
     else if (after > 0) { const value = before * cost + qty * at; if (value > 0) setCost(p, value / after); }
   }
   p.current_stock = after;
 }
+// Goods bought at another price than their standard cost: what was paid more (or less).
+const priceGap = (p, qty, unitCost) => (costing() === "standard" && costOf(p) > 0 && num(unitCost) > 0 ? num(qty) * (num(unitCost) - costOf(p)) : 0);
 
 // ── Purchases ──
 const purchaseLines = (db, id) => db.purchase_items.filter(i => i.purchase_id === id);
@@ -61,9 +113,12 @@ export function syncPurchase(db, pur) {
   const had = pur.stock_in || [];
   if (same(want, had)) return;
   had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
-  want.forEach(e => moveStock(productIn(db, e.pid), e.qty, e.cost));
-  pur.stock_in = want;
+  let gap = 0;
+  want.forEach(e => { const p = productIn(db, e.pid); gap += priceGap(p, e.qty, e.cost); moveStock(p, e.qty, e.cost); });
+  pur.stock_in = want; setGap(pur, "bought", gap);
 }
+// Kept apart for goods received with the purchase and goods that arrived later by consignment.
+function setGap(pur, how, gap) { const g = { ...pur.price_gap, [how]: roundCost(gap) }; if (g.bought || g.arrived) pur.price_gap = g; else delete pur.price_gap; }
 export function undoPurchase(db, pur) {
   (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
   pur.stock_in = [];
@@ -81,6 +136,7 @@ export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
     const lines = perProduct(id => productIn(db, id), purchaseLines(db, pur.id)), line = lines.find(e => e.pid === pid); if (!line) continue;
     const got = num(pur.received?.[pid]), take = Math.min(left, line.qty - got); if (!(take > 0)) continue;
     pur.received = { ...pur.received, [pid]: roundQty(got + take) };
+    setGap(pur, "arrived", num(pur.price_gap?.arrived) + priceGap(p, take, line.value / line.qty));
     value += take * line.value / line.qty; left = roundQty(left - take);
     if (lines.every(e => num(pur.received[e.pid]) >= e.qty)) pur.status = "Received";
   }
@@ -95,6 +151,7 @@ export function purchaseFigures(pur, look) {
   let goods = sum(lines, e => e.value);
   if (Math.abs(total - goods) <= items.length) goods = lines.length ? total : 0; // rupee rounding
   const waiting = pur.status === "Ordered" ? sum(lines, e => e.value * Math.max(0, 1 - num(pur.received?.[e.pid]) / e.qty)) : 0;
+  goods -= num(pur.price_gap?.bought) + num(pur.price_gap?.arrived);   // with standard costs
   return { goods_value: goods, other_value: total - goods, in_transit: waiting };
 }
 
@@ -102,10 +159,12 @@ export function purchaseFigures(pur, look) {
 const invoiceLines = (db, id) => db.invoice_items.filter(i => i.invoice_id === id);
 
 // Fixes the cost of each line at the time of sale. When the lines are replaced by an edit, a product keeps its cost.
+// A screen that took the goods out itself says what they cost then (`unit_cost`).
 export function costInvoiceLines(db, items, previous = []) {
+  const sold = id => sum(items.filter(i => i.product_id === id), i => i.qty);
   items.forEach(i => {
     const p = productIn(db, i.product_id); if (!p) return;
-    const cost = num(previous.find(o => o.product_id === i.product_id)?.unit_cost) || costOf(p);
+    const cost = num(previous.find(o => o.product_id === i.product_id)?.unit_cost) || num(i.unit_cost) || costOut(p, sold(p.id));
     if (cost > 0) i.unit_cost = cost; else delete i.unit_cost;
   });
 }
@@ -115,12 +174,12 @@ export function syncInvoice(db, inv) {
   const want = perProduct(id => productIn(db, id), lines).map(e => ({ pid: e.pid, qty: e.qty, cost: num(lines.find(l => l.product_id === e.pid)?.unit_cost) }));
   const had = inv.stock_out || [];
   if (same(want, had)) return;
-  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost); });
+  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost, { back: true }); });
   want.forEach(e => moveStock(productIn(db, e.pid), -e.qty, e.cost));
   inv.stock_out = want;
 }
 export function undoInvoice(db, inv) {
-  (inv.stock_out || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost); });
+  (inv.stock_out || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost, { back: true }); });
   inv.stock_out = [];
 }
 
@@ -140,16 +199,18 @@ export function invoiceFigures(inv, look) {
 // Materials leave stock in exact quantities, and their cost moves to the finished goods. Labour and overhead are recorded
 // as expenses, so they stay out of the stock value; otherwise they would be counted twice.
 export function issueMaterials(db, mo) {
-  if (mo.status !== "Planned") throw new Error(`${mo.id} was already started`);
+  if (isDone("production", mo, "materials")) throw new Error(`${mo.id} was already started`);
   const bom = db.boms.find(b => b.id === mo.bom_id); let value = 0;
   (bom?.components || []).forEach(c => {
     const p = productIn(db, c.product_id); if (!p) return;
-    const qty = roundQty(num(c.qty) * num(mo.qty)); value += qty * costOf(p); moveStock(p, -qty);
+    const qty = roundQty(num(c.qty) * num(mo.qty)); value += qty * costOut(p, qty); moveStock(p, -qty);
   });
-  mo.status = "In Progress"; mo.material_value = roundCost(value);
+  Object.assign(mo, taken("production", mo, stepsOf("production").find(s => s.does === "materials")), { material_value: roundCost(value) });
 }
 export function completeProduction(db, mo, scrap) {
-  if (mo.status !== "QC") throw new Error(`${mo.id} is not waiting for quality check`);
+  if (isDone("production", mo, "finish")) throw new Error(`${mo.id} was already completed`);
+  if (!isDone("production", mo, "materials")) throw new Error(`${mo.id} has not started yet`);
+  const step = nextStep("production", mo); if (step?.does !== "finish") throw new Error(`${mo.id} has to go through ${step?.name} first`);
   const bad = num(scrap), good = roundQty(num(mo.qty) - bad);
   if (bad < 0 || good < 0) throw new Error("Scrap must be between 0 and the planned quantity");
   const p = productIn(db, mo.product_id); if (!p) throw new Error(`${mo.product_name} no longer exists in Products`);
@@ -157,7 +218,7 @@ export function completeProduction(db, mo, scrap) {
   const bom = db.boms.find(b => b.id === mo.bom_id);
   const value = mo.material_value ?? sum(bom?.components || [], c => num(c.qty) * num(mo.qty) * costOf(productIn(db, c.product_id)));
   if (good > 0) moveStock(p, good, value / good);
-  mo.status = "Completed"; mo.produced = good; mo.scrap = bad;
+  Object.assign(mo, taken("production", mo, stepsOf("production").find(s => s.does === "finish")), { produced: good, scrap: bad });
 }
 
 // ── Totals ──
@@ -177,7 +238,7 @@ export function stockSummary(db) {
     on_order,
     on_hand: sum(db.products.filter(isStocked), p => num(p.current_stock) * costOf(p)),
     in_transit: sum(db.vendors_purchases, p => purchaseFigures(p, look).in_transit),
-    in_production: sum((db.production_orders || []).filter(m => m.status === "In Progress" || m.status === "QC"), m => m.material_value),
+    in_production: sum((db.production_orders || []).filter(m => isDone("production", m, "materials") && !isDone("production", m, "finish")), m => m.material_value),
     moved,
   };
 }

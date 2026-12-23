@@ -1,5 +1,5 @@
 // My settings: personal, saved to the person's login, and never able to change more than their own preferences.
-import { test, expect, newEmail, signIn, signOut, createAccount, apiAs, sql, PASSWORD } from "./helpers.js";
+import { test, expect, expectSaved, newEmail, signIn, signOut, createAccount, apiAs, sql, PASSWORD } from "./helpers.js";
 
 const link = (page, name) => page.getByRole("link", { name, exact: true });
 
@@ -72,4 +72,17 @@ test("given a client's own lists and invoice prefix, they are kept with the work
   await expect(page.getByRole("dialog").locator("option", { hasText: "Salaries" })).toHaveCount(0);
   await page.goto("/app/settings");
   await expect(page.getByText("AB-27-1000")).toBeVisible();
+});
+
+test("given a manufacturer's own steps and stock costing, production follows them and they are kept", async ({ page }) => {
+  const email = newEmail("steps"), a = await createAccount({ email, company: "Own Steps Co" });
+  await signIn(page, email); await expectSaved(page); await page.goto("/app/settings");
+  await page.getByText("First in, first out (FIFO)").click();
+  await page.getByLabel("Name of step 2").fill("Stitching"); await page.getByRole("button", { name: "Remove QC" }).click();
+  await page.getByRole("button", { name: "+ Add step" }).click(); await page.getByRole("button", { name: "Save Settings" }).first().click(); await expect(page.getByText(/Check the steps/)).toBeVisible();
+  await page.getByLabel("Name of step 4").fill("Packed"); await page.getByRole("button", { name: "Save Settings" }).first().click();
+  await expect.poll(async () => { const s = (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot.config.settings; return [s.costing, s.flows?.production?.map(x => x.name || x.id)]; }).toEqual(["fifo", ["Planned", "Stitching", "Completed", "Packed"]]);
+  await page.reload(); await expect(page.getByLabel("First in, first out (FIFO)")).toBeChecked(); await expect(page.getByLabel("Name of step 2")).toHaveValue("Stitching");
+  await page.goto("/app/production"); for (const s of ["Planned", "Stitching", "Completed", "Packed"]) await expect(page.getByRole("button", { name: s, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "QC", exact: true })).toHaveCount(0);
 });

@@ -3,7 +3,7 @@
 // State lives in memory for the session and resets on reload.
 import { buildSeed } from "./seed.js";
 import { PROFILES } from "./profiles.js";
-import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
+import { completeProduction, costInvoiceLines, costOut, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
@@ -159,9 +159,9 @@ function perform(action, params) {
     // Counts and corrections, and screens that move stock themselves. `ordered: true` means goods bought earlier have arrived.
     case "adjust_stock": {
       const p = byId("products", params.pid); if (!p) throw new Error("Product not found");
-      const delta = Number(params.delta);
-      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost);
-      log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock };
+      const delta = Number(params.delta), unit_cost = delta < 0 ? costOut(p, -delta) : undefined;
+      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost, { back: !!params.back });
+      log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock, unit_cost };
     }
     case "stock_summary": out = stockSummary(db); break;
     case "issue_materials": { const mo = byId("production_orders", params.id); if (!mo) throw new Error("Production order not found"); issueMaterials(db, mo); log("Materials issued", mo.id); out = mo; break; }

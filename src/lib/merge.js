@@ -132,6 +132,7 @@ export function rebase(action, params, was, names, { group = false } = {}) {
     const lines = f === "items" && Array.isArray(v), eq = lines ? linesEq : same;
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
+    if (f === "did") { keep[f] = [...new Set([...(now[f] || []), ...(v || [])])]; continue; }   // steps done (lib/flows.js)
     if (COUNTERS[t.table]?.includes(f)) {
       keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0);
       if (t.table === "loyalty" && keep[f] < 0) throw new AlreadyChanged(`A colleague used points of ${label(now, id)} at the same time, and only ${now[f]} are left. What you did there was not saved.`);

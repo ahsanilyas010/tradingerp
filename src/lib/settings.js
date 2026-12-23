@@ -3,11 +3,13 @@
 // Only what differs from the edition's own list is stored (CONFIG.settings, saved with the workspace), so a client who
 // never touched a list also gets later improvements to it. Records keep the wording they were saved with.
 //
+// How stock is valued is in data/stockRules.js, and the steps an order goes through in flows.js.
 // Taxes and import charges are the client's own too (lib/taxes.js). Without `taxes` they have not set them up yet.
 import { PROFILES } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
 import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
 import { isCurrency } from "./currency.js";
+import { cleanFlows } from "./flows.js";
 import { cleanTaxes } from "./taxes.js";
 
 const only = (edition, items) => key => (key === edition ? items : null);
@@ -64,6 +66,8 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
   if (taxes) Object.assign(out, { taxes, salesPricesIncludeTax: !!s.salesPricesIncludeTax, purchasePricesIncludeTax: !!s.purchasePricesIncludeTax });
   if (charges && edition === "importer" && JSON.stringify(charges) !== JSON.stringify(IMPORT_CHARGES)) out.importCharges = charges;
   for (const name of Object.keys(TAX_NUMBERS)) { const label = String(s?.[name] || "").trim().slice(0, 40); if (label && label !== TAX_NUMBERS[name]) out[name] = label; }
+  if (["fifo", "standard"].includes(s?.costing)) out.costing = s.costing;
+  const flows = cleanFlows(s?.flows, edition); if (flows) out.flows = flows;
   if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
   return out;
 }
