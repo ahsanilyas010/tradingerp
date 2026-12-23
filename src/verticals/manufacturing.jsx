@@ -3,6 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
+import { withTaxes } from "../data/taxDocs.js";
 import { roundQty } from "../data/stockRules.js";
 import { fmt, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
@@ -79,7 +80,7 @@ const RawMaterialsPage = ({ ctx }) => {
   const [vendor, setVendor] = useState(null);
   const short = rows.filter(r => r.avail < r.minStock);
   const askVendor = () => { if (!short.length) return ctx.notify("Nothing to reorder", "err"); if (!ctx.vendors.length) return ctx.notify("Add the supplier under Vendors first", "err"); setVendor(""); };
-  const po = async () => { const v = ctx.vendMap[vendor]; if (!v) return ctx.notify("Select the supplier", "err"); setVendor(null); const items = short.map(r => ({ product_id: r.pid, product_name: r.pname, qty: Math.max(r.minStock * 2, -r.avail + r.minStock), rate: r.cost, total: 0, notes: "" })); items.forEach(i => i.total = i.qty * i.rate); await sbPost("upsert_purchase", { purchase: { id: `PO-${Date.now()}`, date: todayStr(), vendor_id: v.id, total: items.reduce((s, i) => s + i.total, 0), notes: "Auto-generated from MRP shortage", status: "Ordered", items } }); ctx.notify(`🛒 Purchase order raised for ${short.length} materials`); ctx.loadData(true); };
+  const po = async () => { const v = ctx.vendMap[vendor]; if (!v) return ctx.notify("Select the supplier", "err"); setVendor(null); const items = short.map(r => ({ product_id: r.pid, product_name: r.pname, qty: Math.max(r.minStock * 2, -r.avail + r.minStock), rate: r.cost, total: 0, notes: "" })); items.forEach(i => i.total = i.qty * i.rate); await sbPost("upsert_purchase", { purchase: { id: `PO-${Date.now()}`, date: todayStr(), vendor_id: v.id, notes: "Auto-generated from MRP shortage", status: "Ordered", ...withTaxes("purchases", items) } }); ctx.notify(`🛒 Purchase order raised for ${short.length} materials`); ctx.loadData(true); };
   return (
     <div>
       <Toolbar><div style={{ flex: 1 }} /><Btn sm v="success" onClick={askVendor}>🛒 Raise PO for shortages</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("raw_materials.csv", rows, [["pid", "ID"], ["pname", "Material"], ["stock", "Stock"], ["req", "Required (planned)"], ["avail", "Available"], ["minStock", "Min"]])}>⬇ Export</Btn></Toolbar>

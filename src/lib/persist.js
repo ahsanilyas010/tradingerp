@@ -7,9 +7,10 @@
 // workspace, so when nothing else was saved we take them in, carry on, and report "merged" for the screens to refresh.
 import { exportDb, getDb, loadDb, onDbChange } from "../data/mockApi.js";
 import { CONFIG, onConfigChange } from "./config.js";
+import { settingsTable } from "./settings.js";
 import { applyEntry, numberTaken, onlyEntriesSince } from "../quick/entries.js";
 
-export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
+export const makeSnapshot = () => ({ v: 1, db: { ...exportDb(), tax_settings: settingsTable(CONFIG.settings) }, company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
 export const PERMANENT = /not authorized|read-only|not open for writing|permission denied|row-level security/i;
 

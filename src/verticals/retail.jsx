@@ -8,9 +8,11 @@ import { esc, openPrintable } from "../lib/invoiceDoc.js";
 import { nextId } from "./exporter/common.jsx";
 import { celebrate } from "../ui/motion.jsx";
 import { Monitor, ShoppingBag, Clock, Building2 } from "lucide-react";
-import { listOf } from "../lib/settings.js";
+import { listOf, taxNumberLabel } from "../lib/settings.js";
+import { taxesOn, taxLabel } from "../lib/taxes.js";
+import { priceWithTax, withTaxes } from "../data/taxDocs.js";
 
-const receiptHtml = (sale, items, branch) => `<div style="max-width:320px;margin:0 auto;font-family:monospace;font-size:12px"><div style="text-align:center"><b>${esc(CONFIG.company.name)}</b><br/>${esc(branch?.name)}${CONFIG.company.phone ? `<br/>${esc(CONFIG.company.phone)}` : ""}${CONFIG.company.strn ? `<br/>STRN ${esc(CONFIG.company.strn)}` : ""}</div><hr/>Receipt: ${sale.id}<br/>Date: ${new Date(sale.date).toLocaleString()}<br/>Cashier: ${esc(sale.cashier)}<hr/>${items.map(i => `<div style="display:flex;justify-content:space-between"><span>${esc(i.product_name.slice(0, 22))} x${i.qty}</span><span>${i.total.toLocaleString()}</span></div>`).join("")}<hr/><div style="display:flex;justify-content:space-between"><span>Subtotal</span><span>${sale.subtotal.toLocaleString()}</span></div>${sale.discount ? `<div style="display:flex;justify-content:space-between"><span>Discount</span><span>-${sale.discount.toLocaleString()}</span></div>` : ""}<div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px"><span>TOTAL ${CONFIG.currency}</span><span>${sale.total.toLocaleString()}</span></div><div style="display:flex;justify-content:space-between"><span>Paid by</span><span>${sale.method}</span></div><hr/><div style="text-align:center">Thank you for shopping with us!<br/>Prices include ${CONFIG.taxRate}% sales tax</div></div>`;
+const receiptHtml = (sale, items, branch) => `<div style="max-width:320px;margin:0 auto;font-family:monospace;font-size:12px"><div style="text-align:center"><b>${esc(CONFIG.company.name)}</b><br/>${esc(branch?.name)}${CONFIG.company.phone ? `<br/>${esc(CONFIG.company.phone)}` : ""}${CONFIG.company.strn ? `<br/>${esc(taxNumberLabel("salesTaxNumberLabel"))} ${esc(CONFIG.company.strn)}` : ""}</div><hr/>Receipt: ${sale.id}<br/>Date: ${new Date(sale.date).toLocaleString()}<br/>Cashier: ${esc(sale.cashier)}<hr/>${items.map(i => `<div style="display:flex;justify-content:space-between"><span>${esc(i.product_name.slice(0, 22))} x${i.qty}</span><span>${i.total.toLocaleString()}</span></div>`).join("")}<hr/><div style="display:flex;justify-content:space-between"><span>Subtotal</span><span>${sale.subtotal.toLocaleString()}</span></div>${sale.discount ? `<div style="display:flex;justify-content:space-between"><span>Discount</span><span>-${sale.discount.toLocaleString()}</span></div>` : ""}<div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px"><span>TOTAL ${CONFIG.currency}</span><span>${sale.total.toLocaleString()}</span></div><div style="display:flex;justify-content:space-between"><span>Paid by</span><span>${sale.method}</span></div><hr/><div style="text-align:center">Thank you for shopping with us!${sale.taxes ? sale.taxes.map(t => `<br/>Includes ${esc(taxLabel(t))}: ${esc(fmt(t.amount))}`).join("") : `<br/>Prices include ${CONFIG.taxRate}% sales tax`}</div></div>`;
 
 const PosPage = ({ ctx }) => {
   const [branches] = useTable("branches", [ctx.dataVersion]);
@@ -18,7 +20,8 @@ const PosPage = ({ ctx }) => {
   const products = ctx.products.filter(p => p.currentStock > 0 || true);
   const cats = ["All", ...new Set(ctx.products.map(p => p.category))];
   const list = products.filter(p => (cat === "All" || p.category === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase())));
-  const price = p => roundMoney(p.tradePrice * (1 + CONFIG.taxRate / 100));
+  // The till always shows what the customer pays, tax included.
+  const price = p => (taxesOn() ? priceWithTax(p.id, p.tradePrice) : roundMoney(p.tradePrice * (1 + CONFIG.taxRate / 100)));
   const add = p => setCart(c => { const i = c.findIndex(x => x.id === p.id); if (i >= 0) { const n = [...c]; n[i] = { ...n[i], qty: n[i].qty + 1 }; return n; } return [...c, { id: p.id, name: p.name, price: price(p), qty: 1 }]; });
   const setQty = (id, d) => setCart(c => c.map(x => x.id === id ? { ...x, qty: Math.max(0, x.qty + d) } : x).filter(x => x.qty > 0));
   const sub = cart.reduce((s, x) => s + x.price * x.qty, 0); const total = Math.max(0, sub - (+disc || 0)); const change = method === "Cash" && tendered ? +tendered - total : 0;
@@ -31,12 +34,13 @@ const PosPage = ({ ctx }) => {
     try {
       const id = nextId(await sbPost("list", { table: "pos_sales" }), "R"); const date = `${todayStr()}T${new Date().toTimeString().slice(0, 8)}`; // the shop's own clock
       const items = cart.map(x => ({ sale_id: id, product_id: x.id, product_name: x.name, qty: x.qty, price: x.price, total: x.price * x.qty }));
-      const sale = { id, branch_id: branch, date, cashier: ctx.user.displayName, customer_id: cust || null, subtotal: sub, discount: +disc || 0, tax: 0, total, method, status: "Completed", items_count: cart.length };
+      const sums = withTaxes("sales", items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.price, notes: "" })), { included: true, discount: Math.min(sub, +disc || 0) });
+      const sale = { id, branch_id: branch, date, cashier: ctx.user.displayName, customer_id: cust || null, subtotal: sub, discount: +disc || 0, tax: sums.tax_total || 0, ...(sums.taxes ? { taxes: sums.taxes } : {}), total, method, status: "Completed", items_count: cart.length };
       await sbPost("upsert", { table: "pos_sales", label: "POS sale", row: sale });
       for (const it of items) { await sbPost("upsert", { table: "pos_sale_items", label: "POS item", row: { ...it, id: `${id}-${it.product_id}` } }); await sbPost("adjust_stock", { pid: it.product_id, delta: -it.qty }); }
       // Post to the finance core as a paid invoice so P&L, ledger and tax see it.
       const c = ctx.customers.find(x => x.id === cust);
-      await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", total, status: "Paid", pay_terms: method, created_by: ctx.user.email, moves_stock: false /* taken out above */, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, items: items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.price, total: i.total, notes: "" })) } });
+      await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", status: "Paid", pay_terms: method, created_by: ctx.user.email, moves_stock: false /* taken out above */, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, ...sums, total } });
       await sbPost("upsert_payment", { payment: { id: `PAY-${id}`, date: date.slice(0, 10), type: "Received", party_id: cust || "WALKIN", ref_id: id, amount: total, notes: `POS ${method}`, method } });
       if (cust) { const l = (await sbPost("list", { table: "loyalty" })).find(x => x.customer_id === cust); if (l) await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...l, points: l.points + Math.floor(total / 100), visits: l.visits + 1, last_visit: date.slice(0, 10) } }); }
       setReceipt({ sale, items }); celebrate(); setCart([]); setDisc(0); setTendered(""); ctx.notify(`✅ Sale ${id} · ${fmt(total)}`); await ctx.loadData(true); ctx.bump();

@@ -3,6 +3,8 @@
 import { getDb } from "../data/mockApi.js";
 import { dueOn, paidIndex } from "../data/settleRules.js";
 import { CONFIG, fmt, roundMoney } from "./config.js";
+import { taxNumberLabel } from "./settings.js";
+import { taxLabel, totalLines } from "./taxes.js";
 
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const line = (...parts) => parts.filter(Boolean).join(" · "); // leaves out what the company has not filled in
@@ -16,6 +18,10 @@ const lockDown = html => {
     .replace(/<\/body><\/html>$/, `<script nonce="${nonce}">document.querySelector(".btn").onclick = () => window.print();</script></body></html>`);
 };
 
+// The totals of a quotation or order as table rows, with each tax on its own row.
+export const printTotals = (doc, items, span) => totalLines(doc, items.reduce((s, i) => s + (Number(i.total ?? i.qty * i.rate) || 0), 0)).filter(r => r.strong || doc.taxes?.length)
+  .map(r => { const b = x => (r.strong ? `<b>${x}</b>` : x); return `<tr><td colspan="${span}">${b(esc(r.label))}</td><td class="r">${b(r.value < 0 ? `- ${fmt(-r.value)}` : fmt(r.value))}</td></tr>`; }).join("");
+
 export function buildInvoiceHtml(invId) {
   const db = getDb();
   const inv = db.invoices.find(i => i.id === invId);
@@ -28,6 +34,9 @@ export function buildInvoiceHtml(invId) {
   const tax = roundMoney(sub * taxRate / 100);
   const total = inv.status === "VOIDED" || !items.length ? sub + tax : Number(inv.total); // what was charged, after any discount
   const discount = roundMoney(sub + tax - total);
+  // Taxes recorded on the invoice are printed as they were issued. An invoice for no tax at all looks like one from before.
+  const taxed = !!inv.taxes?.length, taxesOn = it => inv.taxes.filter(t => it.tax_ids?.includes(t.id)).map(taxLabel).join(" + ") || "No tax";
+  const sums = taxed ? totalLines(inv.status === "VOIDED" ? { ...inv, total: roundMoney(Number(inv.net_total) + Number(inv.tax_total)) } : inv, sub) : null;
   const c = CONFIG.company;
   const accent = "#0F3B4C";
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(inv.id)} — ${esc(c.name)}</title>
@@ -54,15 +63,15 @@ td.r,th.r{text-align:right}
 </style></head><body>
 <button class="btn">🖨 Print / Save as PDF</button>
 <div class="wrap">
-<div class="top"><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.tagline || "")}</div><div class="muted">${esc(line(c.address, c.phone))}</div><div class="muted">${esc(line(c.ntn && `NTN ${c.ntn}`, c.strn && `STRN ${c.strn}`))}</div></div>
+<div class="top"><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.tagline || "")}</div><div class="muted">${esc(line(c.address, c.phone))}</div><div class="muted">${esc(line(c.ntn && `${taxNumberLabel("taxNumberLabel")} ${c.ntn}`, c.strn && `${taxNumberLabel("salesTaxNumberLabel")} ${c.strn}`))}</div></div>
 <div style="text-align:right"><div style="font-size:22px;font-weight:800;color:${accent}">INVOICE</div><div style="font-size:14px;font-weight:700">${esc(inv.id)}</div><div class="muted">Date: ${esc(inv.date)}</div><div class="muted">Terms: ${esc(inv.pay_terms || "COD")}</div><div style="margin-top:6px"><span class="status">${esc(inv.status)}</span></div></div></div>
 <div class="meta"><div class="box"><b>Bill To</b><div style="font-weight:700">${esc(inv.cust_name)}</div><div>${esc([cust.area, cust.city].filter(Boolean).join(", "))}</div><div>${esc(line(cust.owner_name, cust.mobile))}</div></div>
 <div class="box"><b>Notes</b><div>${esc(inv.notes || "—")}</div><div class="muted" style="margin-top:6px">Prepared by ${esc(inv.created_by_name || (inv.created_by || "").split("@")[0])}</div></div></div>
-<table><thead><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
-${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.product_name)}</td><td class="r">${esc(it.qty)}</td><td class="r">${fmt(it.rate)}</td><td class="r">${fmt(it.total)}</td></tr>`).join("")}
+<table><thead><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th>${taxed ? "<th>Tax</th>" : ""}<th class="r">Amount</th></tr></thead><tbody>
+${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.product_name)}</td><td class="r">${esc(it.qty)}</td><td class="r">${fmt(it.rate)}</td>${taxed ? `<td>${esc(taxesOn(it))}</td>` : ""}<td class="r">${fmt(it.total)}</td></tr>`).join("")}
 ${items.length ? "" : `<tr><td colspan="5" class="muted">No line items</td></tr>`}
 </tbody></table>
-<div class="totals"><div><span>Subtotal</span><span>${fmt(sub)}</span></div>${taxRate ? `<div><span>Sales Tax ${taxRate}%</span><span>${fmt(tax)}</span></div>` : ""}${discount > 0 ? `<div><span>Discount</span><span>- ${fmt(discount)}</span></div>` : ""}<div class="grand"><span>Total</span><span>${fmt(total)}</span></div><div><span>Paid</span><span>${fmt(paid)}</span></div><div style="font-weight:700"><span>Balance Due</span><span>${fmt(dueOn(inv, paid))}</span></div></div>
+<div class="totals">${sums ? sums.map(r => `<div${r.strong ? ' class="grand"' : ""}><span>${esc(r.label)}</span><span>${r.value < 0 ? `- ${fmt(-r.value)}` : fmt(r.value)}</span></div>`).join("") : `<div><span>Subtotal</span><span>${fmt(sub)}</span></div>${taxRate ? `<div><span>Sales Tax ${taxRate}%</span><span>${fmt(tax)}</span></div>` : ""}${discount > 0 ? `<div><span>Discount</span><span>- ${fmt(discount)}</span></div>` : ""}<div class="grand"><span>Total</span><span>${fmt(total)}</span></div>`}<div><span>Paid</span><span>${fmt(paid)}</span></div><div style="font-weight:700"><span>Balance Due</span><span>${fmt(dueOn(inv, paid))}</span></div></div>
 <div class="foot"><span>Thank you for your business.</span><span>${esc(line(c.email, "Generated by TradeDesk ERP"))}</span></div>
 </div></body></html>`;
 }

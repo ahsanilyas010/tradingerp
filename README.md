@@ -18,8 +18,13 @@ Everything runs in the browser with fictional sample data: **no backend, no envi
 
 Every edition shares the same finance core (ported from the APT CRM): customers & vendors, invoices with printable PDF,
 payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Treasury (bank & cash, cheques, cash-flow
-forecast, general ledger with trial balance and balance sheet, sales tax) and Administration (alerts, users & roles,
+forecast, general ledger with trial balance and balance sheet, taxes) and Administration (alerts, users & roles,
 audit log, company settings). Everyone also has My Settings: name, password, colours, text size, start page and menu.
+
+**Taxes** are each client's own (Company Settings > Taxes): any names and rates, a percentage or an amount per unit,
+several on one line, one charged on top of another, prices with or without tax, exempt and zero-rated products. A saved
+document keeps the taxes it was issued with. Until a client sets taxes up, documents carry none and the Taxes page
+shows an estimate.
 
 ## Accounts, tenants and the founder dashboard
 
@@ -151,7 +156,8 @@ src/
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/site.js             site settings and their starting values
-  lib/config.js           runtime settings (company, currency, tax)
+  lib/config.js           runtime settings (company, currency)
+  lib/taxes.js            the client's own taxes: how a line, a document and the tax report are worked out
   lib/invoiceDoc.js       in-browser invoice / printable documents
   lib/exportCalc.js       Exporter edition rules: FX, freight slabs, local delivery, landed cost
   verticals/shared.jsx    Treasury + Administration modules

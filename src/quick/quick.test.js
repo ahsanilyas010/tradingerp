@@ -13,8 +13,8 @@ const { startPersistence, hasUnsaved } = await import("../lib/persist.js");
 const { setConfig } = await import("../lib/config.js");
 const { openWorkspace } = await import("../lib/workspace.js");
 const { addEntry, sendWaiting } = await import("./sync.js");
-const { readOutbox, makeBook } = await import("./store.js");
-const { problemWith, blankEntry } = await import("./entries.js");
+const { readBook, readOutbox, makeBook } = await import("./store.js");
+const { amountOf, problemWith, blankEntry, shareText, withSeenTaxes } = await import("./entries.js");
 
 const ws = { user: { id: "u1", name: "Owner", email: "o@x.pk" }, role: "owner", settings: {}, tenant: { id: "t1", name: "Co", edition: "manufacturing", seed_mode: "blank", status: "active", open: true } };
 let saved, backend, fail;
@@ -84,6 +84,24 @@ test("amounts are rounded to what the client's currency is kept in", async () =>
   saved.snapshot.config.currency = "USD"; saved.snapshot.db.invoices = []; saved.snapshot.db.invoice_items = []; add(); await sendWaiting(backend, ws);
   assert.deepEqual([online().invoices[0].total, online().invoice_items.map(i => i.total)], [4.36, [3.35, 1.01]]);
 });
+test("an entry keeps the taxes the person saw, and its message adds up", async () => {
+  const vat = rate => ({ id: "v", name: "VAT", rate, kind: "percent", on: "both", compound: false, auto: true, claim: true });
+  saved.snapshot.config.settings = { taxes: [vat(10)] }; saved.snapshot.db.products.push({ id: "P-002", name: "Milk", trade_price: 50, current_stock: 9, tax_ids: [] });
+  await sendWaiting(backend, ws); const book = readBook(ws), party = { id: "C1", name: "Ali Traders" };
+  const items = [{ product_id: "P-001", name: "Bolt", qty: "5", rate: "20" }, { product_id: "P-002", name: "Milk", qty: "1", rate: "50" }, { product_id: "", name: "Fitting", qty: "1", rate: "100" }];
+  const add = kind => addEntry(ws, kind, withSeenTaxes({ ...blankEntry(kind), party, items }, book));
+  const e = add("invoice"); add("quote"); assert.equal(amountOf(e), 270);
+  openWorkspace(ws, { ...copy(saved.snapshot), config: { currency: "PKR" } }); assert.equal(amountOf(e), 270, "also before the workspace is loaded");
+  saved.snapshot.config.settings = { taxes: [vat(50)] }; await sendWaiting(backend, ws);
+  for (const doc of [online().invoices[0], online().quotes[0]]) assert.deepEqual([doc.total, doc.tax_total, doc.taxes[0].rate, doc.exempt_total], [270, 20, 10, 50]);
+  assert.match(shareText(e, "INV-1", "Co", n => String(n)), /Subtotal: 250\nVAT 10%: 20\nTotal: 270/);
+});
+test("what was quoted before taxes were set up stays without tax", async () => {
+  await sendWaiting(backend, ws); const book = readBook(ws); assert.equal(book.tax, null);
+  addEntry(ws, "quote", withSeenTaxes({ ...blankEntry("quote"), party: { id: "C1", name: "Ali Traders" }, items: [{ product_id: "P-001", name: "Bolt", qty: "5", rate: "20" }] }, book));
+  saved.snapshot.config.settings = { taxes: [{ id: "v", name: "VAT", rate: 10, auto: true }] }; await sendWaiting(backend, ws);
+  assert.deepEqual([online().quotes[0].total, online().quotes[0].taxes], [100, []]);
+});
 test("an amount typed before the books changed currency goes back to the person, a stock change does not", async () => {
   addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR");
   addEntry(ws, "stock", { product_id: "P-001", name: "Bolt", direction: "in", qty: "10", reason: "", date: "2026-12-23" }, undefined, "PKR");
@@ -96,6 +114,14 @@ test("an older app on the phone does not erase what a newer one saved", async ()
   saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
   inv(); await sendWaiting(backend, ws);
   assert.deepEqual([saved.snapshot.later, saved.snapshot.config.fromLater, online().later_table, online().invoices.length], [1, { a: 1 }, [{ id: 1 }], 1]);
+});
+test("taxes survive one last save by the version from before taxes", async () => {
+  const taxes = [{ id: "v", name: "VAT", rate: 10 }]; saved.snapshot.config.settings = { taxes, salesPricesIncludeTax: true }; inv(); await sendWaiting(backend, ws);
+  saved.snapshot.config.settings = { lists: {} };                                // what that version leaves of the settings
+  inv(); await sendWaiting(backend, ws);
+  assert.deepEqual([online().invoices[0].total, online().invoices[0].tax_total, saved.snapshot.config.settings.taxes[0].name], [100, 9, "VAT"]);
+  openWorkspace(ws, copy(saved.snapshot)); setConfig({ settings: { lists: {} } }); inv(); saved.snapshot.db.tax_settings = [{}]; saved.snapshot.config.settings = { lists: {} };
+  await sendWaiting(backend, ws); assert.equal(online().invoices[0].taxes, undefined, "a client can still be without taxes");
 });
 test("a login being renewed is not taken for an empty workspace", async () => {
   inv(); fail.empty = 1; await sendWaiting(backend, ws); assert.equal(readOutbox(ws)[0].state, "saved"); assert.equal(online().customers.length, 1);

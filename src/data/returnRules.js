@@ -6,6 +6,9 @@
 // and only show in the list.
 
 import { costOf, isStocked, moveStock } from "./stockRules.js";
+import { roundMoney } from "../lib/config.js";
+import { taxDocument, taxesOn } from "../lib/taxes.js";
+import { taxChoices, usualTaxes } from "./taxDocs.js";
 import { allocate, creditOf, dueFor, paidIndex, settleInvoices } from "./settleRules.js";
 
 const num = x => Number(x) || 0;
@@ -40,7 +43,13 @@ export function saveReturn(db, ret, items) {
   });
   if (!(total > 0)) throw new Error("The return has no value. Enter a price");
   if (ret.restocked) rows.forEach(r => { const p = db.products.find(x => x.id === r.product_id); if (isStocked(p)) moveStock(p, r.qty, r.unit_cost); });
-  Object.assign(ret, { total: Math.round(total * 100) / 100, cost: Math.round(cost * 100) / 100, counted: true });
+  // The customer gets back what they paid, tax included, so the tax on the sale is taken back with it: at the rates of
+  // the invoice, or at today's when the return names none.
+  if (inv ? inv.taxes : taxesOn()) {
+    const { items: priced, ...sums } = taxDocument(rows.map(r => ({ product_id: r.product_id, qty: r.qty, rate: r.trade_price, tax_ids: inv && sold.find(l => l.product_id === r.product_id)?.tax_ids })), { taxes: inv ? inv.taxes : taxChoices("sales"), included: true, idsFor: i => (inv ? [] : usualTaxes("sales", i.product_id)) });
+    rows.forEach((r, k) => { r.tax_ids = priced[k].tax_ids; }); Object.assign(ret, sums);
+  }
+  Object.assign(ret, { total: inv?.taxes ? roundMoney(total) : Math.round(total * 100) / 100, cost: Math.round(cost * 100) / 100, counted: true });
   creditReturn(db, ret);
   db.returns.unshift(ret);
   settleInvoices(db, ret.allocations.map(a => a.ref));
