@@ -1,0 +1,37 @@
+# The test copy of the accounts database: the same three services Supabase runs behind sign-up, on this computer only.
+# Everything is kept in memory and disappears when the containers stop. Nothing here can reach the live project.
+name: tradedesk-tests
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes: ["./stack/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 1s, timeout: 3s, retries: 60 }
+  auth:
+    image: supabase/gotrue:v2.200.0
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:54391:9999"]
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:54390/auth/v1
+      GOTRUE_SITE_URL: http://localhost:54390
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:postgres@db:5432/postgres
+      GOTRUE_JWT_SECRET: &secret local-tests-only-not-a-real-secret-0123456789
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"      # as on the live project: TradeDesk sends its own confirmation email
+  rest:
+    image: postgrest/postgrest:v16.8
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:54392:3000"]
+    environment:
+      PGRST_DB_URI: postgres://authenticator:postgres@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: *secret

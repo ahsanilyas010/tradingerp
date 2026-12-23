@@ -1,9 +1,9 @@
-// App shell. Routes by URL hash:
-//   (none)            marketing landing page            #login / #register   account screens
-//   #<edition>        public sample-data demo           #founder             founder dashboard
-//   #terms / #privacy legal pages                       #join= #reset= #verify=   links from our emails
-// A signed-in customer always lands in their own workspace (their edition, their data).
-import { useState, useEffect, useRef, useCallback } from "react";
+// App shell. Decides what each address shows (the list of addresses is in lib/router.js) and who may open it:
+//   signed out   the public pages; anything else asks for a sign-in first and then continues to the page asked for
+//   signed in    their own workspace; account screens and the landing page lead there
+// What a person may open inside a workspace depends on their role (lib/access.js). The data itself is protected by the
+// database, not here.
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import CrmApp from "./apt/AptCrm.jsx";
 import { getVertical, VERTICAL_LIST } from "./verticals/index.js";
 import { initDb, loadDb, setCurrentUser } from "./data/mockApi.js";
@@ -18,18 +18,19 @@ import Legal from "./legal/Legal.jsx";
 import JoinPage from "./auth/JoinPage.jsx";
 import TeamPage from "./team/TeamPage.jsx";
 import { setRuntime } from "./lib/runtime.js";
-import { isReadOnly, ROLES } from "./lib/access.js";
+import { isReadOnly, canOpen, ROLES } from "./lib/access.js";
 import { applyTheme } from "./lib/theme.js";
 import { getBackend } from "./backend/index.js";
+import { useRoute, navigate } from "./lib/router.js";
+import { readPrefs } from "./lib/prefs.js";
+import MySettings from "./settings/MySettings.jsx";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
-const readHash = () => (typeof window !== "undefined" && window.location.hash.replace("#", "").split("&")[0].split("=")[0]) || "";
-const readToken = () => (typeof window !== "undefined" && (window.location.hash.match(/^#(?:join|reset|verify)=([\w-]+)/) || [])[1]) || "";
 const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
 const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
 // Public sample-data demo (no account).
-function PublicDemo({ vkey, onExit }) {
+function PublicDemo({ vkey, screen, onExit }) {
   const [vertical, setVertical] = useState(null);
   useEffect(() => {
     const v = getVertical(vkey);
@@ -37,15 +38,17 @@ function PublicDemo({ vkey, onExit }) {
     setVertical(v);
   }, [vkey]);
   if (!vertical) return null;
-  return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} onLogout={onExit} />;
+  return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} base={`/demo/${vkey}`} screen={screen} onLogout={onExit} />;
 }
 
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
-function TenantApp({ backend, ws, onSignOut }) {
+function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
   const [state, setState] = useState({ phase: "loading" });
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null);
-  const t = ws.tenant;
+  const t = ws.tenant, prefs = readPrefs(ws.settings, t.edition);
+  setRuntime({ backend, ws, onProfileSaved });            // before the screens below read it
+  useMemo(() => applyTheme(prefs.theme), [prefs.theme]);  // the palette is read while rendering, so it is set first
   useEffect(() => {
     let dead = false;
     (async () => {
@@ -59,16 +62,15 @@ function TenantApp({ backend, ws, onSignOut }) {
         const db = snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample();
         const company = { ...profile.company, name: t.name, ...(snap?.company || {}) };
         if (dead) return;
-        applyTheme(t.edition); loadDb(db, t.edition);
+        loadDb(db, t.edition);
         setCompany(company);
         setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
         setCurrentUser({ email: owner.email, displayName: owner.name });
-        setRuntime({ backend, ws });
         const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }), { readOnly: isReadOnly(ws.role) });
         persist.current = p;
         if (!snap) await p.save();                       // first visit: store the starting workspace
         backend.touch().catch(() => {});
-        const vertical = getVertical(t.edition); vertical.pages = { ...vertical.pages, team: TeamPage };
+        const vertical = getVertical(t.edition); vertical.pages = { ...vertical.pages, team: TeamPage, "my-settings": MySettings };
         setState({ phase: "ready", vertical });
       } catch (e) { if (!dead) setState({ phase: "error", msg: e.message }); }
     })();
@@ -90,7 +92,7 @@ function TenantApp({ backend, ws, onSignOut }) {
         <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
-    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
+    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} onLogout={out} />
     <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
@@ -110,18 +112,11 @@ function VerifyReminder({ backend, email }) {
 export default function App() {
   const [backend, setBackend] = useState(null);
   const [ws, setWs] = useState(undefined);          // undefined = checking, null = signed out
-  const [route, setRoute] = useState(readHash);
-  const [linkToken, setLinkToken] = useState(readToken);   // from an emailed link
+  const route = useRoute();
   const [recovery, setRecovery] = useState(false);
   const [bootErr, setBootErr] = useState("");
   const [loadErr, setLoadErr] = useState("");      // last workspace refresh failed (we keep what we have and retry)
   const retry = useRef(null);
-
-  const go = useCallback(h => {
-    if (h) window.location.hash = h; else history.replaceState(null, "", window.location.pathname + window.location.search);
-    setRoute(h); window.scrollTo(0, 0);
-  }, []);
-  useEffect(() => { const on = () => { setRoute(readHash()); setLinkToken(readToken()); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
 
   // Only a successful answer changes who is signed in. A failed refresh (network blip, server error) keeps the
   // current workspace on screen, shows a small notice and tries again, instead of treating it as "signed out".
@@ -145,30 +140,57 @@ export default function App() {
     return () => { dead = true; off(); };
   }, [refresh]);
 
-  const signOut = useCallback(async () => { await backend.signOut(); setWs(null); go(""); }, [backend, go]);
+  const signOut = useCallback(async () => { await backend.signOut(); setWs(null); navigate("/", { replace: true }); }, [backend]);
+  const onProfileSaved = useCallback((name, settings) => setWs(w => ({ ...w, settings, user: { ...w.user, name } })), []);
 
+  // Where this visitor has to be instead of the address they asked for, or null when they may stay.
+  const ready = backend && ws !== undefined;
+  const redirect = !ready ? null : redirectFor(route, ws, recovery);
+  useEffect(() => { if (redirect) navigate(redirect, { replace: true }); }, [redirect]);
+  useEffect(() => { const title = TITLES[route.page]; if (title) document.title = `${title}TradeDesk ERP`; }, [route.page]);
+
+  if (route.page === "terms" || route.page === "privacy") return <Legal page={route.page} onPick={p => navigate(`/${p}`)} />;
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
   if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<><NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn><NoticeBtn onClick={async () => { try { await backend.signOut(); } catch { /* ignore */ } setLoadErr(""); setWs(null); }}>Sign out</NoticeBtn></>}>{loadErr}</Notice>;
-  if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
-  const joinDone = async () => { await refresh(backend); go(""); };
-  if (route === "terms" || route === "privacy") return <Legal page={route} onPick={go} />;
-  if (route === "join" && linkToken) return <JoinPage key={linkToken} backend={backend} token={linkToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;
-  if (route === "reset" && linkToken) return <SetPassword key={linkToken} backend={backend} token={linkToken} onDone={() => { setRecovery(false); go(""); }} onForgot={() => go("forgot")} />;
-  if (route === "verify" && linkToken) return <VerifyEmail key={linkToken} backend={backend} token={linkToken} onDone={joinDone} />;
-  if (recovery) return <SetPassword backend={backend} onDone={() => { setRecovery(false); go(""); }} />;
+  if (!ready || redirect) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
 
-  if (ws) {
-    const t = ws.tenant;
-    if (route === "founder" && ws.isFounder) return <Founder backend={backend} ws={ws} onSignOut={signOut} onWorkspace={() => go("")} />;
-    if (!t) return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} /> : <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business. If you were removed from a team, ask the owner to invite you again, then open the new link.</Notice>;
-    if (!t.open) {
-      const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
-      return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => go("founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
-    }
-    return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} onSignOut={signOut} /></>;
+  // Links from our emails work signed in or not. "/" then leads on to the workspace, or to the landing page.
+  const home = () => navigate("/", { replace: true });
+  const settle = async () => { setRecovery(false); await refresh(backend); home(); };
+  if (route.page === "join" && route.token) return <JoinPage key={route.token} backend={backend} token={route.token} ws={ws} onDone={settle} onHome={home} onSignOut={signOut} />;
+  if (route.page === "reset") return <SetPassword key={route.token} backend={backend} token={route.token} onDone={settle} onForgot={() => navigate("/forgot")} />;
+  if (route.page === "verify" && route.token) return <VerifyEmail key={route.token} backend={backend} token={route.token} onDone={settle} />;
+  if (recovery) return <SetPassword backend={backend} onDone={settle} />;
+  if (["missing", "join", "verify"].includes(route.page) || (route.page === "demo" && !isEdition(route.edition))) return <Notice title="We could not find this page" actions={<NoticeBtn primary onClick={home}>{ws ? "Open my workspace" : "Go to the home page"}</NoticeBtn>}>The address may be mistyped, or the page may have moved.</Notice>;
+
+  if (!ws) {
+    if (["login", "register", "forgot", "founder"].includes(route.page)) return <AuthPage backend={backend} mode={route.page === "founder" ? "login" : route.page} forFounder={route.page === "founder"} onMode={m => navigate(`/${m}${route.next ? `?next=${route.next}` : ""}`)} onHome={() => navigate("/")} />;
+    if (route.page === "demo") return <PublicDemo key={route.edition} vkey={route.edition} screen={route.screen} onExit={() => navigate("/")} />;
+    return <Landing onPick={k => navigate(`/demo/${k}`)} onSignIn={() => navigate("/login")} onRegister={() => navigate("/register")} />;
   }
 
-  if (route === "login" || route === "register" || route === "forgot" || route === "founder") return <AuthPage backend={backend} mode={route === "register" ? "register" : route === "forgot" ? "forgot" : "login"} forFounder={route === "founder"} onMode={go} onHome={() => go("")} />;
-  if (isEdition(route)) return <PublicDemo key={route} vkey={route} onExit={() => go("")} />;
-  return <Landing onPick={go} onSignIn={() => go("login")} onRegister={() => go("register")} />;
+  const t = ws.tenant;
+  if (route.page === "founder") return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} onWorkspace={() => navigate("/app")} />
+    : <Notice title="You cannot open this page" actions={<><NoticeBtn primary onClick={home}>Open my workspace</NoticeBtn><NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>It is only for the people who run TradeDesk. You are signed in as {ws.user.email}.</Notice>;
+  if (!t) return <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business. If you were removed from a team, ask the owner to invite you again, then open the new link.</Notice>;
+  if (!t.open) {
+    const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
+    return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => navigate("/founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
+  }
+  return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} onProfileSaved={onProfileSaved} onSignOut={signOut} /></>;
+}
+
+// The workspace sets its own title for each screen.
+const TITLES = { home: "", login: "Sign in · ", register: "Create an account · ", forgot: "Reset your password · ", founder: "Founder dashboard · ", terms: "Terms of service · ", privacy: "Privacy policy · ", join: "Join a team · ", reset: "Choose a new password · ", verify: "Confirm your email · ", missing: "Page not found · " };
+
+export function redirectFor(route, ws, recovery) {
+  const { page, screen, token, next } = route;
+  if (page === "reset" && !token && !recovery) return "/forgot";
+  if (recovery || ["join", "reset", "verify", "terms", "privacy", "missing"].includes(page)) return null;
+  if (!ws) return page === "app" ? `/login?next=/app${screen ? `/${screen}` : ""}` : null;
+  const own = ws.tenant ? readPrefs(ws.settings, ws.tenant.edition).start : "";
+  const start = !ws.tenant && ws.isFounder ? "/founder" : `/app/${own && canOpen(ws.role, own) ? own : "dashboard"}`;   // their role may have changed since they chose it
+  if (page === "founder") return null;
+  if (page === "app") return !screen || (!ws.tenant && ws.isFounder) ? start : null;
+  return next && next !== "/app" ? next : start;           // home, demo and the account screens
 }

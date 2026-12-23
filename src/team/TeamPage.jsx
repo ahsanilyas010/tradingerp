@@ -10,7 +10,7 @@ import { ROLES, ASSIGNABLE, CATEGORIES } from "../lib/access.js";
 
 const ROLE_C = { owner: [G.purple, "#F3E5F5"], admin: [G.blue, G.sky], accounts: [G.mid, G.pale], sales: [G.amber, "#FFF4E5"], storekeeper: [G.dark, G.pale], viewer: [G.muted, "#EEF2F3"], member: [G.muted, "#EEF2F3"] };
 const ago = d => { if (!d) return "never"; const h = (Date.now() - new Date(d).getTime()) / 3600e3; return h < 1 ? "just now" : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)}d ago`; };
-const inviteLink = token => `${window.location.origin}${window.location.pathname}#join=${token}`;
+const inviteLink = token => `${window.location.origin}/join#${token}`;
 const RolePill = ({ r }) => <Pill text={ROLES[r]?.label || r} color={ROLE_C[r]?.[0]} bg={ROLE_C[r]?.[1]} />;
 
 export default function TeamPage({ ctx }) {

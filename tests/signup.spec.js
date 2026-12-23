@@ -1,0 +1,71 @@
+// A new client registers, gets their own workspace and finds their work again later.
+import { test, expect, newEmail, register, signIn, signOut, expectSaved, addCustomer, lastEmail, sql, createAccount } from "./helpers.js";
+
+for (const { edition, word, plural } of [{ edition: "manufacturing", word: "customer", plural: "Customers" }, { edition: "exporter", word: "buyer", plural: "Buyers" }]) {
+  test(`given a new ${edition} client starting empty, they can register, add a ${word} and find it after signing in again`, async ({ page }) => {
+    const email = newEmail(edition), company = `Test ${edition} ${email.slice(-20, -12)}`, name = `First ${word} of ${edition}`;
+    await register(page, { email, company, edition });
+    await expect(page).toHaveURL("/app/dashboard");
+    await expect(page.getByText(company).first()).toBeVisible();
+    await expectSaved(page);
+    expect(sql(`select t.edition || ',' || t.status || ',' || m.role from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = '${email}'`)).toBe(`${edition},trial,owner`);
+
+    await addCustomer(page, name, word);
+    await signOut(page); await signIn(page, email);
+    await page.getByRole("link", { name: new RegExp(`^${plural}`) }).click();       // the number of records follows the name
+    await expect(page.getByText(name).first()).toBeVisible();
+  });
+}
+
+test("given a new client who chose sample data, the workspace opens with records in it", async ({ page }) => {
+  const email = newEmail("sample");
+  await register(page, { email, company: "Sample Data Co", edition: "manufacturing", start: "Sample data" });
+  await expect(page).toHaveURL("/app/dashboard");
+  await expectSaved(page);
+  expect(Number(sql(`select jsonb_array_length(d.snapshot->'db'->'invoices') from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`))).toBeGreaterThan(0);
+});
+
+test("given an email that already has a login, registering again is refused", async ({ page }) => {
+  const email = newEmail("twice"); await createAccount({ email, company: "First Co" });
+  await register(page, { email, company: "Second Co", edition: "exporter" });
+  await expect(page.getByText(/already/i).first()).toBeVisible();
+  expect(sql(`select count(*) from public.tenant_members where email = '${email}'`)).toBe("1");
+});
+
+test("given a new client, the emailed link confirms their address", async ({ page, otherPage }) => {
+  const email = newEmail("confirm");
+  await register(page, { email, company: "Confirm Co", edition: "exporter" });
+  await expect(page.getByText("Please confirm your email.")).toBeVisible();
+  const { link } = await lastEmail(email, "Confirm");
+  await otherPage.goto(link);                                           // opened in another browser, signed out
+  await expect(otherPage.getByRole("heading", { name: "Your email is confirmed" })).toBeVisible();
+  await page.reload();
+  await expectSaved(page);
+  await expect(page.getByText("Please confirm your email.")).toHaveCount(0);
+});
+
+test("given an invited colleague, the link lets them join that workspace and no other", async ({ page, otherPage }) => {
+  const owner = newEmail("owner"), mate = newEmail("staff"); const { tenant } = await createAccount({ email: owner, company: "Team Co" });
+  await signIn(page, owner);
+  await page.goto("/app/team");
+  await page.getByPlaceholder("name@company.com").fill(mate);
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await expect(page.getByText(mate).first()).toBeVisible();
+  const token = sql(`select token from public.tenant_invites where email = '${mate}'`);
+  await expect(page.getByText(`/join#${token}`).or(page.locator(`input[value$="/join#${token}"]`)).first()).toBeVisible();
+  await otherPage.goto(`/join#${token}`);
+  await otherPage.locator("input[autocomplete=name]").fill("New Colleague");
+  await otherPage.locator("input[type=password]").fill("colleague-pass-1");
+  await otherPage.locator("input[type=checkbox]").check();
+  await otherPage.getByRole("button", { name: "Create my login and join" }).click();
+  await expect(otherPage).toHaveURL("/app/dashboard");
+  expect(sql(`select tenant_id from public.tenant_members where email = '${mate}'`)).toBe(tenant.id);
+});
+
+test("given a project of its own, the plain migrations give a new client the same workspace", () => {
+  const out = sql(`begin;
+    insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000000001', 'plain@example.com', '{"company":"Plain Co","full_name":"Plain Owner","edition":"exporter","seed_mode":"blank"}');
+    select t.name || ',' || t.edition || ',' || m.role || ',' || m.settings from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = 'plain@example.com';
+    rollback;`, "own_project");
+  expect(out).toBe("Plain Co,exporter,owner,{}");
+});

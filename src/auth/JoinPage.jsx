@@ -1,4 +1,4 @@
-// Opened from an invite link (#join=TOKEN): create a login for the invited email, or sign in with an existing one.
+// Opened from an invite link (/join#TOKEN): create a login for the invited email, or sign in with an existing one.
 import { useState, useEffect } from "react";
 import { ShieldCheck } from "lucide-react";
 import { ROLES } from "../lib/access.js";
