@@ -1,5 +1,6 @@
 // Deterministic dummy-data generator. Produces a complete in-memory database for a
 // business profile. Everything is fictional. Seeded PRNG keeps data stable per profile.
+import { bankBook } from "./bankRules.js";
 import { OWNER_NAMES, RIDER_NAMES, STAFF } from "./profiles.js";
 import { makeExporterSeed } from "./seedExporter.js";
 
@@ -159,8 +160,14 @@ export function buildSeed(profile) {
     const isIn = chance(0.55);
     bankTx.push({ id: `BT-${pad(i + 1, 3)}`, account_id: acc.id, date: ymd(daysAgo(int(0, 120))), type: isIn ? "Deposit" : "Withdrawal", amount: int(5, 400) * 1000, ref: isIn ? pick(["Customer transfer", "Cash deposit", "Cheque clearing", "Online payment"]) : pick(["Vendor payment", "Salaries", "Utility bill", "Bank charges", "Cash withdrawal"]), notes: "" });
   }
-  bankTx.sort((a, b) => b.date.localeCompare(a.date));
-  db.bank_transactions = bankTx;
+  // Payments and expenses reach the accounts by themselves, so only a few entries by the owner are typed.
+  const METHOD = { Cash: ["Cash", "BA-3"], EasyPaisa: ["EasyPaisa", "BA-4"], JazzCash: ["JazzCash", "BA-4"], Cheque: ["Cheque", "BA-2"], "Bank transfer": ["Bank Transfer", "BA-2"], "Part payment": ["Bank Transfer", "BA-2"] };
+  db.payments.forEach(p => { if (p.type === "Received") [p.method, p.account_id] = METHOD[p.notes] || [p.method, "BA-2"]; else p.account_id = "BA-1"; });
+  db.expenses.forEach(e => { e.account_id = e.amount < 25000 ? "BA-3" : "BA-1"; });
+  db.bank_transactions = bankTx.slice(0, 8).map((t, i) => ({ ...t, id: `BT-${pad(i + 1, 3)}`, purpose: "Owner's money", ref: t.type === "Deposit" ? "Owner put money in" : "Owner took money out" })).sort((a, b) => b.date.localeCompare(a.date));
+  // The sample accounts start with enough to cover what the sample year spends.
+  const book = bankBook({ accounts: db.bank_accounts, transactions: db.bank_transactions, payments: db.payments, expenses: db.expenses, currency: "PKR" });
+  db.bank_accounts.forEach(a => { if (book.balance[a.id] < a.opening_balance) a.opening_balance += Math.ceil((a.opening_balance - book.balance[a.id]) / 1000) * 1000; });
   const cheques = [];
   for (let i = 0; i < 18; i++) {
     const received = chance(0.6);
@@ -220,6 +227,10 @@ export function buildSeed(profile) {
     for (let k = 0; k < int(1, 3); k++) { const p = pick(sellable); if (used.has(p.id)) continue; used.add(p.id); const q = int(1, 6); total += q * p.trade_price; db.return_items.push({ id: itemId++, return_id: id, product_id: p.id, product_name: p.name, qty: q, trade_price: p.trade_price }); }
     const linkedOrder = profile.riderHub ? pick(db.orders.filter(o => o.store_id === store.id)) : null;
     db.returns.push({ id, return_no: 301 + i, store_id: store.id, order_id: linkedOrder?.id || null, rider_id: linkedOrder?.rider_id || null, gas_invoice_id: pick(invoices.filter(x => x.cust_id === store.gas_customer_id))?.id || null, reason: pick(retReasons), total, status: i < 3 ? "Pending" : "Processed", gas_credit_id: i > 5 ? `CN-${pad(i, 3)}` : null, created_at: iso(daysAgo(int(0, 40))) });
+    // Sample returns lower sales and what the customer owes, like real ones. They name no invoice, because their goods are drawn at random.
+    const ret = db.returns[db.returns.length - 1], items = db.return_items.filter(x => x.return_id === id);
+    items.forEach(x => { x.unit_cost = db.products.find(p => p.id === x.product_id).cost_price; });
+    if (store.gas_customer_id && total > 0) Object.assign(ret, { counted: true, restocked: true, cust_id: store.gas_customer_id, date: ret.created_at.slice(0, 10), gas_invoice_id: null, allocations: [], cost: items.reduce((s, x) => s + x.qty * x.unit_cost, 0) });
   }
   db.returns.sort((a, b) => b.created_at.localeCompare(a.created_at));
 

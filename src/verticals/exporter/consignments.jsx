@@ -99,10 +99,28 @@ export const ConsignmentsPage = ({ ctx }) => {
 
 const freightNote = l => [l.freightManual ? "manual rate" : l.freightRow ? slabLabel(l.freightRow) : "no rate on file", l.freightRow?.usedGeneral && !l.freightManual && "general rate", l.chargeableKg > l.kg + 0.01 && "minimum weight"].filter(Boolean).join(" · ");
 
+// What a consignment costs on top of the goods. Nothing pays or records it by itself, so it can be put into Expenses here,
+// once: the entry's number is made from the consignment's.
+const extraCosts = (c, t) => [
+  { id: `EXP-${c.id}-FREIGHT`, category: "International Freight", amount: Math.round(t.freightPkr) },
+  { id: `EXP-${c.id}-OTHER`, category: "Packing & Handling", amount: Math.round(t.otherPkr), notes: (c.charges || []).map(ch => ch.label).join(", ") },
+  { id: `EXP-${c.id}-LOCAL`, category: "Local Delivery (Pakistan)", amount: Math.round(t.localPkr) },
+].filter(x => x.amount > 0);
+
 const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onEdit }) => {
   const [basis, setBasis] = useState("booked");
   const r = costConsignment(c, { freightRates: fr, localRates: lr, fx: basis === "today" ? fx.rate : c.fx_rate });
   const t = r.totals; const name = id => carriers.find(x => x.id === id)?.name || id;
+  const costs = extraCosts(c, costConsignment(c, { freightRates: fr, localRates: lr, fx: c.fx_rate }).totals), open = costs.filter(x => !ctx.expenses.some(e => e.id === x.id));
+  const total = open.reduce((s, x) => s + x.amount, 0); const [busy, setBusy] = useState(false);
+  const recordCosts = async () => {
+    if (!confirm(`Record these as expenses today?\n\n${open.map(x => `${x.category}: ${fmt(x.amount)}`).join("\n")}\n\nCancel if you already typed them in under Expenses.`)) return;
+    setBusy(true);
+    try {
+      for (const x of open) await sbPost("upsert_expense", { expense: { ...x, date: todayStr(), notes: [c.id, x.notes].filter(Boolean).join(" · ") } });
+      await ctx.loadData(true); ctx.notify(`✅ ${fmt(total)} recorded under Expenses`);
+    } catch (e) { ctx.notify(`❌ ${e.message}`, "err"); } finally { setBusy(false); }
+  };
   const pct = v => (t.landedPkr ? `${(v / t.landedPkr * 100).toFixed(1)}%` : "—");
   const print = () => openPrintable(`Consignment cost sheet ${c.id} — ${c.ref}`, `<p><b>${esc(c.mode)}</b> · ${esc(c.origin)} → ${esc(c.arrival_city)} · ${esc(c.doc_no || "")} · Stage: ${esc(c.status)} · Booked ${esc(c.booked_on)} · ETA ${esc(c.eta)}</p><p class="muted">Costed at Rp 1,000 = PKR ${perK(r.rate)} (${basis === "today" ? "today's rate" : "rate on booking date"})</p><table><tr><th>Product</th><th class="r">Qty</th><th class="r">Kg</th><th>Freight company</th><th class="r">Rate / kg</th><th>Deliver to</th><th class="r">Goods / unit</th><th class="r">Freight / unit</th><th class="r">Other / unit</th><th class="r">Local / unit</th><th class="r">Landed / unit (PKR)</th><th class="r">Landed / unit (Rp)</th></tr>${r.lines.map(l => `<tr><td>${esc(l.product_name)}</td><td class="r">${l.qty}</td><td class="r">${Math.round(l.kg)}</td><td>${esc(name(l.carrier_id))}</td><td class="r">${fmtIdr(l.freightRateIdr)}</td><td>${esc(l.localTo)}</td><td class="r">${fmt(l.unit.purchasePkr)}</td><td class="r">${fmt(l.unit.freightPkr)}</td><td class="r">${fmt(l.unit.otherPkr)}</td><td class="r">${fmt(l.unit.localPkr)}</td><td class="r"><b>${fmt(l.unit.landedPkr)}</b></td><td class="r">${fmtIdr(l.unit.landedIdr)}</td></tr>`).join("")}</table><h2>Cost build-up</h2><table>${[["Goods (vendor invoices)", t.purchasePkr], ["International freight", t.freightPkr], ["Other charges", t.otherPkr], ["Local delivery in Pakistan", t.localPkr]].map(([k, v]) => `<tr><td>${k}</td><td class="r">${fmt(v)}</td><td class="r">${fmtIdr(v / r.rate)}</td></tr>`).join("")}<tr><td><b>Total landed</b></td><td class="r"><b>${fmt(t.landedPkr)}</b></td><td class="r"><b>${fmtIdr(t.landedIdr)}</b></td></tr></table><h2>Local delivery</h2><table><tr><th>Route</th><th>Transporter</th><th>Workings</th><th class="r">Cost</th></tr>${r.legs.map(g => `<tr><td>${esc(g.from)} → ${esc(g.to)}</td><td>${esc(g.row?.transporter || "—")}</td><td>${esc(g.row ? localWorkings(g.row, g) : g.from === g.to ? "Stays in the arrival city" : "No rate on file")}</td><td class="r">${fmt(g.cost)}</td></tr>`).join("")}</table>`);
   return (
@@ -140,6 +158,9 @@ const ConsignmentView = ({ ctx, fx, c, carriers, fr, lr, onClose, onAdvance, onE
           <div style={{ fontSize: 10, color: G.muted, marginTop: 8 }}>Shared across the goods on each route by weight (by cartons when charged per carton).</div>
         </div></Card>
       </div>
+      {costs.length > 0 && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 12, background: open.length ? "#FFF4E5" : G.pale, borderRadius: 9, padding: "10px 14px", fontSize: 12 }}>
+        {open.length ? <><span>Freight, delivery and other charges of <b>{fmt(total)}</b> are not in your profit yet. Profit counts them once they are under Expenses.</span><Btn sm disabled={busy} onClick={recordCosts}>Record as expenses</Btn></> : <span>Freight, delivery and other charges are recorded under Expenses.</span>}
+      </div>}
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 12, flexWrap: "wrap" }}><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={print}>🖨 Print cost sheet</Btn>{c.status !== "Delivered" && <Btn v="ghost" onClick={onEdit}>✏️ Edit</Btn>}</div><div style={{ display: "flex", gap: 8 }}>{nextStage(c) && <Btn v="success" onClick={onAdvance}>→ {nextStage(c)}</Btn>}<Btn v="secondary" onClick={onClose}>Close</Btn></div></div>
     </BigModal>
   );

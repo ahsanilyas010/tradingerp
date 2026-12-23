@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:rules && node tests/stack/start.mjs && playwright test",
-    "test:rules": "node --test src/data/stockRules.test.js src/data/settleRules.test.js",
+    "test:rules": "node --test src/data/stockRules.test.js src/data/settleRules.test.js src/data/bankRules.test.js src/data/returnRules.test.js",
     "test:stop": "docker compose -f tests/docker-compose.yml down -v",
     "dev": "vite",
     "build": "vite build",

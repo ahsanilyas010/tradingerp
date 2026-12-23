@@ -4,7 +4,10 @@
 import { buildSeed } from "./seed.js";
 import { PROFILES } from "./profiles.js";
 import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
-import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices } from "./settleRules.js";
+import { usualAccount } from "./bankRules.js";
+import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
+import { CONFIG, todayStr } from "../lib/config.js";
+import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -86,17 +89,15 @@ export async function sbPost(action, params = {}) {
     case "toggle_store_assignment": if (params.on) { if (!db.store_assignments.some(a => a.rider_id === params.rider_id && a.store_id === params.store_id)) db.store_assignments.push({ id: uuid(), rider_id: params.rider_id, store_id: params.store_id, created_at: nowIso() }); } else db.store_assignments = db.store_assignments.filter(a => !(a.rider_id === params.rider_id && a.store_id === params.store_id)); out = null; break;
     case "toggle_area_assignment": if (params.on) { if (!db.rider_areas.some(a => a.rider_id === params.rider_id && a.area_id === params.area_id)) db.rider_areas.push({ id: uuid(), rider_id: params.rider_id, area_id: params.area_id, created_at: nowIso() }); } else db.rider_areas = db.rider_areas.filter(a => !(a.rider_id === params.rider_id && a.area_id === params.area_id)); out = null; break;
     case "add_area": db.areas.push({ id: uuid(), created_at: nowIso(), ...params.area }); log("Area added", params.area?.name); out = null; break;
-    case "returns": { const sm = storeMap(), pm = profileMap(); out = sortDesc(db.returns, "created_at").map(r => ({ ...r, stores: sm[r.store_id] ?? null, profiles: pm[r.rider_id] ?? null })); break; }
+    case "returns": { const sm = storeMap(), pm = profileMap(); out = sortDesc(db.returns, "created_at").map(r => ({ ...r, stores: sm[r.store_id] ?? null, profiles: pm[r.rider_id] ?? null, cust_name: byId("customers", r.cust_id)?.name || sm[r.store_id]?.name || "" })); break; }
     case "return_items": out = db.return_items.filter(i => i.return_id === params.return_id); break;
     case "admin_create_return": {
-      const { store_id, order_id, gas_invoice_id, reason, items } = params;
-      if (!items?.length) throw new Error("Return has no items");
-      const total = items.reduce((s, it) => s + Number(it.qty) * Number(it.trade_price ?? 0), 0);
-      const ret = { id: uuid(), return_no: Math.max(300, ...db.returns.map(r => r.return_no || 0)) + 1, store_id, order_id: order_id || null, gas_invoice_id: gas_invoice_id || null, reason, total, status: "Pending", gas_credit_id: null, rider_id: null, created_at: nowIso() };
-      db.returns.unshift(ret);
-      items.forEach(it => { db.return_items.push({ id: uuid(), return_id: ret.id, product_id: it.product_id, product_name: it.product_name, qty: Number(it.qty), trade_price: Number(it.trade_price ?? 0) }); const p = byId("products", it.product_id); if (p) p.current_stock = (p.current_stock ?? 0) + Number(it.qty); });
-      log("Return created", `#${ret.return_no} · ${total}`); out = ret; break;
+      const { store_id, order_id, gas_invoice_id, reason, items, date, restocked = true } = params;
+      const ret = { id: uuid(), return_no: Math.max(300, ...db.returns.map(r => r.return_no || 0)) + 1, date: date || todayStr(), cust_id: params.cust_id || byId("stores", store_id)?.gas_customer_id, store_id: store_id || null, order_id: order_id || null, gas_invoice_id: gas_invoice_id || null, reason, restocked, status: "Pending", gas_credit_id: null, rider_id: null, created_at: nowIso() };
+      saveReturn(db, ret, items).forEach(r => db.return_items.push({ id: uuid(), ...r }));
+      log("Return created", `#${ret.return_no} · ${ret.total}`); out = ret; break;
     }
+    case "delete_return": removeReturn(db, params.id); log("Return deleted", params.id); out = null; break;
     case "update_return": { const { id, ...f } = params; const r = byId("returns", id); if (r) Object.assign(r, f); out = null; break; }
 
     // ── Financial ──
@@ -106,11 +107,12 @@ export async function sbPost(action, params = {}) {
     case "vendors": out = [...db.vendors].sort((a, b) => (a.name || "").localeCompare(b.name || "")); break;
     case "upsert_vendor": { const r = upsertRow("vendors", given(params.vendor)); log(r === "inserted" ? "Vendor added" : "Vendor updated", params.vendor?.name); out = null; break; }
     case "delete_vendor": removeRow("vendors", params.id); out = null; break;
-    case "invoices": { let rows = sortDesc(db.invoices, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.status) rows = rows.filter(i => i.status === params.status); if (params.cust_id) rows = rows.filter(i => i.cust_id === params.cust_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = invoiceLookup(db), paid = paidIndex(db, "Received"); out = rows.map(x => ({ ...x, ...invoiceFigures(x, look), paid: paid.get(x.id) || 0, due: dueOn(x, paid.get(x.id)) })); break; }
+    case "invoices": { let rows = sortDesc(db.invoices, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.status) rows = rows.filter(i => i.status === params.status); if (params.cust_id) rows = rows.filter(i => i.cust_id === params.cust_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = invoiceLookup(db), paid = paidIndex(db, "Received"); out = rows.map(x => ({ ...x, ...invoiceFigures(x, look), paid: paid.get(x.id) || 0, due: dueOn(x, paid.get(x.id)), returned: returnsOf(db, x.id).reduce((s, r) => s + r.total, 0) })); break; }
     case "invoice_items": out = db.invoice_items.filter(i => i.invoice_id === params.invoice_id); break;
     case "upsert_invoice": {
       const { items, ...rest } = params.invoice, header = given(rest);
       const existing = byId("invoices", header.id);
+      if (existing) guardReturned(db, header.id, { header, items });
       if (existing) Object.assign(existing, header); else db.invoices.unshift({ pdf_url: "", notes: "", moves_stock: true, ...header });
       if (items?.length) {
         const previous = db.invoice_items.filter(i => i.invoice_id === header.id);
@@ -119,10 +121,15 @@ export async function sbPost(action, params = {}) {
         db.invoice_items = [...db.invoice_items.filter(i => i.invoice_id !== header.id), ...lines];
       }
       syncInvoice(db, byId("invoices", header.id));
+      const inv = byId("invoices", header.id);
+      if (inv.status !== "Paid" && inv.status !== "VOIDED") {
+        useCredit(db, "Received", inv.cust_id);
+        db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0)).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
+      }
       if (existing && !header.status && paidIndex(db, "Received").get(header.id)) settleInvoices(db, [header.id]); // the total may have changed
       log(existing ? "Invoice updated" : "Invoice created", `${header.id}${header.status ? " · " + header.status : ""}`); out = null; break;
     }
-    case "delete_invoice": { const inv = byId("invoices", params.id); if (inv) undoInvoice(db, inv); removeRow("invoices", params.id); releasePayments(db, params.id); db.invoice_items = db.invoice_items.filter(i => i.invoice_id !== params.id); log("Invoice deleted", params.id); out = null; break; }
+    case "delete_invoice": { guardReturned(db, params.id, { remove: true }); const inv = byId("invoices", params.id); if (inv) undoInvoice(db, inv); removeRow("invoices", params.id); releasePayments(db, params.id); db.returns.filter(r => r.allocations?.some(a => a.ref === params.id)).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); }); db.invoice_items = db.invoice_items.filter(i => i.invoice_id !== params.id); log("Invoice deleted", params.id); out = null; break; }
     // Counts and corrections, and screens that move stock themselves. `ordered: true` means goods bought earlier have arrived.
     case "adjust_stock": {
       const p = byId("products", params.pid); if (!p) throw new Error("Product not found");
@@ -141,14 +148,15 @@ export async function sbPost(action, params = {}) {
       const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...header } : header);
       if (items?.length) { db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== header.id); items.forEach(it => db.purchase_items.push({ id: uuid(), ...it, purchase_id: header.id })); }
       syncPurchase(db, byId("vendors_purchases", header.id));
+      useCredit(db, "Made", byId("vendors_purchases", header.id).vendor_id);
       log(r === "inserted" ? "Purchase created" : "Purchase updated", header.id); out = null; break;
     }
     case "delete_purchase": { const pur = byId("vendors_purchases", params.id); if (pur) undoPurchase(db, pur); removeRow("vendors_purchases", params.id); releasePayments(db, params.id); log("Purchase deleted", params.id); db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== params.id); out = null; break; }
     case "payments": { let rows = sortDesc(db.payments, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.type) rows = rows.filter(p => p.type === params.type); if (params.party_id) rows = rows.filter(p => p.party_id === params.party_id); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
+    case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; if (pay.account_id === undefined && !byId("payments", pay.id)) pay.account_id = pay.amount_fc == null ? usualAccount(db.bank_accounts, CONFIG.currency, pay.method) : ""; savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
     case "delete_payment": removePayment(db, params.id); log("Payment deleted", params.id); out = null; break;
     case "expenses": { let rows = sortDesc(db.expenses, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.category) rows = rows.filter(e => e.category === params.category); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_expense": upsertRow("expenses", { by: CURRENT_USER.email, ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
+    case "upsert_expense": upsertRow("expenses", { by: CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
     case "delete_expense": removeRow("expenses", params.id); log("Expense deleted", params.id); out = null; break;
     case "bulk_import_financial": { const counts = {}; ["customers", "vendors", "invoices", "payments", "expenses"].forEach(t => { (params[t] || []).forEach(r => upsertRow(t, r)); counts[t] = (params[t] || []).length; }); (params.purchases || []).forEach(r => upsertRow("vendors_purchases", r)); counts.purchases = (params.purchases || []).length; emit(); return { success: true, counts }; }
     case "merge_customers": {
@@ -160,14 +168,16 @@ export async function sbPost(action, params = {}) {
         const paymentChanges = db.payments.filter(p => mergeIds.includes(p.party_id) && p.type === "Received").map(p => ({ id: p.id, originalPartyId: p.party_id }));
         db.invoices.forEach(i => { if (mergeIds.includes(i.cust_id)) i.cust_id = keepId; });
         db.payments.forEach(p => { if (mergeIds.includes(p.party_id) && p.type === "Received") p.party_id = keepId; });
+        const returnChanges = db.returns.filter(r => mergeIds.includes(r.cust_id)).map(r => ({ id: r.id, originalCustId: r.cust_id }));
+        db.returns.forEach(r => { if (mergeIds.includes(r.cust_id)) r.cust_id = keepId; });
         db.customers = db.customers.filter(c => !mergeIds.includes(c.id));
-        snapshotGroups.push({ keepId, mergeIds, mergedCustomers: clone(mergedCustomers), invoiceChanges, paymentChanges });
+        snapshotGroups.push({ keepId, mergeIds, mergedCustomers: clone(mergedCustomers), invoiceChanges, paymentChanges, returnChanges });
       }
       log("Customers merged", `${snapshotGroups.length} group(s)`);
       out = { snapshot: { groups: snapshotGroups } }; break;
     }
     case "undo_merge_customers": {
-      for (const g of params.groups || []) { (g.mergedCustomers || []).forEach(c => upsertRow("customers", c)); (g.invoiceChanges || []).forEach(ch => { const i = byId("invoices", ch.id); if (i) i.cust_id = ch.originalCustId; }); (g.paymentChanges || []).forEach(ch => { const p = byId("payments", ch.id); if (p) p.party_id = ch.originalPartyId; }); }
+      for (const g of params.groups || []) { (g.mergedCustomers || []).forEach(c => upsertRow("customers", c)); (g.invoiceChanges || []).forEach(ch => { const i = byId("invoices", ch.id); if (i) i.cust_id = ch.originalCustId; }); (g.paymentChanges || []).forEach(ch => { const p = byId("payments", ch.id); if (p) p.party_id = ch.originalPartyId; }); (g.returnChanges || []).forEach(ch => { const r = byId("returns", ch.id); if (r) r.cust_id = ch.originalCustId; }); }
       log("Merge undone", ""); out = null; break;
     }
     case "rider_permissions": out = db.rider_payment_permissions; break;
@@ -178,6 +188,13 @@ export async function sbPost(action, params = {}) {
     case "list": { const t = db[params.table]; if (!t) throw new Error(`Unknown table: ${params.table}`); out = params.order ? sortDesc(t, params.order) : t; break; }
     case "upsert": { if (!db[params.table]) throw new Error(`Unknown table: ${params.table}`); const row = { ...params.row }; if (!row[params.key || "id"]) row[params.key || "id"] = params.prefix ? nextNumber(db[params.table], params.prefix) : uuid(); const r = upsertRow(params.table, row, params.key || "id"); log(`${params.label || params.table} ${r}`, row.name || row.id); out = row; break; }
     case "remove": { if (!db[params.table]) throw new Error(`Unknown table: ${params.table}`); removeRow(params.table, params.id, params.key || "id"); log(`${params.label || params.table} deleted`, params.id); out = null; break; }
+    // The bank or cash account a payment or expense went through. Without an id: every one that has no account yet.
+    case "set_account": {
+      const open = r => { const a = r.account_id && byId("bank_accounts", r.account_id); return !a || a.currency !== CONFIG.currency; };
+      const rows = params.id ? [...db.payments, ...db.expenses].filter(r => r.id === params.id) : [...db.payments, ...db.expenses].filter(open);
+      rows.forEach(r => { r.account_id = params.account_id; });
+      log("Bank account set", `${params.id || `${rows.length} entries`} · ${byId("bank_accounts", params.account_id)?.name || "none"}`); out = { count: rows.length }; break;
+    }
     case "audit_log": out = db.audit_log; break;
     case "log": log(params.action, params.detail); out = null; break;
     default: throw new Error(`Unknown action: ${action}`);
