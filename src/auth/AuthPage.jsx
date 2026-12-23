@@ -1,5 +1,5 @@
-// Sign in, create account, forgot password and set-new-password screens.
-import { useState } from "react";
+// Sign in, create account, forgot password, set-new-password and confirm-your-email screens.
+import { useState, useEffect } from "react";
 import { ArrowLeft, Eye, EyeOff, Mail, ShieldCheck, Boxes, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { VERTICAL_LIST } from "../verticals/index.js";
 import { THEMES } from "../lib/theme.js";
@@ -16,6 +16,9 @@ const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
 export const Field = ({ label, children, hint }) => <div style={{ marginBottom: 14 }}><label style={lbl}>{label}</label>{children}{hint && <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{hint}</div>}</div>;
 export const Err = ({ children }) => children ? <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(248,113,113,0.14)", border: "1px solid rgba(248,113,113,0.4)", color: "#FECACA", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div> : null;
 const Ok = ({ children }) => <div role="status" style={{ display: "flex", gap: 8, alignItems: "flex-start", background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", color: "#BBF7D0", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}><CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />{children}</div>;
+
+// Opens in a new tab so a half-filled form is not lost.
+export const Terms = () => <>I agree to the <a href="#terms" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>terms of service</a> and <a href="#privacy" target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>privacy policy</a>.</>;
 
 export const PasswordInput = ({ value, onChange, id, autoComplete, placeholder }) => {
   const [show, setShow] = useState(false);
@@ -92,7 +95,7 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
               {[["sample", "Sample data", "Explore with fictional records"], ["blank", "Start empty", "Begin with your own business"]].map(([k, t, d]) => <button type="button" key={k} onClick={() => set("seedMode", k)} aria-pressed={f.seedMode === k} style={{ textAlign: "left", background: f.seedMode === k ? "rgba(99,102,241,0.25)" : "rgba(255,255,255,0.06)", border: `1.5px solid ${f.seedMode === k ? (THEMES[f.edition]?.accent || "#67E8F9") : "rgba(255,255,255,0.16)"}`, borderRadius: 10, padding: "10px 12px", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{t}</div><div style={{ fontSize: 11, opacity: 0.7 }}>{d}</div></button>)}
             </div>
           </Field>
-          <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12, opacity: 0.85, marginBottom: 16, cursor: "pointer", lineHeight: 1.5 }}><input type="checkbox" checked={f.agree} onChange={e => set("agree", e.target.checked)} style={{ marginTop: 2 }} /><span>I agree to the terms of service and privacy policy. My business data stays private to my workspace.</span></label>
+          <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12, opacity: 0.85, marginBottom: 16, cursor: "pointer", lineHeight: 1.5 }}><input type="checkbox" checked={f.agree} onChange={e => set("agree", e.target.checked)} style={{ marginTop: 2 }} /><span><Terms /></span></label>
         </>}
 
         <button type="submit" disabled={busy} style={{ ...btn, opacity: busy ? 0.7 : 1 }}>{busy ? "Please wait…" : mode === "register" ? "Create my account" : mode === "forgot" ? "Send reset link" : "Sign in"}</button>
@@ -108,10 +111,21 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
   );
 }
 
-export function SetPassword({ backend, onDone }) {
-  const [pw, setPw] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
-  const submit = async e => { e.preventDefault(); if (pw.length < 8) return setErr("Use a password of at least 8 characters."); setBusy(true); try { await backend.updatePassword(pw); onDone(); } catch (x) { setErr(x.message); setBusy(false); } };
-  return <Shell backend={backend} onHome={onDone}><form onSubmit={submit} style={card}><h1 style={{ fontSize: 26, margin: "0 0 14px" }}>Choose a new password</h1><Err>{err}</Err><Field label="New password" hint="At least 8 characters."><PasswordInput value={pw} onChange={setPw} autoComplete="new-password" /></Field><button type="submit" disabled={busy} style={btn}>{busy ? "Saving…" : "Save password"}</button></form></Shell>;
+// With a token (from our email) the link is only used up when the person saves, so an email scanner that opens the
+// page cannot spend it. If saving then fails, the link has done its job and only the password step is repeated.
+export function SetPassword({ backend, token, onDone, onForgot }) {
+  const [pw, setPw] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [opened, setOpened] = useState(!token);
+  const submit = async e => { e.preventDefault(); if (pw.length < 8) return setErr("Use a password of at least 8 characters."); setErr(""); setBusy(true); try { if (!opened) { await backend.openResetLink(token); setOpened(true); } await backend.updatePassword(pw); onDone(); } catch (x) { setErr(x.message); setBusy(false); } };
+  return <Shell backend={backend} onHome={onDone}><form onSubmit={submit} style={card}><h1 style={{ fontSize: 26, margin: "0 0 14px" }}>Choose a new password</h1><Err>{err}</Err><Field label="New password" hint="At least 8 characters."><PasswordInput value={pw} onChange={setPw} autoComplete="new-password" /></Field><button type="submit" disabled={busy} style={btn}>{busy ? "Saving…" : "Save password"}</button>{onForgot && !opened && <div style={{ marginTop: 16, textAlign: "center" }}><button type="button" style={link} onClick={onForgot}>Send me a new link</button></div>}</form></Shell>;
+}
+
+// Opened from the confirm-your-email link, signed in or not.
+export function VerifyEmail({ backend, token, onDone }) {
+  const [s, setS] = useState("busy"); const [err, setErr] = useState("");
+  useEffect(() => { let dead = false; backend.confirmEmail(token).then(ok => { if (!dead) setS(ok ? "ok" : "bad"); }).catch(e => { if (!dead) { setErr(e.message); setS("error"); } }); return () => { dead = true; }; }, [backend, token]);
+  if (s === "busy") return <Notice title="Confirming your email…" />;
+  if (s === "ok") return <Notice title="Your email is confirmed" actions={<NoticeBtn primary onClick={onDone}>Continue</NoticeBtn>}>Thank you. We can now reach you about your workspace.</Notice>;
+  return <Notice title="We could not confirm your email" actions={<NoticeBtn primary onClick={onDone}>Continue</NoticeBtn>}>{s === "bad" ? "This link has expired or is not complete. Sign in and choose \"Send the link\" to get a new one." : `${err} Please open the link again in a moment.`}</Notice>;
 }
 
 export function Notice({ title, children, actions }) {

@@ -19,6 +19,14 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     }
     return { missing: true };                       // relay or network error
   };
+  // Calls the tradedesk-mail edge function (password reset and confirm-your-email links).
+  const NO_MAIL = "We cannot send emails at the moment. Please contact us for help.";
+  const callMail = async body => {
+    const { error } = await sb.functions.invoke("tradedesk-mail", { body });
+    if (!error) return;
+    let payload = null; if (error.name === "FunctionsHttpError") { try { payload = await error.context.clone().json(); } catch { /* not JSON */ } }
+    throw new Error(payload?.error || NO_MAIL);
+  };
   return {
     mode: "supabase",
     async getWorkspace() {
@@ -27,18 +35,23 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
       if (!session) return null;
       const w = await rpc("my_workspace");
       const u = session.user;
-      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder };
+      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder, emailVerified: w?.email_verified !== false };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { app: "tradedesk", full_name: fullName, company, edition, phone, country, seed_mode: seedMode, invite_token: inviteToken || undefined } } });
       if (error) throw new Error(friendly(error));
       // An existing email returns a user with no identities when email confirmation is on.
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error(friendly("already registered"));
+      if (data.session) callMail({ action: "verify" }).catch(() => {});   // the workspace shows a reminder with "Send the link"
       return { needsConfirm: !data.session };
     },
     async signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(friendly(error)); },
     async signOut() { await sb.auth.signOut(); },
-    async resetPassword(email) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin }); if (error) throw new Error(friendly(error)); },
+    // Our own email, not Supabase's: the project's email template and redirect address may belong to another app.
+    async resetPassword(email) { await callMail({ action: "reset", email }); },
+    async openResetLink(token) { const { error } = await sb.auth.verifyOtp({ type: "recovery", token_hash: token }); if (error) throw new Error(/expired|invalid/i.test(error.message) ? "This link has expired or was already used. Please ask for a new one." : friendly(error)); },
+    async sendVerifyEmail() { await callMail({ action: "verify" }); },
+    async confirmEmail(token) { return rpc("confirm_email", { p_token: token }); },
     async updatePassword(password) { const { error } = await sb.auth.updateUser({ password }); if (error) throw new Error(friendly(error)); },
     // Do not call back into Supabase from inside this callback; the app defers its work.
     onChange(cb) { const { data } = sb.auth.onAuthStateChange((event) => cb(event)); return () => data.subscription.unsubscribe(); },

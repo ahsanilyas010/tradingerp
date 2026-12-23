@@ -130,7 +130,7 @@ function TenantPanel({ t, members, backend, onClose, onSaved }) {
     <Modal title={`🏢 ${t.name}`} onClose={onClose} wide>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <div>
-          {row("Business type", edTitle[t.edition] || t.edition)}{row("Owner", `${t.owner_name || "—"}`)}{row("Email", t.owner_email || "—")}{row("Phone", t.phone || "—")}
+          {row("Business type", edTitle[t.edition] || t.edition)}{row("Owner", `${t.owner_name || "—"}`)}{row("Email", t.owner_email ? `${t.owner_email}${t.owner_verified === false ? " (not confirmed)" : ""}` : "—")}{row("Phone", t.phone || "—")}
           {row("Joined", day(t.created_at))}{row("Last active", ago(t.last_seen_at))}{row("Starting data", t.seed_mode)}{row("Invoices / customers", `${t.invoices.toLocaleString()} / ${t.customers}`)}{row("Data stored", `${t.data_kb} KB`)}
           <div style={{ display: "flex", gap: 8, margin: "12px 0", flexWrap: "wrap" }}>
             {t.owner_email && <a href={`mailto:${t.owner_email}`} style={{ textDecoration: "none" }}><Btn sm v="secondary"><span style={{ display: "inline-flex", gap: 5, alignItems: "center" }}><Mail size={12} /> Email</span></Btn></a>}
