@@ -57,3 +57,19 @@ test("given a direct call, saving settings cannot change a role, another person 
   await a.api.from("tenant_members").update({ role: "viewer" }).eq("user_id", b.userId);
   expect(row(b.userId).role).toBe("owner");
 });
+
+test("given a client's own lists and invoice prefix, they are kept with the workspace and used in the forms", async ({ page }) => {
+  const email = newEmail("lists"); await createAccount({ email, company: "Lists Co" }); await signIn(page, email);
+  await page.goto("/app/settings");
+  await page.getByLabel("Expense categories").fill("Diesel\nTea");
+  await page.getByLabel("Invoice Prefix").fill("ab/27");
+  const saved = page.waitForResponse(r => r.url().includes("/rpc/save_snapshot") && r.ok());
+  await page.getByRole("button", { name: "Save Settings" }).last().click(); await saved;
+
+  await page.goto("/app/expenses");                                     // a full load, so this comes from the database
+  await page.getByRole("button", { name: "+ Add Expense" }).click();
+  await expect(page.getByRole("dialog").locator("option", { hasText: "Diesel" })).toHaveCount(1);
+  await expect(page.getByRole("dialog").locator("option", { hasText: "Salaries" })).toHaveCount(0);
+  await page.goto("/app/settings");
+  await expect(page.getByText("AB-27-1000")).toBeVisible();
+});

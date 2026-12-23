@@ -10,8 +10,8 @@ import { fmt } from "../../lib/config.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
 import { vendorLedger, bookPaymentPkr, fmtIdr, toPkr, round2, latestPrices } from "../../lib/exportCalc.js";
 import { useFx, usePrimary, dual, Money, RateCmp, FxStrip, Chips, BigModal, InfoGrid, Row, Empty, Loading, perK, esc, nextId } from "./common.jsx";
+import { options, startWith } from "../../lib/settings.js";
 
-const METHODS = ["Bank Transfer (TT)", "Cash (Jakarta office)", "Money changer", "Card"];
 const ST = { Paid: [G.mid, G.pale], "Part paid": [G.amber, "#FFF4E5"], Unpaid: [G.red, G.pink], Open: [G.amber, "#FFF4E5"], Applied: [G.mid, G.pale] };
 const StPill = ({ s }) => { const [c, b] = ST[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
 const invStatus = i => (i.balanceFc === 0 ? "Paid" : i.paidFc > 0 ? "Part paid" : "Unpaid");
@@ -99,7 +99,7 @@ export const VendorInvoicesPage = ({ ctx }) => {
 
 const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
   const [items, setItems] = useState(null);
-  const [pay, setPay] = useState({ fc: "", rateK: perK(fx.rate), date: todayStr(), method: METHODS[0], bank_ref: "" });
+  const [pay, setPay] = useState({ fc: "", rateK: perK(fx.rate), date: todayStr(), method: startWith("vendorMethods"), bank_ref: "" });
   const [advId, setAdvId] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => { let on = true; sbPost("purchase_items", { purchase_id: inv.id }).then(d => on && setItems(d || [])); return () => { on = false; }; }, [inv.id, ctx.dataVersion]);
   const open = row?.openAdvances || [];
@@ -142,7 +142,7 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
               <Inp label="Pay (Rp)" type="number" value={pay.fc} placeholder={String(Math.round(inv.balanceFc))} onChange={e => setPay(s => ({ ...s, fc: e.target.value }))} />
               <Inp label="Rate paid (PKR / Rp 1,000)" type="number" step="0.01" value={pay.rateK} onChange={e => setPay(s => ({ ...s, rateK: e.target.value }))} />
               <Inp label="Date" type="date" value={pay.date} onChange={e => setPay(s => ({ ...s, date: e.target.value }))} />
-              <Sel label="Method" value={pay.method} onChange={e => setPay(s => ({ ...s, method: e.target.value }))}>{METHODS.map(m => <option key={m}>{m}</option>)}</Sel>
+              <Sel label="Method" value={pay.method} onChange={e => setPay(s => ({ ...s, method: e.target.value }))}>{options("vendorMethods", pay.method).map(m => <option key={m}>{m}</option>)}</Sel>
               <AccountSel label="Paid from" value={pay.account_id || ""} onChange={v => setPay(s => ({ ...s, account_id: v }))} />
             </div>
             <Inp label="Bank / transfer reference" value={pay.bank_ref} onChange={e => setPay(s => ({ ...s, bank_ref: e.target.value }))} placeholder="TT number" />
@@ -291,7 +291,7 @@ export const AdvancesPage = ({ ctx }) => {
 };
 
 const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
-  const [f, setF] = useState({ vendor_id: init.vendor_id || "", date: todayStr(), fc: "", rateK: perK(fx.rate), method: METHODS[0], bank_ref: "", notes: "", inv_id: "" });
+  const [f, setF] = useState({ vendor_id: init.vendor_id || "", date: todayStr(), fc: "", rateK: perK(fx.rate), method: startWith("vendorMethods"), bank_ref: "", notes: "", inv_id: "" });
   const [busy, setBusy] = useState(false);
   const row = ledger.find(l => l.vendor.id === f.vendor_id);
   const unpaid = (row?.invoices || []).filter(i => i.balanceFc > 0);
@@ -314,7 +314,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
           <Inp label="Amount (Rp)" type="number" value={f.fc} onChange={e => setF(s => ({ ...s, fc: e.target.value }))} placeholder="0" />
           <Inp label="Rate paid (PKR / Rp 1,000)" type="number" step="0.01" value={f.rateK} onChange={e => setF(s => ({ ...s, rateK: e.target.value }))} />
           <Inp label="Date paid" type="date" value={f.date} onChange={e => setF(s => ({ ...s, date: e.target.value }))} />
-          <Sel label="Method" value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value }))}>{METHODS.map(m => <option key={m}>{m}</option>)}</Sel>
+          <Sel label="Method" value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value }))}>{options("vendorMethods", f.method).map(m => <option key={m}>{m}</option>)}</Sel>
           <AccountSel label="Paid from" value={f.account_id || ""} onChange={v => setF(s => ({ ...s, account_id: v }))} />
         </div>
         <div style={{ background: G.pale, borderRadius: 8, padding: "9px 12px", fontSize: 12 }}>{fmtIdr(fc)} = <b>{fmt(fc * rate)}</b> at Rp 1,000 = PKR {f.rateK || "0"}</div>

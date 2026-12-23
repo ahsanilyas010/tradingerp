@@ -10,6 +10,7 @@ import { initDb, loadDb, setCurrentUser } from "./data/mockApi.js";
 import { buildSeed, buildBlank } from "./data/seed.js";
 import { PROFILES } from "./data/profiles.js";
 import { setCompany, setConfig, CONFIG } from "./lib/config.js";
+import { cleanSettings } from "./lib/settings.js";
 import { startPersistence } from "./lib/persist.js";
 import Landing from "./Landing.jsx";
 import AuthPage, { SetPassword, VerifyEmail, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
@@ -34,7 +35,7 @@ function PublicDemo({ vkey, screen, onExit }) {
   const [vertical, setVertical] = useState(null);
   useEffect(() => {
     const v = getVertical(vkey);
-    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
+    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", taxRate: 18, settings: cleanSettings(null, vkey), vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
     setVertical(v);
   }, [vkey]);
   if (!vertical) return null;
@@ -72,7 +73,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
         if (dead) return;
         loadDb(db, t.edition);
         setCompany(company);
-        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? CONFIG.taxRate, vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
+        setConfig({ currency: snap?.config?.currency || "PKR", taxRate: snap?.config?.taxRate ?? 18, settings: cleanSettings(snap?.config?.settings, t.edition), vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
         setCurrentUser({ email: owner.email, displayName: owner.name });
         const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => setSave({ s, m }), { readOnly: isReadOnly(ws.role) });
         persist.current = p;
