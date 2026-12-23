@@ -2,14 +2,16 @@
 // entry is stored on the phone and sent in the background (sync.js), so a weak connection never holds anyone up.
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { FileSignature, FileText, HandCoins, Package, Receipt, ChevronLeft, Plus, X, Check, Clock, TriangleAlert, Share2, LayoutDashboard, LogOut, Download, WifiOff } from "lucide-react";
-import { CONFIG, fmt, fmtCur, setConfig } from "../lib/config.js";
+import { CONFIG, fmtCur, setConfig } from "../lib/config.js";
+import { rateNumber, rateText, rateUnit } from "../lib/currency.js";
 import { applyTheme } from "../lib/theme.js";
 import { readPrefs } from "../lib/prefs.js";
 import { canDo, isReadOnly } from "../lib/access.js";
 import { getVertical } from "../verticals/index.js";
+import { AllCurrencies } from "../verticals/shared.jsx";
 import { linkTo } from "../lib/router.js";
 import { G } from "../apt/AptCrm.jsx";
-import { KINDS, amountOf, blankEntry, problemWith, shareText, totalsOf, withSeenTaxes } from "./entries.js";
+import { FOREIGN, KINDS, abroad, amountOf, blankEntry, bookedAmount, currencyOf, freshRate, inCurrency, listPrice, problemWith, shareText, totalsOf, withSeenTaxes } from "./entries.js";
 import { addEntry, removeEntry, startSync } from "./sync.js";
 import { readBook, readDraft, readOutbox, writeDraft } from "./store.js";
 import { install, installWay, onInstallChange } from "./install.js";
@@ -40,7 +42,10 @@ export default function QuickApp({ backend, ws, onSignOut }) {
 
   // The phone's Back button closes the form instead of leaving the app.
   useEffect(() => { const back = () => setOpen(null); window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back); }, []);
-  const openForm = (kind, data, replaces) => { window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, currency: book?.currency, data: data || readDraft(ws, kind) || blankEntry(kind) }); };
+  const openForm = (kind, data, replaces, was) => {
+    const draft = data || readDraft(ws, kind) || blankEntry(kind);
+    window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, currency: book?.currency, data: book ? freshRate(draft, book, was || draft.base) : draft });
+  };
   const closeForm = () => window.history.back();
 
   const kinds = isReadOnly(ws.role) ? [] : Object.keys(KINDS).filter(k => canDo(ws.role, KINDS[k].needs));
@@ -52,7 +57,7 @@ export default function QuickApp({ backend, ws, onSignOut }) {
     setRows(readOutbox(ws)); setNote(`${KINDS[open.kind].label} saved`); closeForm(); sync.current.send();
   };
   const share = async e => {
-    const text = shareText(e, e.ref, book?.company || CONFIG.company.name, n => fmtCur(n, e.currency));
+    const text = shareText(e, e.ref, book?.company || CONFIG.company.name, n => fmtCur(n, currencyOf(e)));
     try { if (navigator.share) await navigator.share({ text }); else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener"); } catch { /* closed without sharing */ }
   };
   const leave = () => { if (!waiting || confirm(`${waiting} ${waiting === 1 ? "entry is" : "entries are"} not sent yet. They stay on this phone and are sent when you sign in here again. Sign out?`)) onSignOut(); };
@@ -71,7 +76,7 @@ export default function QuickApp({ backend, ws, onSignOut }) {
         {!book && net.phase === "offline" && <p className="qk-warn"><WifiOff size={18} />Your customer and product lists load the first time you are online.</p>}
         {kinds.length ? <div className="qk-tiles">{kinds.map(k => { const Icon = ICONS[k]; return <button key={k} onClick={() => openForm(k)}><Icon size={26} /><b>{KINDS[k].label}</b><span>{readDraft(ws, k) ? "Continue your draft" : HINTS[k]}</span></button>; })}</div>
           : <p className="qk-warn">Your role can only view this workspace, so there is nothing to record here.</p>}
-        {problems.length > 0 && <section><h2>Needs your attention</h2>{problems.map(e => <Entry key={e.id} e={e} onFix={() => openForm(e.kind, e.data, e.id)} onDelete={() => { if (confirm("Delete this entry? It was never saved to your workspace.")) setRows(removeEntry(ws, e.id)); }} />)}</section>}
+        {problems.length > 0 && <section><h2>Needs your attention</h2>{problems.map(e => <Entry key={e.id} e={e} onFix={() => openForm(e.kind, e.data, e.id, e.currency)} onDelete={() => { if (confirm("Delete this entry? It was never saved to your workspace.")) setRows(removeEntry(ws, e.id)); }} />)}</section>}
         {rows.length > problems.length && <section><h2>Recorded on this phone</h2>{rows.filter(e => e.state !== "problem").map(e => <Entry key={e.id} e={e} onShare={["quote", "invoice"].includes(e.kind) && e.ref ? () => share(e) : null} />)}</section>}
         {way === "button" && <button className="qk-install" onClick={install}><Download size={18} />Install TradeDesk on this device</button>}
         {way === "iphone" && <p className="qk-tip"><Share2 size={18} /><span>To install TradeDesk on this iPhone, open this page in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.</span></p>}
@@ -87,14 +92,14 @@ function Status({ net, waiting, onRetry }) {
 }
 
 function Entry({ e, onShare, onFix, onDelete }) {
-  const d = e.data, Icon = ICONS[e.kind] || FileText, amount = amountOf(e);
+  const d = e.data, Icon = ICONS[e.kind] || FileText, amount = amountOf(e), booked = bookedAmount(e);
   const what = e.kind === "stock" ? `${d.name}, ${d.qty} ${d.direction === "in" ? "in" : "out"}` : e.kind === "expense" ? d.category : d.party.name;
   const doc = e.ref && ["quote", "invoice"].includes(e.kind) ? e.ref : e.kind === "payment" ? (d.type === "Made" ? "Payment made" : "Payment received") : KINDS[e.kind]?.label;
   return <div className={`qk-entry ${e.state}`}>
     <Icon size={20} />
-    <div><b>{what}</b><span>{doc}</span>{e.state === "problem" && <em>{e.error}</em>}
+    <div><b>{what}</b><span>{doc}{booked != null && `, ${fmtCur(booked, e.currency)} at ${rateText(d.fx_rate, d.currency, e.currency)}`}</span>{e.state === "problem" && <em>{e.error}</em>}
       {onFix && <p><button onClick={onFix}>Correct it</button><button onClick={onDelete}>Delete</button></p>}</div>
-    <div className="qk-right">{amount != null && <b>{fmtCur(amount, e.currency)}</b>}<span>{e.state === "saved" ? <><Check size={13} />Saved</> : e.state === "waiting" ? <><Clock size={13} />Waiting</> : <><TriangleAlert size={13} />Not saved</>}</span></div>
+    <div className="qk-right">{amount != null && <b>{fmtCur(amount, currencyOf(e))}</b>}<span>{e.state === "saved" ? <><Check size={13} />Saved</> : e.state === "waiting" ? <><Clock size={13} />Waiting</> : <><TriangleAlert size={13} />Not saved</>}</span></div>
     {onShare && <button className="qk-share" onClick={onShare} aria-label={`Share ${e.ref}`}><Share2 size={18} /></button>}
   </div>;
 }
@@ -104,22 +109,29 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
   const set = patch => { setErr(""); setD(p => ({ ...p, ...patch })); };
   // Kept on the phone while typing, so a call or a closed app does not lose it.
   const touched = useRef(false);
-  useEffect(() => { if (touched.current && !replaces) writeDraft(ws, kind, d); touched.current = true; }, [d]); // eslint-disable-line
+  useEffect(() => { if (touched.current && !replaces) writeDraft(ws, kind, { ...d, base: currency }); touched.current = true; }, [d]); // eslint-disable-line
   const Icon = ICONS[kind], lines = kind === "quote" || kind === "invoice", full = lines ? withSeenTaxes(d, book) : d, w = word.toLowerCase();
   const submit = ev => { ev.preventDefault(); const p = problemWith(kind, d) || onSave(full); if (p) setErr(p); };
   // Money paid to suppliers abroad is settled in their currency on the vendor screens, not here.
   const canPay = kind === "payment" && canDo(ws.role, "finance") && ws.tenant.edition !== "exporter";
   const product = book.products.find(p => p.id === d.product_id);
+  const base = currency || CONFIG.currency, fx = abroad(d, base), shown = fx.currency || base, sold = FOREIGN.includes(kind) && d.type !== "Made";
+  // Until the person chooses a currency themselves, it is the customer's own. An amount typed before is not carried over.
+  const forCustomer = (party, own) => { setErr(""); setD(p => { const next = { ...p, party }; if (!sold || p.picked) return next; const moved = inCurrency(next, own || base, book, base); return moved === next || p.amount === undefined ? moved : { ...moved, amount: "" }; }); };
   return (
     <form className="qk qk-form" onSubmit={submit} noValidate>
       <header className="qk-top"><button type="button" onClick={onClose} aria-label="Back"><ChevronLeft size={24} /></button><h1><Icon size={20} />{KINDS[kind].label}</h1></header>
       <main>
-        {canPay && <Choice value={d.type} options={[["Received", "Money received"], ["Made", "Money paid"]]} onChange={type => set({ type, party: null })} />}
+        {canPay && <Choice value={d.type} options={[["Received", "Money received"], ["Made", "Money paid"]]} onChange={type => set({ type, party: null, currency: undefined, fx_rate: undefined, picked: undefined })} />}
         {(lines || kind === "payment") && (d.type === "Made"
           ? <Picker label="Vendor" value={d.party?.name} list={book.vendors} onPick={v => set({ party: { id: v.id, name: v.name } })} onClear={() => set({ party: null })} />
-          : <Picker label={word} value={d.party?.name} list={book.customers} onPick={c => set({ party: { id: c.id, name: c.name } })} onClear={() => set({ party: null })} addLabel={n => `Add “${n}” as a new ${w}`} onAdd={name => set({ party: { name, mobile: "" } })} />)}
+          : <Picker label={word} value={d.party?.name} list={book.customers} onPick={c => forCustomer({ id: c.id, name: c.name }, kind === "payment" ? c.pays : c.currency)} onClear={() => set({ party: null })} addLabel={n => `Add “${n}” as a new ${w}`} onAdd={name => forCustomer({ name, mobile: "" })} />)}
         {d.party && !d.party.id && <label>Mobile number of the new {w} (optional)<input type="tel" value={d.party.mobile || ""} onChange={e => set({ party: { ...d.party, mobile: e.target.value } })} /></label>}
-        {lines && <Lines items={d.items} products={book.products} free={!(kind === "quote" && ws.tenant.edition === "wholesale")} onChange={items => set({ items })} />}
+        {sold && <div className={!fx.currency || book.rates?.[fx.currency] ? "qk-two" : "qk-stack"}>
+          <label>Currency<select aria-label="Currency" value={shown} onChange={e => { const to = e.target.value; setErr(""); setD(p => ({ ...inCurrency(p, to, book, base), picked: true })); }}>{[...new Set([base, ...(book.currencies || []), shown])].map(c => <option key={c}>{c}</option>)}<optgroup label="Other currencies"><AllCurrencies not={[base, ...(book.currencies || []), shown]} /></optgroup></select></label>
+          {fx.currency && <Rate key={fx.currency} code={fx.currency} base={base} rate={fx.rate} last={book.rates?.[fx.currency]} typed={d.rate_typed} onChange={fx_rate => set({ fx_rate, rate_typed: true })} />}
+        </div>}
+        {lines && <Lines items={d.items} products={book.products} price={p => listPrice(p, shown, fx.rate, base)} money={n => fmtCur(n, shown)} free={!(kind === "quote" && ws.tenant.edition === "wholesale")} onChange={items => set({ items })} />}
         {kind === "stock" && <>
           <Choice value={d.direction} options={[["in", "Goods in"], ["out", "Goods out"]]} onChange={direction => set({ direction })} />
           <Picker label="Product" value={d.name} list={book.products.filter(p => p.stock != null)} detail={p => `${p.stock.toLocaleString()} ${p.unit}`} onPick={p => set({ product_id: p.id, name: p.name })} onClear={() => set({ product_id: "", name: "" })} />
@@ -129,25 +141,36 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
           <p className="qk-tip">Invoices and purchases already move stock. Use this only for other changes.</p>
         </>}
         {kind === "expense" && <label>What was it for?<select value={d.category} onChange={e => set({ category: e.target.value })}><option value="">Choose…</option>{(book.categories.length ? book.categories : ["Misc"]).map(c => <option key={c}>{c}</option>)}</select></label>}
-        {(kind === "payment" || kind === "expense") && <label>Amount ({currency || CONFIG.currency})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
+        {(kind === "payment" || kind === "expense") && <label>Amount ({shown})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
         {kind === "payment" && <Choice label="How was it paid?" value={d.method} options={(book.methods || ["Cash"]).map(m => [m, m])} onChange={method => set({ method })} />}
-        {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => set({ date: e.target.value })} /></label>
+        {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => { const date = e.target.value; setErr(""); setD(p => freshRate({ ...p, date }, book)); }} /></label>
           {kind === "quote" && <label>Valid until<input type="date" value={d.valid_until} onChange={e => set({ valid_until: e.target.value })} /></label>}</div>}
         {kind !== "stock" && <label>Note (optional)<input value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>}
       </main>
-      <footer>{err && <p role="alert">{err}</p>}{lines && totalsOf(full).map(l => <div key={l.label} className={l.strong ? "" : "qk-sub"}><span>{l.label}</span><b>{fmtCur(l.value, currency)}</b></div>)}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
+      <footer>{err && <p role="alert">{err}</p>}{lines && totalsOf(full, base).map(l => <div key={l.label} className={l.strong ? "" : "qk-sub"}><span>{l.label}</span><b>{fmtCur(l.value, shown)}</b></div>)}{fx.rate > 0 && <div className="qk-sub"><span>In your books, at {rateText(fx.rate, shown, base)}</span><b>{fmtCur(amountOf({ kind, data: full, currency: base }) * fx.rate, base)}</b></div>}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
     </form>
   );
 }
 
 const Choice = ({ label, value, options, onChange }) => <fieldset className="qk-choice">{label && <legend>{label}</legend>}{options.map(([v, l]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{l}</button>)}</fieldset>;
 
-function Lines({ items, products, free, onChange }) {
+// The rate of the day it is recorded, written the way people quote it: a weak currency per 1,000.
+function Rate({ code, base, rate, last, typed, onChange }) {
+  const [mine, setMine] = useState(null), now = rateUnit(rate), written = { unit: now, text: rate ? rateNumber(rate, now) : "" }, { unit, text } = (typed && mine) || written;
+  const type = (t, u) => { setMine({ text: t, unit: u }); onChange(Number(t) / u || ""); };
+  return <label>{base} for {code} {last ? unit.toLocaleString() : ""}
+    <span className="qk-rate">{!last && <select aria-label="Rate is for" value={unit} onChange={e => type(text, Number(e.target.value))}>{[1, 100, 1000, 1000000].map(u => <option key={u} value={u}>{u.toLocaleString()}</option>)}</select>}
+      <input aria-label="Exchange rate" inputMode="decimal" type="number" step="any" min="0" value={text} onChange={e => type(e.target.value, unit)} placeholder="Rate" /></span>
+    {last > 0 && rate > 0 && (rate > last * 1.4 || rate < last / 1.4) && <em>Very different from the last rate, {rateText(last, code, base)}</em>}
+  </label>;
+}
+
+function Lines({ items, products, price, money, free, onChange }) {
   const set = (i, patch) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return <>
     {items.map((it, i) => <div className="qk-line" key={i}>
-      <Picker label={items.length > 1 ? `Item ${i + 1}` : "Item"} value={it.name} list={products} detail={p => fmt(p.price)} onPick={p => set(i, { product_id: p.id, name: p.name, rate: it.rate || (p.price ? String(p.price) : "") })} onClear={() => set(i, { product_id: "", name: "", rate: "" })} addLabel={free ? n => `Use “${n}” (not a stock product)` : null} onAdd={name => set(i, { product_id: "", name })} />
-      <div className="qk-two"><label>Quantity<input inputMode="decimal" type="number" step="any" min="0" value={it.qty} onChange={e => set(i, { qty: e.target.value })} /></label><label>Price of one<input inputMode="decimal" type="number" step="any" min="0" value={it.rate} onChange={e => set(i, { rate: e.target.value })} placeholder="0" /></label></div>
+      <Picker label={items.length > 1 ? `Item ${i + 1}` : "Item"} value={it.name} list={products} detail={p => (price(p) || !p.price ? money(price(p)) : "")} onPick={p => set(i, { product_id: p.id, name: p.name, rate: it.rate || (price(p) ? String(price(p)) : "") })} onClear={() => set(i, { product_id: "", name: "", rate: "", own: undefined })} addLabel={free ? n => `Use “${n}” (not a stock product)` : null} onAdd={name => set(i, { product_id: "", name })} />
+      <div className="qk-two"><label>Quantity<input inputMode="decimal" type="number" step="any" min="0" value={it.qty} onChange={e => set(i, { qty: e.target.value })} /></label><label>Price of one<input inputMode="decimal" type="number" step="any" min="0" value={it.rate} onChange={e => set(i, { rate: e.target.value, own: undefined })} placeholder="0" /></label></div>
       {items.length > 1 && <button type="button" className="qk-remove" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label={`Remove item ${i + 1}`}><X size={18} /></button>}
     </div>)}
     <button type="button" className="qk-add" onClick={() => onChange([...items, { product_id: "", name: "", qty: "1", rate: "" }])}><Plus size={18} />Add another item</button>
