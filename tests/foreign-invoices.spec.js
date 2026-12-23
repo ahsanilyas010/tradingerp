@@ -83,3 +83,26 @@ test("given any edition, a dollar account follows the rate the client enters", a
   await expect(page.getByText("PKR 290,000 at today's rate")).toBeVisible();
   await deposit(); await expect(form.getByLabel("Rate", { exact: true })).toHaveValue("290.00");
 });
+
+for (const { edition, orders } of [{ edition: "exporter" }, { edition: "wholesale", orders: true }]) test(`given a quotation in dollars (${edition}), its invoice is in dollars too`, async ({ page }) => {
+  test.setTimeout(60_000); page.setDefaultTimeout(10_000);
+  const email = newEmail("quote"), { api } = await createAccount({ email, company: "Quote Traders", edition });
+  const { open, form, field } = screen(page), db = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot?.db || {};
+  await signIn(page, email); await expectSaved(page);
+  await open("Products"); await page.getByRole("button", { name: /Add Product/ }).first().click();
+  await field("Product name").fill("Mangoes"); await form.locator("select").first().selectOption({ index: 1 }); await field("Selling price").fill("2800"); await field("Opening stock").fill("500"); if (!orders) await field("Weight per piece (kg)").fill("1");
+  await form.getByRole("button", { name: /Save|Add/ }).last().click();
+  await open("Buyers"); await addCustomer(page, "Dubai Foods", "buyer");
+  await open("Quotations"); await page.getByRole("button", { name: "+ New Quotation" }).click();
+  await field("Buyer").selectOption({ label: "Dubai Foods" }); await form.locator("select").filter({ hasText: "— Product —" }).selectOption({ label: "Mangoes" });
+  await form.getByLabel("Currency").selectOption("USD"); await expect(form.getByPlaceholder("Rate", { exact: true })).toHaveValue("0");
+  await form.getByLabel("Rate", { exact: true }).fill("280"); await form.getByPlaceholder("Qty").fill("100"); await form.getByPlaceholder("Rate", { exact: true }).fill("10.50");
+  await expect(form).toContainText("USD 1,050.00"); await expect(form).toContainText("PKR 294,000"); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/quote-${edition}.png` });
+  await form.getByRole("button", { name: /Save Quotation/ }).click();
+  const row = page.getByRole("row").filter({ hasText: "Dubai Foods" }).first(); await expect(row).toContainText("USD 1,050.00");
+  await row.getByRole("button", { name: "View" }).click(); await expect(form).toContainText("USD 10.50");
+  const popup = page.waitForEvent("popup"); await form.getByRole("button", { name: /Print/ }).click(); const paper = await popup; await expect(paper.locator("body")).toContainText("USD 1,050.00"); await expect(paper.locator("body")).not.toContainText("PKR"); await paper.close();
+  await form.getByRole("button", { name: /Accept/ }).click();
+  if (orders) { await expect(row).toContainText("USD 1,050.00"); for (const step of ["Picking", "Dispatched", "Delivered", "Invoiced"]) await row.getByRole("button", { name: `→ ${step}` }).click(); }
+  await expect.poll(async () => (await db()).invoices?.[0]).toMatchObject({ currency: "USD", total_fc: 1050, fx_rate: 280, total: 294000, status: "Unpaid" });
+});

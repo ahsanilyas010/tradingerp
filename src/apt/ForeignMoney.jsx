@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { G } from "./AptCrm.jsx";
 import { useTable } from "../verticals/shared.jsx";
-import { CurrencySel, useFx } from "../verticals/money.jsx";
+import { CurrencySel, rememberRate, useFx, useRateField } from "../verticals/money.jsx";
 import { asIssued } from "../data/taxDocs.js";
 import { bankBook } from "../data/bankRules.js";
 import { onDbChange } from "../data/mockApi.js";
 import { CONFIG, fmt, fmtCur } from "../lib/config.js";
 import { rateText } from "../lib/currency.js";
+import { movePrice } from "../lib/exportCalc.js";
 
 /** Exchange rates and what money in foreign accounts gained, kept up to date with every change. */
 export function useMoneyAbroad({ payments, expenses, dataVersion }) {
@@ -38,3 +39,21 @@ export const CurrencyFields = ({ fx, currency, onCurrency, rate, disabled, amoun
     {currency !== fx.base && rate.rate > 0 && amount > 0 && <div style={{ gridColumn: "1/-1", fontSize: 11, color: G.muted }}>{what}: <b>{fmt(amount * rate.rate)}</b> at {rateText(rate.rate, currency, fx.base)}</div>}
   </>
 );
+
+/**
+ * The currency of a new quotation or order: its rate, the prices in it, and the fields to show. A customer starts with the
+ * currency they were last billed in.
+ */
+export function useDocCurrency(ctx, { date, setItems }) {
+  const fx = useFx(ctx), [currency, setCurrency] = useState(CONFIG.currency), rate = useRateField({ ...fx, rateOf: c => fx.rateAt(c, date) }, currency);
+  const price = (amount, from, to) => movePrice(amount, from, to, c => (c === currency ? rate.rate : fx.rateAt(c, date)));
+  const pick = to => { setItems(list => list.map(i => ({ ...i, rate: price(i.rate, currency, to) }))); setCurrency(to); };
+  return {
+    fx, currency, rate: rate.rate, pick,
+    pickFor: custId => { const last = ctx.invoices.find(i => i.custId === custId), to = last?.total_fc != null ? last.currency : fx.base; if (last && to !== currency) pick(to); },
+    priceOf: product => price(product.tradePrice, fx.base, currency),
+    remember: () => rememberRate(fx, currency, rate.rate),
+    reset: () => { setCurrency(CONFIG.currency); rate.clear(); },
+    fields: amount => <CurrencyFields fx={fx} currency={currency} onCurrency={pick} rate={rate} amount={amount} />,
+  };
+}
