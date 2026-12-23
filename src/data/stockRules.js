@@ -182,13 +182,17 @@ export function stockSummary(db) {
   };
 }
 
+// `rateGain` is what money in foreign accounts gained as rates moved (bankRules.js).
 // Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet. Tax on a sale is owed to the
 // government and tax on a purchase is claimed back, so where it is recorded it is neither income nor cost.
 const beforeTax = d => num(d.total) - num(d.tax_total);
-export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [] }) {
+// A return's credit used on an invoice with another rate takes more (or less) off the debt than the return was worth.
+const creditLoss = r => num(r.credit ?? r.total) - num(r.total);
+
+export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [], rateGain = 0 }) {
   const live = invoices.filter(i => i.status !== VOID);
   const back = returns.filter(r => r.counted), returned = sum(back, beforeTax);
-  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss);
+  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss) + sum(back, creditLoss) - rateGain;
   return { revenue, returned, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, exchange, net: revenue - cogs - direct - spent - exchange, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
 }
 
@@ -196,6 +200,7 @@ export function profitFigures({ invoices, purchases, expenses, payments = [], re
 export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], accounts = [], bank = [], returns = [], partyName = id => id }) {
   const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
   accounts.forEach(a => post("", a.id, `Opening balance of ${a.name}`, "Cash & Bank", "Opening Capital", a.opening_balance));
+  accounts.forEach(a => (a.gain > 0 ? post("", a.id, `Value of ${a.name} at the latest rate`, "Cash & Bank", "Exchange Gain or Loss", a.gain) : post("", a.id, `Value of ${a.name} at the latest rate`, "Exchange Gain or Loss", "Cash & Bank", -num(a.gain))));
   customers.forEach(c => post("", c.id, `Opening balance of ${c.name}`, "Accounts Receivable", "Opening Balances", c.openBal));
   vendors.forEach(v => post("", v.id, `Opening balance of ${v.name}`, "Opening Balances", "Accounts Payable", v.openBal));
   invoices.filter(i => i.status !== VOID).forEach(i => {
@@ -211,11 +216,10 @@ export function buildJournal({ invoices, purchases, payments, expenses, customer
   payments.forEach(p => (p.type === "Received"
     ? post(p.date, p.id, `Receipt from ${partyName(p.partyId)}`, "Cash & Bank", "Accounts Receivable", cashOf(p))
     : post(p.date, p.id, `Payment to ${partyName(p.partyId)}`, "Accounts Payable", "Cash & Bank", cashOf(p))));
-  payments.forEach(p => {
-    const loss = exchangeLoss(p), other = p.type === "Received" ? "Accounts Receivable" : "Accounts Payable", desc = `Exchange difference, ${partyName(p.partyId)}`;
-    // The debt was settled at its booked value, so the difference moves out of it and into profit.
-    if (loss > 0) post(p.date, p.id, desc, "Exchange Gain or Loss", other, loss); else post(p.date, p.id, desc, other, "Exchange Gain or Loss", -loss);
-  });
+  // The debt was settled at its booked value, so the difference moves out of it and into profit.
+  const difference = (date, ref, party, loss, other) => { const desc = `Exchange difference, ${partyName(party)}`; if (loss > 0) post(date, ref, desc, "Exchange Gain or Loss", other, loss); else post(date, ref, desc, other, "Exchange Gain or Loss", -loss); };
+  payments.forEach(p => difference(p.date, p.id, p.partyId, exchangeLoss(p), p.type === "Received" ? "Accounts Receivable" : "Accounts Payable"));
+  returns.filter(r => r.counted).forEach(r => difference(r.date, `RET-${r.return_no}`, r.cust_id, creditLoss(r), "Accounts Receivable"));
   purchases.forEach(p => {
     post(p.date, p.id, `Goods from ${p.vendor}`, "Inventory", "Accounts Payable", p.goods_value);
     post(p.date, p.id, `Other purchase from ${p.vendor}`, "Direct Costs", "Accounts Payable", p.other_value);

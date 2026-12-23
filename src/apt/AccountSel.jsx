@@ -6,16 +6,17 @@ import { sbPost } from "../data/mockApi.js";
 import { usualAccount } from "../data/bankRules.js";
 import { CONFIG } from "../lib/config.js";
 
-export function AccountSel({ label, value, method, onChange }) {
+// `currency` is the money that moves: it can go into an account that holds it, or be changed into the books' own currency.
+export function AccountSel({ label, value, method, currency = CONFIG.currency, onChange }) {
   const [accounts, setAccounts] = useState([]);
   useEffect(() => { let on = true; sbPost("list", { table: "bank_accounts" }).then(a => { if (on) setAccounts(a); }); return () => { on = false; }; }, []);
-  const own = accounts.filter(a => a.currency === CONFIG.currency);
+  const own = accounts.filter(a => a.currency === CONFIG.currency || a.currency === currency);
   if (!own.length) return null;
-  const chosen = value ?? usualAccount(accounts, CONFIG.currency, method);
+  const chosen = value ?? usualAccount(accounts, currency, method);
   return (
     <Sel label={label} value={own.some(a => a.id === chosen) ? chosen : ""} onChange={e => onChange(e.target.value)}>
       <option value="">— Not assigned —</option>
-      {own.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+      {own.map(a => <option key={a.id} value={a.id}>{a.name}{a.currency !== CONFIG.currency ? ` (${a.currency})` : ""}</option>)}
     </Sel>
   );
 }
