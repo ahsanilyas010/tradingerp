@@ -39,9 +39,10 @@ export const RatesPage = ({ ctx }) => {
       l.invoices.filter(i => i.balanceFc > 0).forEach(i => out.push({ stage: "Vendor invoice to pay", ref: i.vendor_inv_no || i.id, who: l.vendor.name, date: i.date, currency: i.currency, fc: i.balanceFc, then: i.rate, paid: false }));
       l.openAdvances.forEach(a => out.push({ stage: "Advance paid, invoice awaited", ref: a.id, who: l.vendor.name, date: a.date, currency: a.currency, fc: a.fc, then: a.rate, paid: true }));
     });
+    ctx.invoices.filter(i => i.due_fc > 0).forEach(i => out.push({ stage: "Customer invoice to collect", ref: i.id, who: i.custName, date: i.date, currency: i.currency, fc: i.due_fc, then: i.fx_rate, paid: true }));
     cons.filter(c => c.status !== "Delivered").forEach(c => { const r = costConsignment(c, { freightRates: fr, localRates: lr, rateOf: fx.rateOf }); out.push({ stage: `Consignment · ${c.status}`, ref: c.id, who: `${c.mode} → ${c.arrival_city}`, date: c.booked_on, currency: r.currency, fc: r.totals.purchaseFc + r.totals.freightFc, then: r.rate, paid: false }); });
     return out.filter(s => s.currency !== fx.base).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  }, [ledger, cons, fr, lr, fx]);
+  }, [ledger, cons, fr, lr, fx, ctx.invoices]);
   if (!fx.ready) return <Loading />;
   // What is still to pay in each foreign currency, less what the vendors already hold.
   const net = byCurrency(ledger.flatMap(l => l.net)).filter(x => x.currency !== fx.base && x.fc > 0), exposure = sumBase(net, fx.rateOf);
@@ -68,7 +69,7 @@ export const RatesPage = ({ ctx }) => {
           <span style={{ fontSize: 11, fontWeight: 700, color: none ? G.muted : good ? G.mid : G.red }}>{none ? "—" : `${d > 0 ? "+" : "−"}${fmt(Math.abs(d))}${Math.abs(d / (then || 1)) >= 0.0005 ? ` (${Math.abs(d / then * 100).toFixed(1)}%)` : ""}`}</span>,
         ]; })} />
         {!stages.length && <Empty>Nothing open: no unpaid invoices, open advances or consignments on the way.</Empty>}
-        <div style={{ padding: "8px 14px", fontSize: 10, color: G.muted }}>Red means the move in the rate costs you {fx.base}; green means it works in your favour. For an advance already paid, a higher rate today is the good case.</div>
+        <div style={{ padding: "8px 14px", fontSize: 10, color: G.muted }}>Red means the move in the rate costs you {fx.base}; green means it works in your favour. For an advance already paid, or money a customer still owes you, a higher rate today is the good case.</div>
       </Card>
       <Card title="What a move in the rates does to what you still have to pay abroad" color={G.amber}><div style={{ padding: "10px 14px" }}>
         {exposure > 0 ? [-5, -2, 2, 5].map(m => <Row key={m} k={`${fx.base} ${m > 0 ? "gets weaker" : "gets stronger"} by ${Math.abs(m)}%`} v={<span style={{ color: m > 0 ? G.red : G.mid }}>{m > 0 ? "+" : "−"}{fmt(Math.abs(exposure * m / 100))}</span>} />) : <Empty>Nothing to pay abroad right now.</Empty>}

@@ -21,6 +21,10 @@ payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Tre
 forecast, general ledger with trial balance and balance sheet, taxes) and Administration (alerts, users & roles,
 audit log, company settings). Everyone also has My Settings: name, password, colours, text size, start page and menu.
 
+**Currencies**: the books are kept in one currency, and customers can be billed and pay in any other. Such an invoice is
+owed in its own currency and booked at the rate of its day; receipts keep the rate they came in at, and the difference is an
+exchange gain or loss. Bank accounts can hold any currency and count at the latest rate.
+
 **Taxes** are each client's own (Company Settings > Taxes): any names and rates, a percentage or an amount per unit,
 several on one line, one charged on top of another, prices with or without tax, exempt and zero-rated products. A saved
 document keeps the taxes it was issued with. Until a client sets taxes up, documents carry none and the Taxes page
@@ -157,6 +161,7 @@ src/
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/site.js             site settings and their starting values
   lib/config.js           runtime settings (company, currency)
+  data/settleRules.js     what is paid and still owed, in the books and in a customer's own currency
   lib/taxes.js            the client's own taxes: how a line, a document and the tax report are worked out
   lib/invoiceDoc.js       in-browser invoice / printable documents
   lib/exportCalc.js       Exporter edition rules: FX, freight slabs, local delivery, landed cost

@@ -4,12 +4,16 @@
 // debt. If the goods can be sold again they go back into stock at the cost they left with, and that cost leaves profit too.
 // Damaged goods stay out of stock, so their cost remains a cost. Returns saved before these rules have no `counted` flag
 // and only show in the list.
+//
+// Goods from an invoice in a foreign currency are credited in that currency (`total_fc`), at the invoice's rate. When the
+// credit settles another invoice with a different rate, what it takes off the debt in the books (`credit`) differs from the
+// value of the return, and the difference is an exchange gain or loss (`creditLoss` in stockRules.js).
 
 import { costOf, isStocked, moveStock } from "./stockRules.js";
 import { roundMoney } from "../lib/config.js";
 import { taxDocument, taxesOn } from "../lib/taxes.js";
 import { taxChoices, usualTaxes } from "./taxDocs.js";
-import { allocate, creditOf, dueFor, paidIndex, settleInvoices } from "./settleRules.js";
+import { allocate, allocateFc, creditOf, dueFor, paidIndex, settleInvoices } from "./settleRules.js";
 
 const num = x => Number(x) || 0;
 export const returnNo = r => `RET-${r.return_no}`;
@@ -50,13 +54,29 @@ export function saveReturn(db, ret, items) {
     rows.forEach((r, k) => { r.tax_ids = priced[k].tax_ids; }); Object.assign(ret, sums);
   }
   Object.assign(ret, { total: inv?.taxes ? roundMoney(total) : Math.round(total * 100) / 100, cost: Math.round(cost * 100) / 100, counted: true });
+  if (inv?.total_fc != null) { Object.assign(ret, { currency: inv.currency, fx_rate: inv.fx_rate, total_fc: roundMoney(total / inv.fx_rate, inv.currency) }); inBooks(ret); }
   creditReturn(db, ret);
   db.returns.unshift(ret);
   settleInvoices(db, ret.allocations.map(a => a.ref));
   return rows;
 }
+const inBooks = ret => { ret.total = roundMoney(ret.total_fc * ret.fx_rate); if (ret.taxes) ret.net_total = roundMoney(ret.total - num(ret.tax_total)); };
+// The rate of the invoice was corrected. The customer sent back the same value in their currency, which is now worth more
+// or less in the books.
+function atRate(db, ret, rate) {
+  if (!(rate > 0) || rate === ret.fx_rate) return;
+  const k = rate / ret.fx_rate, of = x => roundMoney(num(x) * k); ret.fx_rate = rate;
+  if (ret.taxes) { ret.taxes = ret.taxes.map(t => ({ ...t, base: of(t.base), amount: of(t.amount) })); Object.assign(ret, { tax_total: roundMoney(ret.taxes.reduce((s, t) => s + t.amount, 0)), tax_claimed: roundMoney(ret.taxes.filter(t => t.claim).reduce((s, t) => s + t.amount, 0)), exempt_total: of(ret.exempt_total) }); }
+  db.return_items.filter(i => i.return_id === ret.id).forEach(i => { i.trade_price = Math.round(i.trade_price * k * 1e4) / 1e4; });
+  inBooks(ret);
+}
 // Divides the credit: its own invoice first, the rest like a payment on account.
 export function creditReturn(db, ret) {
+  if (ret.total_fc != null) {
+    atRate(db, ret, num(db.invoices.find(i => i.id === ret.gas_invoice_id)?.fx_rate));
+    const pay = creditOf(ret); allocateFc({ ...db, returns: db.returns.filter(r => r.id !== ret.id) }, pay);
+    ret.allocations = pay.allocations; ret.credit = pay.amount; return;
+  }
   const others = { ...db, returns: db.returns.filter(r => r.id !== ret.id) }, inv = others.invoices.find(i => i.id === ret.gas_invoice_id);
   const own = inv ? Math.min(ret.total, dueFor(inv, paidIndex(others, "Received").get(inv.id), creditOf(ret))) : 0;
   const first = own > 0 ? [{ ref: inv.id, amount: own }] : [];

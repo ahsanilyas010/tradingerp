@@ -1,7 +1,7 @@
 // The tax part of a form: which taxes are on a line, and the totals under the lines. Both stay out of the way until the
 // client has set taxes up under Company Settings.
 import { G, Sel } from "./AptCrm.jsx";
-import { CONFIG, fmt } from "../lib/config.js";
+import { CONFIG, fmtCur } from "../lib/config.js";
 import { taxesOn, taxLabel, totalLines } from "../lib/taxes.js";
 import { taxChoices, usualTaxes } from "../data/taxDocs.js";
 
@@ -24,7 +24,7 @@ export function TaxPick({ side, productId, value, before, onChange }) {
 
 /** Subtotal, each tax and the total of a document that is being filled in or shown. */
 export function TaxTotals({ doc, items = doc.items }) {
-  const rows = totalLines(doc, items.reduce((s, i) => s + (Number(i.total ?? i.qty * i.rate) || 0), 0));
+  const fmt = v => fmtCur(v, doc.shown_in), rows = totalLines(doc, items.reduce((s, i) => s + (Number(i.total ?? i.qty * i.rate) || 0), 0));
   if (!doc.taxes?.length) return <span style={{ fontWeight: 800, fontSize: 15, color: G.ink }}>Total: {fmt(doc.total)}</span>;
   return (
     <div style={{ minWidth: 240, fontSize: 12, color: G.muted }}>

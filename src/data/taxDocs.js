@@ -2,7 +2,7 @@
 // order or purchase goes through here, so a tax is worked out the same way everywhere.
 import { getDb } from "./mockApi.js";
 import { pricesInclude, splitLine, taxDocument, taxesFor, taxesOn } from "../lib/taxes.js";
-import { roundMoney } from "../lib/config.js";
+import { CONFIG, roundMoney } from "../lib/config.js";
 
 /** The taxes a product carries: its own if it has any set (none at all means exempt), otherwise the client's usual ones. */
 export function usualTaxes(side, productId) {
@@ -16,15 +16,36 @@ export const taxChoices = (side, before) => { const kept = before?.taxes || []; 
  * `items` ({ product_id, qty, rate, tax_ids? }) become the lines and totals to save. `before` is the saved document when
  * one is edited. `included` says whether the prices contain tax, when that differs from the client's own setting.
  */
-export function withTaxes(side, items, { before, included, discount = 0 } = {}) {
+export function withTaxes(side, items, { before, included, discount = 0, currency, rate } = {}) {
   // A purchase keeps the exact value of its lines, because the cost of one piece comes from it.
-  const money = side === "sales" ? roundMoney : x => x;
+  const money = side === "sales" ? x => roundMoney(x, currency) : x => x;
   const lines = items.map(i => ({ ...i, total: money(Number(i.qty) * Number(i.rate) || 0) })), entered = lines.reduce((s, i) => s + i.total, 0);
   // Nothing was recorded on documents from before taxes were set up, and an edit leaves it so until a tax is chosen.
   const untouched = before && !before.taxes && !lines.some(i => i.tax_ids?.length);
-  if ((!taxesOn() && !before?.taxes) || untouched) return { items: lines.map(({ tax_ids, ...i }) => i), total: roundMoney(Math.max(0, entered - discount)) }; // eslint-disable-line no-unused-vars
-  return taxDocument(lines, { taxes: taxChoices(side, before), included: before?.taxes ? before.tax_included : included ?? pricesInclude(side), discount, idsFor: i => (before && !before.taxes ? [] : usualTaxes(side, i.product_id)) });
+  if ((!taxesOn() && !before?.taxes) || untouched) return { items: lines.map(({ tax_ids, ...i }) => i), total: roundMoney(Math.max(0, entered - discount), currency) }; // eslint-disable-line no-unused-vars
+  return taxDocument(lines, { taxes: taxChoices(side, before), included: before?.taxes ? before.tax_included : included ?? pricesInclude(side), discount, idsFor: i => (before && !before.taxes ? [] : usualTaxes(side, i.product_id)), currency, rate });
 }
+
+const exact = x => Math.round((Number(x) || 0) * 1e6) / 1e6;
+/**
+ * The lines and totals of a customer invoice. In a foreign currency it is worked out in that currency, the way the
+ * customer sees it (`fc`), and then booked at `rate`, so everything that adds up invoices keeps working in the books'
+ * own currency. An invoice that goes back to the books' currency loses those fields.
+ */
+export function invoiceSums(items, { currency, rate, before } = {}) {
+  if (!currency || currency === CONFIG.currency) return { ...withTaxes("sales", items, { before }), ...(before?.total_fc != null ? { currency: null, fx_rate: null, total_fc: null, fc: null } : {}) };
+  const { items: lines, ...fc } = withTaxes("sales", items, { before, currency, rate }), base = x => roundMoney(x * rate), total = base(fc.total);
+  const taxes = fc.taxes?.map(t => ({ ...t, base: base(t.base), amount: base(t.amount) })), tax_total = taxes?.reduce((s, t) => s + t.amount, 0);
+  return {
+    items: lines.map(i => ({ ...i, rate_fc: Number(i.rate), total_fc: i.total, rate: exact(i.rate * rate), total: exact(i.total * rate), ...(fc.taxes ? { net: exact(i.net * rate), gross: exact(i.gross * rate), cost_total: exact(i.cost_total * rate) } : {}) })),
+    total, currency, fx_rate: rate, total_fc: fc.total, fc,
+    ...(taxes ? { taxes, tax_total: roundMoney(tax_total), tax_claimed: roundMoney(taxes.filter(t => t.claim).reduce((s, t) => s + t.amount, 0)), net_total: roundMoney(total - tax_total), exempt_total: base(fc.exempt_total), tax_included: fc.tax_included } : {}),
+  };
+}
+/** An invoice the way its customer sees it: amounts in its own currency (`shown_in`), whatever the books are kept in. */
+export const asIssued = inv => (inv?.total_fc != null ? { ...inv, ...inv.fc, total: inv.status === "VOIDED" ? 0 : inv.total_fc, paid: inv.paid_fc, due: inv.due_fc, shown_in: inv.currency } : inv);
+/** A line of such an invoice. */
+export const lineAsIssued = (inv, i) => (inv?.total_fc != null ? { ...i, rate: i.rate_fc ?? i.rate / inv.fx_rate, total: i.total_fc ?? i.total / inv.fx_rate } : i);
 
 /** Turns a quotation or order into the lines and totals of its invoice. What was agreed, taxes included, stays as it was. */
 export const carryTaxes = (doc, items) => (doc.taxes
