@@ -18,7 +18,7 @@ import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
 import { esc, invoicePost, openPrintable } from "../lib/invoiceDoc.js";
 import { balances } from "../data/settleRules.js";
 import { AccountSel } from "./AccountSel.jsx";
-import { CONFIG, fmt, todayStr } from "../lib/config.js";
+import { CONFIG, fmt, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
 import { options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
@@ -1598,7 +1598,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="recordPayment"){
       const PayForm=stable("PayForm",()=>()=>{
         const init=modal.d||{};
-        const [f,setF]=useState({date:todayStr(),type:"Received",custId:init.custId||"",invId:init.invId||"",amount:String(Math.round((init.invId?invoices.find(i=>i.id===init.invId)?.due:ar.find(r=>r.custId===init.custId)?.balance>0&&ar.find(r=>r.custId===init.custId).balance)||0)||""),method:"Cash",notes:""});
+        const [f,setF]=useState({date:todayStr(),type:"Received",custId:init.custId||"",invId:init.invId||"",amount:String(roundMoney((init.invId?invoices.find(i=>i.id===init.invId)?.due:ar.find(r=>r.custId===init.custId)?.balance>0&&ar.find(r=>r.custId===init.custId).balance)||0)||""),method:"Cash",notes:""});
         const outstanding = ar.find(r=>r.custId===f.custId)?.balance || 0;
         const remaining   = Math.max(0, outstanding - parseFloat(f.amount||0));
         const overpaid    = parseFloat(f.amount||0) > outstanding && outstanding > 0;
@@ -1609,7 +1609,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <Sel label="Customer" value={f.custId} onChange={e=>{
                 const cid=e.target.value;
                 const bal=ar.find(r=>r.custId===cid)?.balance||0;
-                setF(p=>({...p,custId:cid,invId:"",amount:bal>0?String(Math.round(bal)):""}));
+                setF(p=>({...p,custId:cid,invId:"",amount:bal>0?String(roundMoney(bal)):""}));
               }}>
                 <option value="">— Select Customer —</option>
                 {customers.map(c=><option key={c.id} value={c.id}>{c.name}{ar.find(r=>r.custId===c.id)?.balance>0?" ⚠":"" }</option>)}
@@ -1619,7 +1619,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 {f.amount&&outstanding>0&&<span style={{marginLeft:14,color:remaining>0?G.amber:G.mid,fontWeight:600}}> → After payment: {fmt(remaining)}</span>}
                 {overpaid&&<span style={{marginLeft:10,color:G.red,fontWeight:700}}>⚠ Overpayment of {fmt(parseFloat(f.amount||0)-outstanding)}</span>}
               </div>}
-              <Sel label="Against Invoice (optional)" value={f.invId} onChange={e=>{const due=invoices.find(i=>i.id===e.target.value)?.due;setF(p=>({...p,invId:e.target.value,amount:due>0?String(Math.round(due)):p.amount}));}}>
+              <Sel label="Against Invoice (optional)" value={f.invId} onChange={e=>{const due=invoices.find(i=>i.id===e.target.value)?.due;setF(p=>({...p,invId:e.target.value,amount:due>0?String(roundMoney(due)):p.amount}));}}>
                 <option value="">Oldest first (opening balance, then invoices)</option>
                 {invoices.filter(i=>i.custId===f.custId&&(i.due>0||i.id===f.invId)).map(i=><option key={i.id} value={i.id}>{i.id} — {fmt(i.due)} due</option>)}
               </Sel>
@@ -1655,7 +1655,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <Sel label="Vendor" value={f.vendorId} onChange={e=>{
                 const vid=e.target.value;
                 const bal=ap.find(r=>r.vendorId===vid)?.balance||0;
-                setF(p=>({...p,vendorId:vid,amount:bal>0?String(Math.round(bal)):""}));
+                setF(p=>({...p,vendorId:vid,amount:bal>0?String(roundMoney(bal)):""}));
               }}>
                 <option value="">— Select Vendor —</option>
                 {vendors.map(v=><option key={v.id} value={v.id}>{v.name}{ap.find(r=>r.vendorId===v.id)?.balance>0?" ⚠":""}</option>)}
@@ -2048,7 +2048,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           // If a rider product isn't in the Sheets catalog, keep it visible + selected via a
           // synthetic "x:" id (blanked on save, pname preserved) instead of a blank dropdown.
           const pid = match ? match.id : (name ? "x:"+(it.product_id||normTxt(name)) : "");
-          return { pid, pname: name, qty: it.quantity||1, rate: Math.round(rate||0) };
+          return { pid, pname: name, qty: it.quantity||1, rate: roundMoney(rate||0) };
         });
       } catch(e) { notify("Could not load order items: "+e.message,"err"); }
       if(!items.length) items=[{pid:"",qty:1,rate:0}];
@@ -3002,8 +3002,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   // ── COMMISSION CALCULATOR ─────────────────────────────────
   const COMMISSION_TIERS = [
     { label: "First store order",      amount: 1000, color: "#2E7D32", bg: "#E8F5E9" },
-    { label: "Repeat order ≥ Rs.10k",  amount: 500,  color: "#1565C0", bg: "#E3F2FD" },
-    { label: "Repeat order < Rs.10k",  amount: 250,  color: "#FF8F00", bg: "#FFF8E1" },
+    { label: "Repeat order ≥ 10k",  amount: 500,  color: "#1565C0", bg: "#E3F2FD" },
+    { label: "Repeat order < 10k",  amount: 250,  color: "#FF8F00", bg: "#FFF8E1" },
   ];
 
   function calcOrderCommission(order, firstOrderIdByStore) {

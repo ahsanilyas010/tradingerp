@@ -26,6 +26,8 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     if (!dirty) loadDb({ ...getDb(), ...db }, getDb()._profile);
     else {
       if (added.some(e => !e.data || numberTaken(e))) return false;      // the same number was given twice: a person decides
+      // The books just got another currency here, while the phone still used the old one: 500 rupees are not 500 dollars.
+      if ((latest.snapshot.config?.currency || CONFIG.currency) !== CONFIG.currency && added.some(e => e.kind !== "stock")) return false;
       const before = exportDb();
       try { for (const e of added) await applyEntry(e, e.v, e.ref); } catch { loadDb(before, before._profile); return false; }
     }

@@ -14,7 +14,7 @@ Everything runs in the browser with fictional sample data: **no backend, no envi
 | Services | Zenith Business Services | Projects & jobs, timesheets with time billing, retainers, staff utilisation |
 | Manufacturing | Pak Precision Plastics | Bills of material, production orders, raw materials (MRP), work centres |
 | Auto Parts | Indus Auto Parts Industries | Lot traceability, quality (PPM, defect Pareto), customer complaints, tooling & dies |
-| Exporter | Java Indus Trade Link | Indonesia → Pakistan: vendor invoices & advances in Rupiah, freight companies with per-kg rate cards, consignments, local delivery rates, landed cost per unit, IDR ⇄ PKR converter |
+| Exporter | Java Indus Trade Link | Buy abroad, ship and deliver (sample data: Indonesia → Pakistan): vendor invoices & advances in any currency, freight companies with per-kg rate cards, consignments, local delivery rates, landed cost per unit, exchange rates and a converter |
 
 Every edition shares the same finance core (ported from the APT CRM): customers & vendors, invoices with printable PDF,
 payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Treasury (bank & cash, cheques, cash-flow
@@ -138,7 +138,7 @@ src/
   apt/AptCrm.jsx          finance core + Rider Hub (ported from APT CRM v3.1)
   data/profiles.js        per-edition vocabulary, company profile, catalogues
   data/seed.js            deterministic dummy-data generator
-  data/seedExporter.js    Exporter edition sample data (Rupiah invoices, rate cards, consignments)
+  data/seedExporter.js    Exporter edition sample data (rupiah invoices, rate cards, consignments)
   backend/                Supabase backend + local demo backend (same interface)
   lib/router.js           page addresses
   auth/AuthPage.jsx       sign in, register, reset password, confirm email

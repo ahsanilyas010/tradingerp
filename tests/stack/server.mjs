@@ -16,7 +16,12 @@ await build({ root: ROOT, logLevel: "warn", build: { outDir: OUT, emptyOutDir: t
 
 const outbox = [];
 const env = { RESEND_API_KEY: "none", FROM_EMAIL: "tradedesk@example.com", REPLY_TO: "hello@example.com", APP_URL: SITE };
-const keep = async (_url, init) => { outbox.push(JSON.parse(init.body)); return new Response("{}", { status: 200 }); };
+// An address that starts with "refused-" gets the answer the email service gives when it does not accept a message.
+const keep = async (_url, init) => {
+  const m = JSON.parse(init.body);
+  if (m.to[0].startsWith("refused-")) return new Response('{"message":"refused"}', { status: 422 });
+  outbox.push(m); return new Response("{}", { status: 200 });
+};
 const admin = createClient(SITE, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 // The same wiring as supabase/functions/tradedesk-mail/index.ts, which only runs on Supabase.
 const mail = req => handle(req, {

@@ -104,7 +104,7 @@ POS terminal
 Landed cost
 Letters of credit
 Per-kg freight rates
-IDR ⇄ PKR
+Any currency
 Cheque register
 Cash-flow forecast
 General ledger
@@ -182,10 +182,10 @@ Yield, scrap & unit cost`,
 Incoming QC, PPM & defect Pareto
 Customer complaints, rejections & 8D
 Tooling & dies register, BOMs & production`,
-  homeFeatures_exporter: `Vendor invoices & advances in Rupiah and PKR
+  homeFeatures_exporter: `Vendor invoices & advances in any currency
 Freight companies with per-kg rate cards
 Landed cost per unit incl. local delivery
-IDR ⇄ PKR converter & rate at every stage`,
+Currency converter & rate at every stage`,
   homeHowTitle: `From first call to live in three steps`,
   homeSteps: `# Walkthrough
 A 30-minute call where we map how your business runs today: products, customers, riders, cheques, taxes.
@@ -195,7 +195,7 @@ We load your Excel sheets and opening balances, set roles, invoice design and ta
 
 # Go live & train
 Your team is trained in an afternoon. We stay on WhatsApp for the first month.`,
-  homeTags: `PKR & multi-currency
+  homeTags: `Any currency
 Sales tax 18% · NTN / STRN
 Cheques & post-dated cheques
 JazzCash · EasyPaisa · bank

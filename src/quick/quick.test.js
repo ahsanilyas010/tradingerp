@@ -10,6 +10,7 @@ globalThis.document = { visibilityState: "visible", addEventListener: (e, f) => 
 
 const { getDb, sbPost, exportDb } = await import("../data/mockApi.js");
 const { startPersistence, hasUnsaved } = await import("../lib/persist.js");
+const { setConfig } = await import("../lib/config.js");
 const { openWorkspace } = await import("../lib/workspace.js");
 const { addEntry, sendWaiting } = await import("./sync.js");
 const { readOutbox, makeBook } = await import("./store.js");
@@ -76,6 +77,21 @@ test("a phone keeps the client's own settings and uses them", async () => {
   assert.deepEqual([online().invoices[0].id, online().invoices[0].pay_terms], ["AB-1000", "Advance"]);
   const book = makeBook(ws); assert.deepEqual([book.methods, book.categories], [["Cash", "Raast"], ["Diesel"]]);
 });
+test("amounts are rounded to what the client's currency is kept in", async () => {
+  const items = [{ product_id: "P-001", name: "Bolt", qty: "3", rate: "1.115" }, { product_id: "", name: "Nut", qty: "3", rate: "0.335" }];
+  const add = () => addEntry(ws, "invoice", { ...blankEntry("invoice"), party: { id: "C1", name: "Ali Traders" }, items });
+  add(); await sendWaiting(backend, ws); assert.deepEqual([online().invoices[0].total, online().invoice_items.map(i => i.total)], [4, [3, 1]]);
+  saved.snapshot.config.currency = "USD"; saved.snapshot.db.invoices = []; saved.snapshot.db.invoice_items = []; add(); await sendWaiting(backend, ws);
+  assert.deepEqual([online().invoices[0].total, online().invoice_items.map(i => i.total)], [4.36, [3.35, 1.01]]);
+});
+test("an amount typed before the books changed currency goes back to the person, a stock change does not", async () => {
+  addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR");
+  addEntry(ws, "stock", { product_id: "P-001", name: "Bolt", direction: "in", qty: "10", reason: "", date: "2026-12-23" }, undefined, "PKR");
+  saved.snapshot.config.currency = "USD"; await sendWaiting(backend, ws);
+  const e = readOutbox(ws).find(x => x.kind === "expense"); assert.equal(e.state, "problem"); assert.match(e.error, /in PKR.*now in USD/);
+  assert.deepEqual([online().expenses.length, stock()], [0, 110]);
+  addEntry(ws, "expense", { ...e.data, amount: "1.80" }, e.id, "USD"); await sendWaiting(backend, ws); assert.deepEqual(online().expenses.map(x => x.amount), [1.8]);
+});
 test("an older app on the phone does not erase what a newer one saved", async () => {
   saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
   inv(); await sendWaiting(backend, ws);
@@ -132,4 +148,9 @@ test("a dropped connection while catching up is retried, not reported as a confl
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;
   await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle();
   assert.equal(seen.at(-1), "error"); fail.load = false; await p.save(); p.stop(); assert.equal(online().customers.length, 2);
+});
+test("a phone entry in the old currency never lands in books that are just changing currency", async () => {
+  const land = await phoneSaves(() => addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR")); const { p, seen } = await computer();
+  land(); setConfig({ currency: "USD" }); await settle(); p.stop();
+  assert.equal(seen.at(-1), "conflict"); assert.deepEqual([saved.snapshot.config.currency, online().expenses.length], ["PKR", 1]);
 });

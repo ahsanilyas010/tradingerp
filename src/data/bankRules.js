@@ -6,9 +6,11 @@
 // A foreign-currency payment moves what it really cost that day, which can differ from what the invoice was booked at.
 // Accounts in another currency keep only what is typed on the page: payments are booked in the workspace's own currency.
 
+import { roundMoney } from "../lib/config.js";
+
 const num = x => Number(x) || 0;
 
-export const cashOf = p => (num(p.amount_fc) > 0 && num(p.fx_rate) > 0 ? Math.round(num(p.amount_fc) * num(p.fx_rate)) : num(p.amount));
+export const cashOf = p => (num(p.amount_fc) > 0 && num(p.fx_rate) > 0 ? roundMoney(num(p.amount_fc) * num(p.fx_rate)) : num(p.amount));
 // What a payment cost above (or below) the amount it settled: a loss (or gain) on exchange.
 export const exchangeLoss = p => (p.type === "Received" ? num(p.amount) - cashOf(p) : cashOf(p) - num(p.amount));
 

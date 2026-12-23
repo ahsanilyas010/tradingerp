@@ -2,7 +2,7 @@
 // entry is stored on the phone and sent in the background (sync.js), so a weak connection never holds anyone up.
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { FileSignature, FileText, HandCoins, Package, Receipt, ChevronLeft, Plus, X, Check, Clock, TriangleAlert, Share2, LayoutDashboard, LogOut, Download, WifiOff } from "lucide-react";
-import { CONFIG, fmt, setConfig } from "../lib/config.js";
+import { CONFIG, fmt, fmtCur, setConfig } from "../lib/config.js";
 import { applyTheme } from "../lib/theme.js";
 import { readPrefs } from "../lib/prefs.js";
 import { canDo, isReadOnly } from "../lib/access.js";
@@ -26,7 +26,7 @@ export default function QuickApp({ backend, ws, onSignOut }) {
   const [book, setBook] = useState(() => { const b = readBook(ws); if (b) setConfig({ currency: b.currency }); return b; });
   const [rows, setRows] = useState(() => readOutbox(ws));
   const [net, setNet] = useState({ phase: "sending" });
-  const [open, setOpen] = useState(null);          // { kind, data, replaces }
+  const [open, setOpen] = useState(null);          // { kind, data, replaces, currency }
   const [note, setNote] = useState("");
   const sync = useRef(null), who = useRef(ws); who.current = ws;
   const way = useSyncExternalStore(onInstallChange, installWay);
@@ -40,19 +40,19 @@ export default function QuickApp({ backend, ws, onSignOut }) {
 
   // The phone's Back button closes the form instead of leaving the app.
   useEffect(() => { const back = () => setOpen(null); window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back); }, []);
-  const openForm = (kind, data, replaces) => { window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, data: data || readDraft(ws, kind) || blankEntry(kind) }); };
+  const openForm = (kind, data, replaces) => { window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, currency: book?.currency, data: data || readDraft(ws, kind) || blankEntry(kind) }); };
   const closeForm = () => window.history.back();
 
   const kinds = isReadOnly(ws.role) ? [] : Object.keys(KINDS).filter(k => canDo(ws.role, KINDS[k].needs));
   const waiting = rows.filter(r => r.state === "waiting").length, problems = rows.filter(r => r.state === "problem");
   const save = data => {
-    try { addEntry(ws, open.kind, data, open.replaces); }
+    try { addEntry(ws, open.kind, data, open.replaces, open.currency); }
     catch { return "This phone has no space left to store the entry. Free some space, then save again."; }
     if (!open.replaces) writeDraft(ws, open.kind, null);
     setRows(readOutbox(ws)); setNote(`${KINDS[open.kind].label} saved`); closeForm(); sync.current.send();
   };
   const share = async e => {
-    const text = shareText(e, e.ref, book?.company || CONFIG.company.name, fmt);
+    const text = shareText(e, e.ref, book?.company || CONFIG.company.name, n => fmtCur(n, e.currency));
     try { if (navigator.share) await navigator.share({ text }); else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener"); } catch { /* closed without sharing */ }
   };
   const leave = () => { if (!waiting || confirm(`${waiting} ${waiting === 1 ? "entry is" : "entries are"} not sent yet. They stay on this phone and are sent when you sign in here again. Sign out?`)) onSignOut(); };
@@ -94,12 +94,12 @@ function Entry({ e, onShare, onFix, onDelete }) {
     <Icon size={20} />
     <div><b>{what}</b><span>{doc}</span>{e.state === "problem" && <em>{e.error}</em>}
       {onFix && <p><button onClick={onFix}>Correct it</button><button onClick={onDelete}>Delete</button></p>}</div>
-    <div className="qk-right">{amount != null && <b>{fmt(amount)}</b>}<span>{e.state === "saved" ? <><Check size={13} />Saved</> : e.state === "waiting" ? <><Clock size={13} />Waiting</> : <><TriangleAlert size={13} />Not saved</>}</span></div>
+    <div className="qk-right">{amount != null && <b>{fmtCur(amount, e.currency)}</b>}<span>{e.state === "saved" ? <><Check size={13} />Saved</> : e.state === "waiting" ? <><Clock size={13} />Waiting</> : <><TriangleAlert size={13} />Not saved</>}</span></div>
     {onShare && <button className="qk-share" onClick={onShare} aria-label={`Share ${e.ref}`}><Share2 size={18} /></button>}
   </div>;
 }
 
-function Form({ kind, data, replaces, book, ws, word, onSave, onClose }) {
+function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose }) {
   const [d, setD] = useState(data), [err, setErr] = useState("");
   const set = patch => { setErr(""); setD(p => ({ ...p, ...patch })); };
   // Kept on the phone while typing, so a call or a closed app does not lose it.
@@ -129,13 +129,13 @@ function Form({ kind, data, replaces, book, ws, word, onSave, onClose }) {
           <p className="qk-tip">Invoices and purchases already move stock. Use this only for other changes.</p>
         </>}
         {kind === "expense" && <label>What was it for?<select value={d.category} onChange={e => set({ category: e.target.value })}><option value="">Choose…</option>{(book.categories.length ? book.categories : ["Misc"]).map(c => <option key={c}>{c}</option>)}</select></label>}
-        {(kind === "payment" || kind === "expense") && <label>Amount ({CONFIG.currency})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
+        {(kind === "payment" || kind === "expense") && <label>Amount ({currency || CONFIG.currency})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
         {kind === "payment" && <Choice label="How was it paid?" value={d.method} options={(book.methods || ["Cash"]).map(m => [m, m])} onChange={method => set({ method })} />}
         {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => set({ date: e.target.value })} /></label>
           {kind === "quote" && <label>Valid until<input type="date" value={d.valid_until} onChange={e => set({ valid_until: e.target.value })} /></label>}</div>}
         {kind !== "stock" && <label>Note (optional)<input value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>}
       </main>
-      <footer>{err && <p role="alert">{err}</p>}{lines && <div><span>Total</span><b>{fmt(linesTotal(d.items))}</b></div>}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
+      <footer>{err && <p role="alert">{err}</p>}{lines && <div><span>Total</span><b>{fmtCur(linesTotal(d.items), currency)}</b></div>}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
     </form>
   );
 }
