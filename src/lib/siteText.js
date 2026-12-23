@@ -64,11 +64,12 @@ Ask us to see, correct, copy or delete your data. If you are part of a team, ask
 # Records about other people
 If you enter details of your own customers, suppliers or staff, you are responsible for having the right to keep them.`,
 
+  // Say only what TradeDesk does today: people decide on a plan from this and from the home page below.
   faq: `# Is my data safe?
 Every business gets its own private workspace that no other customer can open, with role-based access and an audit log of who changed what. This demo runs entirely in your browser with fictional data.
 
 # Can my team use it on phones?
-Yes. The whole system is responsive, and riders or salesmen get a dedicated mobile app for orders, deliveries and collections.
+Yes. Every screen works in the browser of a phone or tablet, with nothing to install.
 
 # Do I have to migrate from my current system?
 We import your customers, products, opening balances and open invoices from Excel or your existing software. Most businesses are live within a week.
@@ -78,6 +79,129 @@ Sales tax (18%), withholding, NTN/STRN on invoices, cheques and post-dated chequ
 
 # What if I run more than one kind of business?
 Editions share one finance core, so a distributor that also imports can run both modules on the same customers, stock and ledger.`,
+};
+// The home page. Lists have one item per line; " | " separates the parts of a line. An empty text leaves its part out.
+export const HOME = {
+  homeBadge: `Interactive demo · no sign-up · sample data loaded`,
+  homeTitle: `Run your whole trading business from one screen, built for`,
+  homeWords: `distributors
+importers
+retailers
+wholesalers
+agencies
+manufacturers
+auto-parts makers
+exporters`,
+  homeIntro: `Invoices, receivables, purchasing, stock, cash, cheques, riders and reports in one place. Stop stitching Excel, WhatsApp and a diary together: see today's real numbers in seconds.`,
+  homeNumbers: `8 | business editions
+40+ | modules & reports
+3 days | typical go-live
+100% | runs on your phone`,
+  homeTicker: `Invoices & PDF
+AR aging
+Rider Hub
+POS terminal
+Landed cost
+Letters of credit
+Per-kg freight rates
+IDR ⇄ PKR
+Cheque register
+Cash-flow forecast
+General ledger
+Sales tax 18%
+Quotations
+Credit control
+Timesheets
+Bills of material
+Production orders
+Alerts
+Users & roles
+Audit log`,
+  homeWhyTitle: `The problems you live with today`,
+  homeWhyIntro: `Every one of these costs you money every month. TradeDesk removes them on day one.`,
+  homePains: `# Invoices in Excel, payments in a diary
+Nobody knows today's real receivable. Month-end means three days of reconciliation.
+
+# Riders and salesmen call for stock
+Orders are taken on WhatsApp, re-typed at the office and sometimes lost on the way.
+
+# Cash and cheques are a mystery
+Post-dated cheques sit in a drawer; bounced ones are discovered weeks later.
+
+# Profit is a guess until the accountant visits
+You find out which products and customers lose money long after the fact.`,
+  homeGains: `# See real profit daily
+P&L, AR/AP and cash position update the moment an invoice or payment is entered.
+
+# Riders & sales on mobile
+Orders, deliveries and collections flow in from the field, with live locations.
+
+# Control who sees what
+Roles, approvals, credit holds and a complete audit trail of every change.
+
+# Live in days, not months
+Pre-built for your trade. Import your Excel, train the team in an afternoon.`,
+  homeCompareTitle: `How TradeDesk compares with what you can buy today`,
+  homeCompare: `Feature | Spreadsheets & WhatsApp | Desktop accounting software | Big-brand ERP | TradeDesk ERP
+Built for distributors, importers, retailers & traders | no | partial | partial | yes
+Riders, routes & live locations | no | no | add-on | yes
+Landed cost, LCs & multi-currency | no | no | yes | yes
+Touch POS with shifts & cash drawer | no | partial | add-on | yes
+Cheque register, cash-flow forecast, alerts | no | partial | yes | yes
+Works on phone, tablet & desktop | partial | no | partial | yes
+Setup time | — | Weeks | 6–12 months | Days
+Needs an IT team | no | partial | yes | no
+Cost | Free, costs you errors | PKR 30k–150k + yearly | PKR millions | Affordable monthly plan`,
+  homeEditionsTitle: `Choose your business type to open the demo`,
+  homeEditionsIntro: `Each edition opens with a fictional company, months of sample transactions and every module live. Nothing to install.`,
+  homeFeatures_distribution: `Invoices, payments & AR aging
+Rider Hub: orders, routes, live locations
+Store assignment, areas & commission
+Returns, inventory & P&L`,
+  homeFeatures_importer: `Shipments & container tracking
+Landed cost: duty, freight, clearing
+Letters of credit & multi-currency
+Overseas suppliers & customs docs`,
+  homeFeatures_retail: `Touch POS terminal with receipts
+Shifts, cash drawer & daily close
+Barcode products & multi-branch stock
+Loyalty members & branch reports`,
+  homeFeatures_wholesale: `Quotations → sales orders → invoices
+Credit limits & buyer ledgers
+Price lists & bulk pricing
+Godown stock & dispatch challans`,
+  homeFeatures_services: `Clients, projects & jobs
+Timesheets & time billing
+Retainers & recurring invoices
+Staff utilisation & profitability`,
+  homeFeatures_manufacturing: `Bills of material (BOM)
+Production orders & work centres
+Raw material planning (MRP)
+Yield, scrap & unit cost`,
+  homeFeatures_automotive: `Lot / batch traceability & dispatch
+Incoming QC, PPM & defect Pareto
+Customer complaints, rejections & 8D
+Tooling & dies register, BOMs & production`,
+  homeFeatures_exporter: `Vendor invoices & advances in Rupiah and PKR
+Freight companies with per-kg rate cards
+Landed cost per unit incl. local delivery
+IDR ⇄ PKR converter & rate at every stage`,
+  homeHowTitle: `From first call to live in three steps`,
+  homeSteps: `# Walkthrough
+A 30-minute call where we map how your business runs today: products, customers, riders, cheques, taxes.
+
+# Import & configure
+We load your Excel sheets and opening balances, set roles, invoice design and tax settings.
+
+# Go live & train
+Your team is trained in an afternoon. We stay on WhatsApp for the first month.`,
+  homeTags: `PKR & multi-currency
+Sales tax 18% · NTN / STRN
+Cheques & post-dated cheques
+JazzCash · EasyPaisa · bank
+WhatsApp invoices & reminders`,
+  homeEndTitle: `Ready to see your own numbers in TradeDesk?`,
+  homeEndText: `Open the demo for your business type, or book a free walkthrough and we will show it with your products and customers.`,
 };
 export const TEXTS_DATE = "2026-12-23";     // when the terms and the privacy policy above were last changed
 
@@ -92,3 +216,7 @@ export function sections(text, values = {}) {
   }
   return out;
 }
+
+/** One item per line, and the parts of a line that has " | " in it. */
+export const lines = text => String(text || "").split("\n").map(l => l.trim()).filter(Boolean);
+export const parts = line => line.split("|").map(p => p.trim());

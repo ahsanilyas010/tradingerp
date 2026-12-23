@@ -77,7 +77,7 @@ A new account works straight away; until the emailed link is opened, the workspa
 
 Daily copies: `copy_tenant_data()` runs every night at 20:15 UTC through `pg_cron` and stores each workspace that changed in `tenant_data_copies`, kept for 30 days. `008_auth_mail_and_copies.sql` shows how to restore one. **They sit in the same database, so they do not replace real database backups** (a paid Supabase plan).
 
-Site settings: the founder changes the WhatsApp number, contact email, plans and prices, trial length, people per workspace, and the text of the terms, the privacy policy and the home page questions on the founder dashboard (`/founder/settings`), without a new version of the site. They are stored in `tradedesk_site_settings` (`010_site_settings.sql`); until something is saved, the values in `src/lib/site.js` and `src/lib/siteText.js` are used. Visitors can read everything there except the plans and prices. Update the terms and the privacy policy when hosting or the email provider changes.
+Site settings: the founder changes the WhatsApp number, contact email, plans and prices, trial length, people per workspace, and all text of the terms, the privacy policy and the home page on the founder dashboard (`/founder/settings`), without a new version of the site. They are stored in `tradedesk_site_settings` (`010_site_settings.sql`); until something is saved, the values in `src/lib/site.js` and `src/lib/siteText.js` are used. Visitors can read everything there except the plans and prices. Update the terms and the privacy policy when hosting or the email provider changes.
 
 Roles decide which screens a person can open (defined in `src/lib/access.js`, shown as a table on the Team screen):
 

@@ -1,14 +1,31 @@
 // Site settings: everything about TradeDesk itself that can change without a new version of the site.
 // Saved by founder_save_site_settings(), which checks the values again and refuses anyone who is not a founder.
 import { useState, useEffect } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { G, Inp, Sel, Btn } from "../apt/AptCrm.jsx";
 import { Card } from "../verticals/shared.jsx";
 import { SITE, readSite, readPlans, changedFrom, setSite } from "../lib/site.js";
 import { sections } from "../lib/siteText.js";
 import { LEGAL, LegalText } from "../legal/Legal.jsx";
+import { VERTICAL_LIST } from "../verticals/index.js";
+import Landing from "../Landing.jsx";
 
-const PAGES = { ...LEGAL, faq: "Questions on the home page" };
+// What can be edited: [setting, its name on the form, lines to show, how to write it]. One entry per choice in the list.
+const LIST = "One item per line.", HEADED = 'Start each heading with "# ". The lines under it are its text.';
+const WHOLE = 'Start a heading or a question with "# ". Every other line is a paragraph.';
+const PAGES = {
+  terms: [LEGAL.terms, [["terms", LEGAL.terms, 18, WHOLE]]],
+  privacy: [LEGAL.privacy, [["privacy", LEGAL.privacy, 18, WHOLE]]],
+  faq: ["Home page: questions", [["faq", "Questions and answers", 18, WHOLE]]],
+  top: ["Home page: top", [["homeBadge", "Small line above the title", 1], ["homeTitle", "Title", 2], ["homeWords", "Words that take turns after the title", 6, LIST], ["homeIntro", "Text under the title", 3],
+    ["homeNumbers", "Numbers", 4, 'One per line: the number, then " | ", then its name.'], ["homeTicker", "Moving line", 6, LIST]]],
+  why: ["Home page: problems and gains", [["homeWhyTitle", "Title", 1], ["homeWhyIntro", "Text under the title", 2], ["homePains", "Problems", 11, HEADED], ["homeGains", "Gains", 11, HEADED]]],
+  compare: ["Home page: comparison", [["homeCompareTitle", "Title", 1], ["homeCompare", "Table", 11, 'The first line names the columns. Separate the columns with " | ". "yes", "no", "partial" and "add-on" get their own colour.']]],
+  editions: ["Home page: business types", [["homeEditionsTitle", "Title", 1], ["homeEditionsIntro", "Text under the title", 2], ...VERTICAL_LIST.map(v => [`homeFeatures_${v.key}`, v.title, 4, LIST])]],
+  how: ["Home page: steps and ending", [["homeHowTitle", "Title of the steps", 1], ["homeSteps", "Steps", 8, HEADED], ["homeTags", "Labels under the steps", 5, LIST], ["homeEndTitle", "Last title", 1], ["homeEndText", "Last text", 2]]],
+};
+const REQUIRED = { terms: LEGAL.terms, privacy: LEGAL.privacy, faq: PAGES.faq[0] };
+const LEGAL_NOTE = "Saving a change also updates the date on the page. Clients agreed to these when they registered, so tell them about important changes.";
 const Hint = ({ children }) => <div style={{ fontSize: 11, color: G.muted, lineHeight: 1.6 }}>{children}</div>;
 const two = { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 };
 const today = () => new Date().toLocaleDateString("en-CA");              // YYYY-MM-DD, local
@@ -35,8 +52,8 @@ export function problem(f, plans) {
   if (plans.some(p => String(p.price).trim() === "" || !(+p.price >= 0 && +p.price <= 1e8))) return "Every plan needs a monthly price. Use 0 for a free plan.";
   if (!whole(f.trialDays, 999)) return "The free trial must be 1 to 999 days.";
   if (!whole(f.teamLimit, 9999)) return "People per workspace must be 1 to 9999.";
-  const empty = Object.keys(PAGES).find(k => !sections(f[k]).length);
-  return empty ? `"${PAGES[empty]}" cannot be empty.` : "";
+  const empty = Object.keys(REQUIRED).find(k => !sections(f[k]).length);
+  return empty ? `"${REQUIRED[empty]}" cannot be empty.` : "";
 }
 
 export default function SiteSettings({ backend, saved, tenants, onSaved }) {
@@ -96,17 +113,28 @@ export default function SiteSettings({ backend, saved, tenants, onSaved }) {
         <Hint>A new trial length counts for new sign-ups. Running trials keep their end date, which you can change per client under Customers.</Hint>
       </div></Card>
 
-      <Card title="Text pages" color={G.amber}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+      <Card title="Text on the site" color={G.amber}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-          <Sel label="Page" aria-label="Page" value={page} onChange={e => setPage(e.target.value)} style={{ width: 240 }}>{Object.entries(PAGES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Sel>
-          <Btn sm v="secondary" onClick={() => setPreview(p => !p)}>{preview ? "Back to editing" : "Preview"}</Btn>
-          {f[page] !== SITE[page] && <Btn sm v="ghost" onClick={() => set(page, SITE[page])}>Use the original text</Btn>}
+          <Sel label="Which text" aria-label="Which text" value={page} onChange={e => { setPage(e.target.value); setPreview(false); }} style={{ width: 260 }}>{Object.entries(PAGES).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Sel>
+          <Btn sm v="secondary" onClick={() => setPreview(p => !p)}>{preview && LEGAL[page] ? "Back to editing" : "Preview"}</Btn>
         </div>
-        {preview
-          ? <div style={{ background: "#0B1020", color: "#fff", borderRadius: 10, padding: 20, fontSize: 14, lineHeight: 1.65 }}>{page === "faq" ? sections(f.faq, f).map(([q, a], i) => <section key={i}><b>{q}</b>{a.map((t, j) => <p key={j} style={{ margin: "4px 0 12px", opacity: 0.85 }}>{t}</p>)}</section>) : <LegalText page={page} site={f} />}</div>
-          : <textarea aria-label={PAGES[page]} value={f[page]} onChange={e => set(page, e.target.value)} rows={18} style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${G.border}`, borderRadius: 8, padding: 11, fontSize: 13, lineHeight: 1.55, fontFamily: "inherit", color: G.ink, background: G.bg, resize: "vertical" }} />}
-        <Hint>Start a heading or a question with "# ". Every other line is a paragraph. {"{trialDays}"}, {"{teamLimit}"} and {"{email}"} show the values set above.{page !== "faq" && " Saving a change also updates the date on the page. Clients agreed to these when they registered, so tell them about important changes."}</Hint>
+        {preview && LEGAL[page]
+          ? <div style={{ background: "#0B1020", color: "#fff", borderRadius: 10, padding: 20, fontSize: 14, lineHeight: 1.65 }}><LegalText page={page} site={f} /></div>
+          : PAGES[page][1].map(([k, label, rows, hint]) => (
+            <div key={k} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+                <label htmlFor={`site-${k}`} style={{ fontSize: 12, fontWeight: 700, color: G.ink }}>{label}</label>
+                {f[k] !== SITE[k] && <Btn sm v="ghost" onClick={() => set(k, SITE[k])}>Use the original text</Btn>}
+              </div>
+              <textarea id={`site-${k}`} value={f[k]} onChange={e => set(k, e.target.value)} rows={rows} style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${G.border}`, borderRadius: 8, padding: 11, fontSize: 13, lineHeight: 1.55, fontFamily: "inherit", color: G.ink, background: G.bg, resize: "vertical" }} />
+              {hint && <Hint>{hint}</Hint>}
+            </div>))}
+        <Hint>{LEGAL[page] ? <>{"{trialDays}"}, {"{teamLimit}"} and {"{email}"} show the values set above. {LEGAL_NOTE}</> : "Everyone who visits the site reads this, so promise only what TradeDesk does today."}</Hint>
       </div></Card>
+      {preview && !LEGAL[page] && <div role="dialog" aria-label="Preview of the home page" style={{ position: "fixed", inset: 0, zIndex: 3000, overflowY: "auto", background: "#07111F" }}>
+        <Landing site={f} onPick={() => {}} onSignIn={() => {}} onRegister={() => {}} />
+        <div style={{ position: "fixed", bottom: 18, right: 18, zIndex: 3001 }}><Btn onClick={() => setPreview(false)}><X size={14} /> Close the preview</Btn></div>
+      </div>}
 
       <div style={{ position: "sticky", bottom: 0, background: G.card, border: `1px solid ${G.border}`, borderRadius: 10, padding: "10px 14px", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <span role="status" style={{ flex: 1, fontSize: 12, fontWeight: 700, color: msg ? (msg[1] ? G.mid : G.red) : G.muted }}>{msg ? msg[0] : dirty ? "You have unsaved changes." : ""}</span>

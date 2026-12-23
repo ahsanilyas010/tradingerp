@@ -37,12 +37,24 @@ test("given a founder who changes the site settings, visitors and new clients ge
   await field("Plan 4 name").fill("AI Assistant");
   await field("Plan 4 price").fill("3000");
   await field("Terms of service").fill("# Our terms\nYou get {trialDays} days free.");
+  await field("Which text").selectOption("Home page: top");
+  await field("Title").fill("One screen for");
+  await field("Numbers").fill("12 | happy clients\nSoon | more");
+  await page.getByRole("button", { name: "Preview" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { level: 1 })).toContainText("One screen for");
+  await page.getByRole("button", { name: "Close the preview" }).click();
+  await field("Which text").selectOption("Home page: comparison");
+  await field("Table").fill("");
   await page.getByRole("button", { name: "Save site settings" }).click();
   await expect(page.getByText("Saved. The site uses these from now on.")).toBeVisible();
 
   await otherPage.goto("/");
   await expect(otherPage.getByRole("link", { name: "WhatsApp us" })).toHaveAttribute("href", /wa\.me\/923001112223\?/);
   await expect(otherPage.getByText("sales@example.com")).toBeVisible();
+  await expect(otherPage.getByRole("heading", { level: 1 })).toContainText("One screen for");
+  await expect(otherPage.getByText("happy clients")).toBeVisible();
+  await expect(otherPage.getByText("How TradeDesk compares"), "a part without text is left out").toHaveCount(0);
+  await expect(otherPage.getByText("The problems you live with today"), "the rest stays as it was").toBeVisible();
   await otherPage.goto("/terms");
   await expect(otherPage.getByText("You get 30 days free.")).toBeVisible();
   await otherPage.goto("/register");
