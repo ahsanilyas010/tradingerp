@@ -23,7 +23,7 @@ import { ProductTaxes, TaxPick, TaxTotals, linesTaxed } from "./TaxFields.jsx";
 import { asIssued, invoiceSums, lineAsIssued, priceWithTax, withTaxes } from "../data/taxDocs.js";
 import { CurrencyFields, InvMoney, OwedIn, invText, useMoneyAbroad } from "./ForeignMoney.jsx";
 import { rememberRate, useRateField } from "../verticals/money.jsx";
-import { movePrice } from "../lib/exportCalc.js";
+import { moveLine } from "../lib/exportCalc.js";
 import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
@@ -288,7 +288,7 @@ export const ToastHost = forwardRef(function ToastHost(_, ref) {
 });
 export const UndoHost = forwardRef(function UndoHost({ notify }, ref) {
   const [stack, setStack] = useState([]);
-  useImperativeHandle(ref, () => ({ push: (label, run, ttl=8000) => { const id = Math.random().toString(36).slice(2); setStack(s => [...s, {id, label, run}]); setTimeout(() => setStack(s => s.filter(e => e.id !== id)), ttl); } }), []);
+  useImperativeHandle(ref, () => ({ clear: () => setStack([]), push: (label, run, ttl=8000) => { const id = Math.random().toString(36).slice(2); setStack(s => [...s, {id, label, run}]); setTimeout(() => setStack(s => s.filter(e => e.id !== id)), ttl); } }), []);
   const perform = async (id) => { const entry = stack.find(e => e.id === id); if (!entry) return; setStack(s => s.filter(e => e.id !== id)); try { await entry.run(); notify(`↩️ Undone: ${entry.label}`); } catch(e) { notify("❌ Undo failed: "+e.message, "err"); } };
   if (!stack.length) return null;
   return (
@@ -427,7 +427,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   }, [notify]);
 
   useEffect(() => { loadData(); }, [loadData]);
-  useEffect(() => { if (refresh) loadData(true).then(() => setDataVersion(v=>v+1)); }, [refresh, loadData]);   // entries arrived from a phone
+  // A colleague's or a phone's changes came in. Undo and stored PDFs belong to the numbers and values from before.
+  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); loadData(true).then(() => setDataVersion(v=>v+1)); } }, [refresh, loadData, loadSupabase]);
   useEffect(() => { if (tab === "customers" || tab === "payments" || RIDER_HUB_TABS.has(tab)) loadSupabase(true); }, [tab, loadSupabase]);
 
   // ── Maps ──────────────────────────────────────────────────
@@ -1423,8 +1424,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const [itemsLoading, setItemsLoading] = useState(!!editing);
         const sums=invoiceSums(f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing,currency:f.currency,rate:rate.rate||1}), doc={...asIssued({...sums,status:"Unpaid"}),items:sums.items.map(i=>lineAsIssued(sums,i))};
         // Prices follow the currency. Without a rate yet they start empty: rupees must not be read as dollars.
-        const price=(amount,from,to)=>movePrice(amount,from,to,c=>c===f.currency?rate.rate:onDay(c));
-        const pickCurrency=to=>setF(p=>({...p,currency:to,items:p.items.map(i=>({...i,rate:price(+i.rate||0,p.currency,to)}))}));
+        const move=(line,from,to)=>moveLine(line,from,to,c=>c===f.currency?rate.rate:onDay(c));
+        const pickCurrency=to=>setF(p=>({...p,currency:to,items:p.items.map(i=>move(i,p.currency,to))}));
         // A customer is usually billed in the same currency as last time.
         const pickCustomer=id=>{const last=invoices.find(i=>i.custId===id),to=last?.total_fc!=null?last.currency:fx.base;setF(p=>({...p,custId:id}));if(!editing&&last&&to!==f.currency)pickCurrency(to);};
         const short=products.filter(p=>p.stocked&&f.items.reduce((s,i)=>s+(i.pid===p.id?+i.qty||0:0),0)>p.currentStock);
@@ -1463,7 +1464,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           if(k==="pid"){
             const pr=prodMap[v];
             if(pr){
-              it[i].rate=price(pr.tradePrice,fx.base,p.currency);
+              it[i]=move({...it[i],rate:pr.tradePrice,typed:null},fx.base,p.currency);
               it[i].pname=pr.name;
               delete it[i].tax_ids;   // a different product can carry different taxes
             }
@@ -3208,7 +3209,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     "rider-orders":<RiderOrdersTab/>,"rider-stores":<RiderStoresTab/>,
     riders:<RidersTab/>,locations:<LocationsTab/>,"rider-products":<RiderProductsTab/>,
     "store-assign":<StoreAssignTab/>,areas:<AreasTab/>,"rider-reports":<RiderReportsTab/>,"rider-config":<RiderConfigTab/>,"rider-commission":<RiderCommissionTab/>,"returns":<ReturnsTab/>,
-    ...Object.fromEntries(Object.entries(vertical.pages||{}).map(([id,Comp])=>[id,<Comp key={id} ctx={ctx}/>])),
+    ...Object.fromEntries(Object.entries(vertical.pages||{}).map(([id,Comp])=>[id,<Comp key={id==="settings"?`settings-${refresh}`:id} ctx={ctx}/>])),
   };
 
   const zoom = prefs?.zoom || 1, fullHeight = `calc(100vh / ${zoom})`;     // the person's text size
@@ -3271,7 +3272,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <UndoHost ref={undoRef} notify={notify}/>
 
 
-        <div ref={mainRef} style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{!here?<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>We could not find this page</div><div style={{fontSize:12}}>The address may be mistyped, or this page belongs to another business type.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>:canOpen(role,tab)?PAGES[tab]:<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>Your role cannot open this screen</div><div style={{fontSize:12}}>You are signed in as <b>{roleInfo(role)?.label||role}</b>. Ask the owner or an admin if you need access.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>}</PageTransition></div>
+        <div ref={mainRef} data-draft={tab==="settings"||undefined} style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{!here?<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>We could not find this page</div><div style={{fontSize:12}}>The address may be mistyped, or this page belongs to another business type.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>:canOpen(role,tab)?PAGES[tab]:<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>Your role cannot open this screen</div><div style={{fontSize:12}}>You are signed in as <b>{roleInfo(role)?.label||role}</b>. Ask the owner or an admin if you need access.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>}</PageTransition></div>
         <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={showSales?customers:[]} invoices={showSales?invoices:[]} products={showSales||canDo(role,"stock")?products:[]} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
       </div>
 
