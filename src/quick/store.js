@@ -6,6 +6,7 @@ import { isStocked } from "../data/stockRules.js";
 import { canDo } from "../lib/access.js";
 import { CONFIG } from "../lib/config.js";
 import { listOf } from "../lib/settings.js";
+import { pricesInclude, taxesFor, taxesOn } from "../lib/taxes.js";
 
 const WS = "td.quick.workspace", BOOK = "td.quick.book";
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -30,9 +31,10 @@ export function makeBook(ws) {
   const used = db.expenses.map(e => e.category).filter(Boolean);
   const book = {
     tenant: ws.tenant.id, user: ws.user.id, currency: CONFIG.currency, company: CONFIG.company.name,
+    tax: taxesOn() ? { taxes: taxesFor("sales"), included: pricesInclude("sales") } : null,
     customers: can("sales") ? db.customers.map(c => ({ id: c.id, name: c.name, mobile: c.mobile || "" })).sort(byName) : [],
     vendors: can("finance") ? db.vendors.map(v => ({ id: v.id, name: v.name })).sort(byName) : [],
-    products: can("sales") || can("stock") ? db.products.filter(p => p.active !== false).map(p => ({ id: p.id, name: p.name, unit: p.unit || "", price: Number(p.trade_price) || 0, stock: isStocked(p) ? Number(p.current_stock) || 0 : null })).sort(byName) : [],
+    products: can("sales") || can("stock") ? db.products.filter(p => p.active !== false).map(p => ({ id: p.id, name: p.name, unit: p.unit || "", price: Number(p.trade_price) || 0, tax_ids: p.tax_ids, stock: isStocked(p) ? Number(p.current_stock) || 0 : null })).sort(byName) : [],
     categories: can("finance") ? [...new Set([...listOf("expenseCats"), ...used])] : [],
     methods: listOf("payMethods"),
   };

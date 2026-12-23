@@ -9,7 +9,7 @@ import { canDo, isReadOnly } from "../lib/access.js";
 import { getVertical } from "../verticals/index.js";
 import { linkTo } from "../lib/router.js";
 import { G } from "../apt/AptCrm.jsx";
-import { KINDS, amountOf, blankEntry, linesTotal, problemWith, shareText } from "./entries.js";
+import { KINDS, amountOf, blankEntry, problemWith, shareText, totalsOf, withSeenTaxes } from "./entries.js";
 import { addEntry, removeEntry, startSync } from "./sync.js";
 import { readBook, readDraft, readOutbox, writeDraft } from "./store.js";
 import { install, installWay, onInstallChange } from "./install.js";
@@ -105,8 +105,8 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
   // Kept on the phone while typing, so a call or a closed app does not lose it.
   const touched = useRef(false);
   useEffect(() => { if (touched.current && !replaces) writeDraft(ws, kind, d); touched.current = true; }, [d]); // eslint-disable-line
-  const submit = ev => { ev.preventDefault(); const p = problemWith(kind, d) || onSave(d); if (p) setErr(p); };
-  const Icon = ICONS[kind], lines = kind === "quote" || kind === "invoice", w = word.toLowerCase();
+  const Icon = ICONS[kind], lines = kind === "quote" || kind === "invoice", full = lines ? withSeenTaxes(d, book) : d, w = word.toLowerCase();
+  const submit = ev => { ev.preventDefault(); const p = problemWith(kind, d) || onSave(full); if (p) setErr(p); };
   // Money paid to suppliers abroad is settled in their currency on the vendor screens, not here.
   const canPay = kind === "payment" && canDo(ws.role, "finance") && ws.tenant.edition !== "exporter";
   const product = book.products.find(p => p.id === d.product_id);
@@ -135,7 +135,7 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
           {kind === "quote" && <label>Valid until<input type="date" value={d.valid_until} onChange={e => set({ valid_until: e.target.value })} /></label>}</div>}
         {kind !== "stock" && <label>Note (optional)<input value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>}
       </main>
-      <footer>{err && <p role="alert">{err}</p>}{lines && <div><span>Total</span><b>{fmtCur(linesTotal(d.items), currency)}</b></div>}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
+      <footer>{err && <p role="alert">{err}</p>}{lines && totalsOf(full).map(l => <div key={l.label} className={l.strong ? "" : "qk-sub"}><span>{l.label}</span><b>{fmtCur(l.value, currency)}</b></div>)}<button type="submit">Save {KINDS[kind].label.toLowerCase()}</button></footer>
     </form>
   );
 }

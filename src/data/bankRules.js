@@ -15,7 +15,8 @@ export const cashOf = p => (num(p.amount_fc) > 0 && num(p.fx_rate) > 0 ? roundMo
 export const exchangeLoss = p => (p.type === "Received" ? num(p.amount) - cashOf(p) : cashOf(p) - num(p.amount));
 
 // What a typed deposit or withdrawal was for. Customer and vendor payments and expenses have their own screens.
-export const BANK_PURPOSES = { "Owner's money": "Owner's Capital", Loan: "Bank Loan", Other: "Other Bank Movements" };
+export const SALES_TAX = "Sales Tax";
+export const BANK_PURPOSES = { "Owner's money": "Owner's Capital", Loan: "Bank Loan", "Tax paid or refunded": SALES_TAX, Other: "Other Bank Movements" };
 export const isTransfer = t => !!t.transfer || /^Transfer (to|from) /.test(t.ref || "");
 export const accountForPurpose = t => BANK_PURPOSES[t.purpose] || BANK_PURPOSES.Other;
 

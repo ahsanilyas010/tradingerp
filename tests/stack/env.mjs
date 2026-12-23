@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-export const SITE = "http://localhost:54390", AUTH = "http://127.0.0.1:54391", REST = "http://127.0.0.1:54392";
+// Ports below 32768: Linux hands out the higher ones to outgoing connections, so a test run could find them taken.
+export const SITE = "http://localhost:24390", AUTH = "http://127.0.0.1:24391", REST = "http://127.0.0.1:24392";
 const SECRET = "local-tests-only-not-a-real-secret-0123456789";
 const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 const key = role => {

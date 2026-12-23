@@ -4,6 +4,7 @@ import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../ap
 import { Card, Stat, Grid, Toolbar, Search, Pill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { MANUFACTURING } from "./manufacturing.jsx";
 import { sbPost } from "../data/mockApi.js";
+import { withTaxes } from "../data/taxDocs.js";
 import { fmt, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { celebrate } from "../ui/motion.jsx";
@@ -28,7 +29,7 @@ const BatchesPage = ({ ctx }) => {
   const advance = async l => { const next = L_FLOW[l.status]; if (!next) return; if (next === "Shipped") { setShip(l); return; } await sbPost("upsert", { table: "batches", label: "Lot", row: { ...l, status: next } }); if (next === "Ready") { await sbPost("adjust_stock", { pid: l.part_id, delta: l.qty, reason: `Lot ${l.id} finished` }); await ctx.loadData(true); } ctx.notify(`✅ ${l.id} → ${next}`); reload(); };
   const doShip = async () => {
     if (!cust) return ctx.notify("Select a customer", "err"); const c = ctx.custMap[cust]; const id = nextInv(ctx);
-    await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: cust, cust_name: c?.name, total: ship.value, status: "Unpaid", pay_terms: "NET 30", created_by: ctx.user.email, notes: `Lot ${ship.id} · heat ${ship.heat_no}`, moves_stock: false /* taken out just below */, items: [{ product_id: ship.part_id, product_name: `${ship.part_name} · Lot ${ship.id}`, qty: ship.qty, rate: ship.unit_price, total: ship.value, notes: "" }] } });
+    await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: cust, cust_name: c?.name, status: "Unpaid", pay_terms: "NET 30", created_by: ctx.user.email, notes: `Lot ${ship.id} · heat ${ship.heat_no}`, moves_stock: false /* taken out just below */, ...withTaxes("sales", [{ product_id: ship.part_id, product_name: `${ship.part_name} · Lot ${ship.id}`, qty: ship.qty, rate: ship.unit_price, total: ship.value, notes: "" }]) } });
     await sbPost("adjust_stock", { pid: ship.part_id, delta: -ship.qty }).catch(() => {});
     await sbPost("upsert", { table: "batches", label: "Lot", row: { ...ship, status: "Shipped", customer_id: cust, customer_name: c?.name, shipped_on: todayStr(), invoice_id: id } });
     ctx.notify(`🚚 ${ship.id} dispatched to ${c?.name} · ${id} raised`); celebrate(); setShip(null); setCust(""); reload(); ctx.loadData(true);
