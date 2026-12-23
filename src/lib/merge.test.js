@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 globalThis.document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
 const { getDb, sbPost, exportDb, loadDb, setRecorder } = await import("../data/mockApi.js");
-const { startPersistence } = await import("./persist.js");
+const { startPersistence, hasUnsaved } = await import("./persist.js");
 const { openWorkspace } = await import("./workspace.js");
 const { CONFIG, setCompany, setConfig } = await import("./config.js");
 
@@ -159,7 +159,7 @@ test("two people dividing one advance do not create money", async () => {
 });
 test("'Use mine' does nothing to a record that was deleted meanwhile", async () => {
   const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
-  await sbPost("delete_customer", { id: "C1" }); p.useMine(notes[0]); await settle(); assert.equal(online().customers.length, 0); assert.match(notes.at(-1).text, /deleted in the meantime/);
+  await sbPost("delete_customer", { id: "C1" }); p.useMine(notes[0]); await settle(); assert.equal(online().customers.length, 0); assert.match(notes.at(-1).text, /deleted or voided in the meantime/);
 });
 test("both change the lines of one invoice: theirs stays with its total", async () => {
   const land = await colleague(() => invoice("INV-1000", 20)); start(); land(); await invoice("INV-1000", 1, { notes: "mine" }); await settle();
@@ -181,5 +181,42 @@ test("many people saving at once all get through", async () => {
 test("work done without a connection is combined when it returns", async () => {
   start(); fail.offline = true; await invoice("INV-1001", 2); await settle(); (await colleague(() => invoice("INV-1001", 3)))();
   fail.offline = false; await p.save(); await settle(); assert.equal(online().invoices.length, 3); assert.equal(stock(), 85);
+});
+
+test("the books never change currency under an entry somebody made at the same time", async () => {
+  // A workspace with nothing recorded yet, so its currency can still change.
+  for (const t of ["invoices", "invoice_items"]) saved.snapshot.db[t] = [];
+  openWorkspace(ws, copy(saved.snapshot));
+  let land = await colleague(() => invoice("INV-1000", 1)); start(); land();
+  setConfig({ currency: "USD" }); await settle();
+  assert.equal(saved.snapshot.config.currency, "PKR"); assert.equal(online().invoices.length, 1); assert.match(notes[0].text, /currency of your books was not changed/); p.stop();
+
+  for (const t of ["invoices", "invoice_items"]) saved.snapshot.db[t] = [];
+  openWorkspace(ws, copy(saved.snapshot));
+  land = await colleague(async () => {}, { currency: "USD" }); start(); land();
+  await invoice("INV-1000", 1); await settle();
+  assert.equal(CONFIG.currency, "USD"); assert.equal(online().invoices.length, 0); assert.match(notes[0].text, /from PKR to USD/);
+});
+test("what was done to a record that was not saved never reaches a colleague's record with the same number", async () => {
+  await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Ready" } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const bill = async () => { await invoice("INV-1001", 2); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Invoiced" } }); };
+  const land = await colleague(bill); start(); land(); click(); await bill(); click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1001", status: "VOIDED", total: 0 } }); await settle();
+  assert.deepEqual([online().invoices.length, get("invoices", "INV-1001").status, get("invoices", "INV-1001").total, stock()], [2, "Unpaid", 40, 88]); assert.match(notes[1].text, /INV-1001 itself was not saved/);
+});
+test("links between unsaved records still hold when a second colleague saves before ours gets through", async () => {
+  const land = await colleague(() => invoice("INV-1001", 5)); start(); land();
+  fail.before = null; await invoice("INV-1001", 7); await sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1001", amount: 140, method: "Cash" } });
+  let n = 0; const load = backend.loadSnapshot; backend.loadSnapshot = async () => { const r = await load(); if (!n++) { const db = copy(online()); db.invoices = db.invoices.filter(i => i.id !== "INV-1001"); saved = { snapshot: { ...saved.snapshot, db }, version: saved.version + 1 }; } return r; };
+  await settle(300); backend.loadSnapshot = load;
+  assert.equal(get("payments", "PAY-1").ref_id, "INV-1002"); assert.equal(get("invoices", "INV-1002").status, "Paid"); assert.equal(get("invoices", "INV-1001"), undefined);
+});
+test("a refused payment is not added to an invoice that was deleted after the note", async () => {
+  const pay = id => sbPost("upsert_payment", { payment: { id, date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1000", amount: 200, method: "Cash" } });
+  const land = await colleague(() => pay("PAY-7")); start(); land(); await pay("PAY-8"); await settle();
+  await sbPost("delete_invoice", { id: "INV-1000" }); p.useMine(notes[0]); await settle(); assert.equal(online().payments.length, 1); assert.match(notes.at(-1).text, /deleted or voided/);
+});
+test("a change made with 'Use mine' counts as unsaved at once", async () => {
+  const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
+  assert.equal(hasUnsaved(), false); p.useMine(notes[0]); assert.equal(hasUnsaved(), true); await settle(); assert.equal(hasUnsaved(), false);
 });
 after(() => p?.stop());

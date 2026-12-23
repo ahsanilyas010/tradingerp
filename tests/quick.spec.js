@@ -46,8 +46,8 @@ test("given a computer with the workspace open, a phone entry appears there and 
   await otherPage.setViewportSize({ width: 1280, height: 900 }); await signIn(otherPage, a.email); await expectSaved(otherPage); await otherPage.goto("/app/customers"); await expectSaved(otherPage);
   await otherPage.getByRole("button", { name: "Add customer" }).first().click(); await otherPage.getByPlaceholder("Business name").fill("Half typed");
   await invoice(page, { customer: "Phone Customer", item: "Bolt" }); await expect(status(page)).toHaveText("All saved");
-  await expect(otherPage.getByText("Phone Customer").first()).toBeAttached({ timeout: 40_000 }); await expect(otherPage.getByPlaceholder("Business name")).toHaveValue("Half typed");   // what they were typing stays
-  await otherPage.getByRole("button", { name: "Cancel" }).click();
+  await otherPage.waitForTimeout(22_000); await expect(otherPage.getByPlaceholder("Business name")).toHaveValue("Half typed");   // what they were typing stays
+  await otherPage.getByRole("button", { name: "Cancel" }).click(); await expect(otherPage.getByText("Phone Customer").first()).toBeAttached({ timeout: 40_000 });
   await addCustomer(otherPage, "Computer Customer"); await expectSaved(otherPage);
   await expect(otherPage.getByText("Phone Customer").first()).toBeVisible(); await expect(otherPage.getByRole("alertdialog")).toHaveCount(0);
   const saved = await db(a); expect(saved.customers.map(c => c.name).sort()).toEqual(["Computer Customer", "Phone Customer"]); expect(saved.invoices).toHaveLength(1);
@@ -72,4 +72,16 @@ test("given an unsaved change in the workspace, opening quick entry saves it fir
   await page.getByRole("button", { name: "Add customer" }).first().click(); await page.getByPlaceholder("Business name").fill("Just Typed"); await page.getByRole("button", { name: /💾 Add customer/i }).click();
   await page.getByRole("link", { name: "Quick Entry" }).click(); await expect(status(page)).toHaveText("All saved");
   expect((await db(a)).customers.map(c => c.name)).toEqual(["Just Typed"]);
+});
+
+test("given the office changed currency while an expense waited on the phone, the person is asked to correct it", async ({ page, context }) => {
+  const a = await start(page);
+  await context.setOffline(true); const record = async amount => { await page.getByLabel(/^Amount/).fill(amount); await page.getByRole("button", { name: "Save expense" }).click(); };
+  await page.getByRole("button", { name: /^Expense/ }).click(); await expect(page.getByLabel("Amount (PKR)")).toBeVisible();
+  await page.getByLabel("What was it for?").selectOption({ index: 1 }); await record("500"); await expect(status(page)).toHaveText("1 waiting to send");
+  const { data: t } = await a.api.from("tenant_data").select("tenant_id, version, snapshot").single();
+  const { error } = await a.api.rpc("save_snapshot", { p_tenant: t.tenant_id, p_snapshot: { ...t.snapshot, config: { ...t.snapshot.config, currency: "USD" } }, p_expected: t.version }); expect(error).toBeNull();
+  await context.setOffline(false); await expect(page.locator(".qk-entry.problem")).toContainText("your books are now in USD"); await expect(page.locator(".qk-entry.problem")).toContainText("PKR 500");
+  await page.getByRole("button", { name: "Correct it" }).click(); await expect(page.getByLabel("Amount (USD)")).toHaveValue("500"); await record("1.80");
+  await expect(page.locator(".qk-entry.saved")).toContainText("USD 1.80"); expect((await db(a)).expenses.map(e => e.amount)).toEqual([1.8]);
 });

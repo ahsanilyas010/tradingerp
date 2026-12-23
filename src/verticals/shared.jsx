@@ -5,7 +5,8 @@ import { G, Badge, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, ageDaysOf, vali
 import { sbPost } from "../data/mockApi.js";
 import { balanceSheet, buildJournal, trialBalance } from "../data/stockRules.js";
 import { BANK_PURPOSES, bankBook, isTransfer } from "../data/bankRules.js";
-import { CONFIG, fmt, dayStr } from "../lib/config.js";
+import { CONFIG, fmt, fmtCur, dayStr } from "../lib/config.js";
+import { CURRENCIES, currencyName } from "../lib/currency.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
 import { canOpen } from "../lib/access.js";
@@ -63,6 +64,9 @@ export const Bars = ({ series, height = 120 }) => {
   );
 };
 
+// Every currency, for a dropdown. `not` leaves some out.
+export const AllCurrencies = ({ not = [] }) => CURRENCIES.filter(c => !not.includes(c)).map(c => <option key={c} value={c}>{c} · {currencyName(c)}</option>);
+
 // ── Bank & Cash ──
 const NEW_ACCOUNT = { name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" };
 const newTx = () => ({ account_id: "", date: todayStr(), type: "Deposit", amount: "", purpose: "Owner's money", ref: "", notes: "" });
@@ -78,7 +82,7 @@ export const BankPage = ({ ctx }) => {
   const textOf = r => [partyOf(r), r.text].filter(Boolean).join(" · ");
   const moved = sign => book.rows.filter(r => !r.transfer).reduce((s, r) => s + Math.max(0, sign * r.amount), 0);
   const rows = book.rows.filter(r => only === "all" || r.account_id === (only === "none" ? "" : only));
-  const money = (a, v) => `${a?.currency || CONFIG.currency} ${Math.round(v).toLocaleString()}`;
+  const money = (a, v) => fmtCur(v, a?.currency || CONFIG.currency);
   const close = () => { setModal(null); setAf(NEW_ACCOUNT); setF(newTx()); setTf(newTransfer()); };
   const saveAccount = async () => {
     if (!af.name.trim()) return ctx.notify("Enter the account name", "err"); if (af.opening_balance !== "" && !validNum(af.opening_balance)) return ctx.notify("Enter a valid opening balance", "err");
@@ -146,6 +150,7 @@ export const BankPage = ({ ctx }) => {
           <Inp label="Account Name" value={af.name} onChange={e => setAf(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Main Current Account" />
           <Sel label="Type" value={af.type} onChange={e => setAf(p => ({ ...p, type: e.target.value }))}><option>Bank</option><option>Cash</option><option>Wallet</option></Sel>
           <Inp label="Bank" value={af.bank} onChange={e => setAf(p => ({ ...p, bank: e.target.value }))} /><Inp label="Account Number" value={af.account_no} onChange={e => setAf(p => ({ ...p, account_no: e.target.value }))} />
+          <div><Sel label="Currency" aria-label="Account currency" value={af.currency || CONFIG.currency} disabled={!!af.id && book.rows.some(r => r.account_id === af.id)} onChange={e => setAf(p => ({ ...p, currency: e.target.value }))}><AllCurrencies /></Sel>{(af.currency || CONFIG.currency) !== CONFIG.currency && <div style={{ fontSize: 10, color: G.muted, marginTop: 4 }}>Holds only the deposits and withdrawals you type here. It is not part of the total in {CONFIG.currency}.</div>}</div>
           <Inp label={`Opening Balance (${af.currency || CONFIG.currency})`} type="number" value={af.opening_balance} onChange={e => setAf(p => ({ ...p, opening_balance: e.target.value }))} />
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={saveAccount}>💾 Save</Btn></div></div></Modal>}

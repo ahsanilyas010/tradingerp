@@ -70,7 +70,7 @@ test("given settings being filled in while a colleague saves other settings, bot
   await expect(otherPage.locator("label:text-is('Address') + input, label:has-text('Address') input").first()).toHaveValue("Lahore");
 });
 
-test("given a clash just before quick entry opens, the note is read first", async ({ page, otherPage }) => {
+test("given a clash just before quick entry opens, the note is read first and its choice is saved", async ({ page, otherPage }) => {
   const a = await twoPeople(page, otherPage);
   await page.goto("/app/customers"); await addCustomer(page, "Quick Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Quick Shop").first()).toBeAttached(); await expectSaved(otherPage);
@@ -79,6 +79,7 @@ test("given a clash just before quick entry opens, the note is read first", asyn
   await editCustomer(page, "Quick Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
   await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03111111111");
   await otherPage.evaluate(() => { history.pushState(null, "", "/app/quick"); dispatchEvent(new PopStateEvent("popstate")); }); release();
-  await expect(notes(otherPage)).toContainText("03222222222"); await otherPage.getByRole("button", { name: "Continue to quick entry" }).click();
-  await expect(otherPage.getByText("Please read this first")).toHaveCount(0);
+  await expect(notes(otherPage)).toContainText("03222222222"); await expect(otherPage.getByText("Please read this first")).toBeVisible();
+  await notes(otherPage).getByRole("button", { name: "Use mine" }).click(); await expect(otherPage.getByText("Please read this first")).toHaveCount(0);
+  await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03222222222");
 });

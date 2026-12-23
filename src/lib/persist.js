@@ -9,6 +9,7 @@
 import { exportDb, getDb, lastAction, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
 import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
 import { cleanSettings } from "./settings.js";
+import { currencyUse } from "./currency.js";
 import { record, recordIn, replay } from "./merge.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
@@ -48,6 +49,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   let log = [], seq = 0, group = 0;             // changes that are not saved yet; one click's changes share a group
   let saves = saves0, sent = [];                // marks of recent saves, to recognise our own when its answer was lost
   let settings = settingsNow();
+  let adding = 0;                               // "Use mine" that is still running
   let clicked = 0, draft = null;                // the last click, and what someone is typing outside a dialog
 
   // A click that comes while the last one is still working counts as part of it.
@@ -58,8 +60,9 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     const el = e.target, page = !!el.closest?.("[data-draft]"); if (el.closest?.('[role="dialog"]') || el.type === "search" || /search|filter/i.test(`${el.placeholder || ""} ${el.getAttribute?.("aria-label") || ""}`)) return;
     draft = { el, page, at: Date.now(), path: location.pathname };
   };
-  const onClick = e => { click(); if (e.target.closest?.("[data-draft]")) draft = { el: e.target.closest("[data-draft]"), page: true, at: Date.now(), path: location.pathname }; };
-  const listen = on => { if (!browser) return; const f = window[on ? "addEventListener" : "removeEventListener"].bind(window); f("click", onClick, true); f("change", click, true); f("keydown", onKey, true); f("input", onInput, true); };
+  const onClick = e => { click(); if (e.target.closest?.("[data-draft] button")) draft = { el: e.target.closest("[data-draft]"), page: true, at: Date.now(), path: location.pathname }; };
+  const listen = on => { if (!browser) return; const f = window[on ? "addEventListener" : "removeEventListener"].bind(window); f("click", onClick, true); f("change", click, true); f("keydown", onKey, true); f("input", onInput, true); f("beforeunload", onLeave); };
+  const onLeave = e => { if (hasUnsaved()) e.preventDefault(); };          // the browser asks before closing the tab
   listen(true);
   const drafting = () => { if (draft && (!draft.el.isConnected || draft.path !== location.pathname || (!draft.page && Date.now() - draft.at > 120000))) draft = null; return !!draft; };
   const clear = () => { const { running, ended } = lastAction(), now = Date.now(); return forced || (!running && now - ended >= quiet && now - clicked >= quiet && !formOpen() && !drafting()); };
@@ -82,7 +85,16 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       loadDb({ ...old, ...theirs.db }, old._profile);
       const edition = old._profile, c = theirs.config || {};
       putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: cleanSettings(c.settings, edition) });
-      result = replay(log.filter(e => !e.settings)); notes = result.notes;
+      // The books change currency only while nothing is recorded in them. If one person changed it while another recorded
+      // the first entry, that amount would silently count in the wrong currency, so the change or the entry is left out.
+      const lost = [], switched = log.filter(e => e.settings?.some(([path]) => path === "currency")).map(e => e.group);
+      if (switched.length && currencyUse(getDb()).locked) { log = log.filter(e => !switched.includes(e.group)); lost.push({ kind: "skipped", text: `A colleague recorded an entry in ${CONFIG.currency} at the same time, so the currency of your books was not changed. The other settings you saved with it were not kept either.` }); }
+      const clean = exportDb();
+      result = replay(log.filter(e => !e.settings));
+      if (CONFIG.currency !== oldSettings.get("currency") && !switched.length && currencyUse(getDb()).locked) {
+        loadDb(clean, edition); result = { entries: [], notes: [{ kind: "skipped", text: `A colleague changed the currency of your books from ${oldSettings.get("currency")} to ${CONFIG.currency} at the same time, so what you had just entered was not saved. Please enter it again in ${CONFIG.currency}.` }], names: new Map() };
+      }
+      notes = [...lost, ...result.notes];
       const now = settingsNow(), mine = log.filter(e => e.settings), put = [];
       const kept = mine.map(e => ({ ...e, settings: e.settings.filter(([path, was, v]) => {
         if (json(now.get(path)) === json(v)) return false;
@@ -165,16 +177,22 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const watch = poll ? setInterval(look, poll) : null;
   const offDb = onDbChange(schedule), offCfg = onConfigChange(settingsChanged);
   document.addEventListener("visibilitychange", hidden);
-  current = () => !stopped && !blocked && (dirty || saving);
+  current = () => !stopped && !blocked && (dirty || saving || adding > 0);
   return {
     save: async () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); await run(); },   // save now
     flush: async () => { clearTimeout(timer); forced = true; try { await run(); } finally { forced = false; } },   // save only if something changed, without waiting for an open form
     click,                                       // the person did something new (called by the page itself in a browser)
+    // False when it has to wait, because the company settings are being changed right now.
     useMine: note => {
-      click(); if (note.settings) { putSettings(note.settings); return onStatus("merged", []); }
-      const { action, params, edit } = note.mine;
-      if (edit && !recordIn(getDb(), action, params)) return onStatus("merged", [{ kind: "skipped", text: `${note.what} was deleted in the meantime, so your change was not saved.` }]);
-      sbPost(action, params).then(() => onStatus("merged", []), e => onStatus("merged", [{ kind: "skipped", text: e.message }]));
+      if (note.settings && drafting() && draft.page) return false;
+      const tell = text => onStatus("merged", text ? [{ kind: "skipped", text }] : [], { keep: drafting() });
+      click();
+      if (note.settings?.some(([path]) => path === "currency") && currencyUse(getDb()).locked) { tell("Your books already have entries, so their currency can no longer change."); return true; }
+      if (note.settings) { putSettings(note.settings); tell(); return true; }
+      const { action, params, edit } = note.mine, doc = action === "upsert_payment" && params.payment.ref_id, list = doc && getDb()[params.payment.type === "Received" ? "invoices" : "vendors_purchases"].find(d => d.id === doc);
+      if ((edit && !recordIn(getDb(), action, params)) || (doc && (!list || list.status === "VOIDED"))) { tell(`${note.what || doc} was deleted or voided in the meantime, so your change was not saved.`); return true; }
+      adding++; sbPost(action, params).then(() => tell(), e => tell(e.message)).finally(() => { adding--; });
+      return true;
     },
     stop() {
       stopped = true; log = []; setRecorder(null, recorder); clearTimeout(timer); clearInterval(watch); offDb(); offCfg();

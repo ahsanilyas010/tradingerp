@@ -1,13 +1,15 @@
-// Shared building blocks for the Exporter edition screens: exchange-rate hook, dual-currency
-// amounts (PKR and Rupiah always shown together), rate strip, small layout helpers.
+// Shared building blocks for the Exporter edition screens: amounts shown in both currencies (the document's own and the
+// base currency), the rate strip and small layout helpers.
 import { useSyncExternalStore } from "react";
 import { G } from "../../apt/AptCrm.jsx";
-import { useTable, Pill } from "../shared.jsx";
-import { fmt } from "../../lib/config.js";
-import { fmtIdr, toPkr, toIdr, rateOn, per1000, idrPerPkr } from "../../lib/exportCalc.js";
+import { Pill } from "../shared.jsx";
+import { NeedRate } from "../money.jsx";
+import { CONFIG, fmt, fmtCur } from "../../lib/config.js";
+import { rateUnit, rateNumber } from "../../lib/currency.js";
+import { toBase, toFc, localCost, localCurrency } from "../../lib/exportCalc.js";
 
-// Which currency is shown first. Both are always shown; this only swaps the order.
-let primary = "PKR";
+// Which currency is shown first, the base ("base") or the foreign one ("fc"). Both are always shown; this only swaps them.
+let primary = "base";
 const subs = new Set();
 const subscribe = cb => { subs.add(cb); return () => subs.delete(cb); };
 export const usePrimary = () => {
@@ -15,25 +17,17 @@ export const usePrimary = () => {
   return [p, v => { primary = v; subs.forEach(f => f()); }];
 };
 
-// Today's rate (PKR per 1 IDR) and the dated history.
-export function useFx(ctx) {
-  const [rates] = useTable("fx_rates", [ctx.dataVersion]);
-  const [history] = useTable("fx_history", [ctx.dataVersion]);
-  const row = rates.find(r => r.code === "IDR");
-  const rate = row?.rate || 0;
-  return { rate, prev: row?.prev || rate, row, history, rateAt: d => rateOn(history, d, rate), ready: rate > 0 };
-}
-
-// [first, second] strings for an amount, in the preferred order. Give idr or pkr (or both).
-export const dual = (p, { idr, pkr, rate, approx }) => {
-  const a = fmt(pkr != null ? pkr : toPkr(idr, rate));
-  const b = `${approx ? "≈ " : ""}${fmtIdr(idr != null ? idr : toIdr(pkr, rate))}`;
-  return p === "PKR" ? [a, b] : [b, a];
+// [first, second] strings for an amount, in the preferred order. Give `fc` (with `doc`, anything that has a currency and
+// a rate: a document, or today's rates) or `base`, or both. `parts` is a total over several currencies.
+export const dual = (p, { fc, base, doc = {}, parts, currency = doc.currency, rate = doc.rate }) => {
+  const own = CONFIG.currency, a = base != null ? fmt(base) : rate ? fmt(toBase(fc, rate)) : "no rate yet";
+  const b = parts ? (parts.every(x => x.currency === own) ? "" : parts.map(x => fmtCur(x.fc, x.currency)).join(" + ")) : currency === own || (fc == null && !rate) ? "" : fmtCur(fc != null ? fc : toFc(base, rate), currency);
+  return p === "base" || !b ? [a, b] : [b, a];
 };
 
-export const Money = ({ idr, pkr, rate, approx, size = 11, bold = true, color, align }) => {
+export const Money = ({ size = 11, bold = true, color, align, ...amount }) => {
   const [p] = usePrimary();
-  const [top, sub] = dual(p, { idr, pkr, rate, approx });
+  const [top, sub] = dual(p, amount);
   return (
     <div style={{ lineHeight: 1.25, whiteSpace: "nowrap", textAlign: align }}>
       <div style={{ fontSize: size, fontWeight: bold ? 700 : 500, color: color || G.ink }}>{top}</div>
@@ -42,44 +36,44 @@ export const Money = ({ idr, pkr, rate, approx, size = 11, bold = true, color, a
   );
 };
 
-export const perK = rate => per1000(rate).toFixed(2);
-
-// Rate a document was booked at next to today's. For money still to be paid in Rupiah a higher
-// rate today costs more PKR (red); a lower one costs less (green).
+// Rate a document was booked at next to today's. For money still to be paid in a foreign currency a higher
+// rate today costs more (red); a lower one costs less (green).
 // Pass `paid` for money that has already left (an advance): there a higher rate today is the good case.
 // Pass `neutral` for settled documents, where the move no longer matters.
-export const RateCmp = ({ booked, today, paid, neutral }) => {
-  const ch = booked ? (today - booked) / booked * 100 : 0;
+export const RateCmp = ({ doc, fx, paid, neutral }) => {
+  if (doc.currency === fx.base) return <span style={{ color: G.muted }}>—</span>;
+  const today = fx.rateOf(doc.currency), unit = rateUnit(today || doc.rate), ch = doc.rate && today ? (today - doc.rate) / doc.rate * 100 : 0;
   const flat = Math.abs(ch) < 0.05;
   const good = paid ? ch > 0 : ch < 0;
   return (
     <div style={{ lineHeight: 1.25, whiteSpace: "nowrap" }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: G.ink }}>{perK(booked)}</div>
-      <div style={{ fontSize: 9, fontWeight: 700, color: flat || neutral ? G.muted : good ? G.mid : G.red }}>today {perK(today)} {flat ? "" : `${ch > 0 ? "▲" : "▼"} ${Math.abs(ch).toFixed(1)}%`}</div>
+      <div style={{ fontSize: 11, fontWeight: 700, color: G.ink }}>{rateNumber(doc.rate, unit)}{unit > 1 && <span style={{ fontSize: 9, fontWeight: 500, color: G.muted }}> per {unit.toLocaleString("en-PK")}</span>}</div>
+      <div style={{ fontSize: 9, fontWeight: 700, color: flat || neutral ? G.muted : good ? G.mid : G.red }}>{today ? `today ${rateNumber(today, unit)}` : "no rate today"} {flat ? "" : `${ch > 0 ? "▲" : "▼"} ${Math.abs(ch).toFixed(1)}%`}</div>
     </div>
   );
 };
 
-export const CurToggle = () => {
+export const CurToggle = ({ fx }) => {
   const [p, set] = usePrimary();
   return (
     <div style={{ display: "inline-flex", border: `1.5px solid ${G.border}`, borderRadius: 8, overflow: "hidden", flexShrink: 0 }}>
-      {[["PKR", "PKR first"], ["IDR", "Rp first"]].map(([k, l]) => <button key={k} onClick={() => set(k)} style={{ padding: "5px 10px", fontSize: 10, fontWeight: 700, border: "none", cursor: "pointer", background: p === k ? G.dark : G.bg, color: p === k ? G.white : G.ink }}>{l}</button>)}
+      {[["base", `${fx.base} first`], ["fc", fx.codes.filter(fx.rateOf).length === 1 ? `${fx.currency} first` : "Foreign first"]].map(([k, l]) => <button key={k} onClick={() => set(k)} style={{ padding: "5px 10px", fontSize: 10, fontWeight: 700, border: "none", cursor: "pointer", background: p === k ? G.dark : G.bg, color: p === k ? G.white : G.ink }}>{l}</button>)}
     </div>
   );
 };
 
 // Slim strip at the top of every exporter screen: today's rate both ways + the order switch.
 export const FxStrip = ({ fx, ctx, note }) => {
-  const ch = fx.prev ? (fx.rate - fx.prev) / fx.prev * 100 : 0;
+  if (!fx.rate) return <NeedRate ctx={ctx} fx={fx} />;
+  const ch = fx.prev ? (fx.rate - fx.prev) / fx.prev * 100 : 0, others = fx.codes.filter(c => c !== fx.currency && fx.rateOf(c));
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: G.pale, border: `1px solid ${G.border}`, borderRadius: 9, padding: "7px 12px", marginBottom: 12 }}>
-      <span onClick={() => ctx.setTab("idr-pkr")} title="Open the IDR ⇄ PKR converter" style={{ fontSize: 12, fontWeight: 800, color: G.dark, cursor: "pointer" }}>Rp 1,000 = PKR {perK(fx.rate)}</span>
-      <span style={{ fontSize: 11, color: G.muted, fontWeight: 600 }}>PKR 1 = Rp {idrPerPkr(fx.rate).toFixed(2)}</span>
+      <span onClick={() => ctx.setTab("idr-pkr")} title="Open exchange rates" style={{ fontSize: 12, fontWeight: 800, color: G.dark, cursor: "pointer" }}>{fx.text()}</span>
+      <span style={{ fontSize: 11, color: G.muted, fontWeight: 600 }}>{others.length ? others.slice(0, 3).map(c => fx.text(c)).join(" · ") : fx.inverse()}</span>
       <span style={{ fontSize: 10, fontWeight: 700, color: Math.abs(ch) < 0.005 ? G.muted : ch > 0 ? G.red : G.mid }}>{ch > 0 ? "▲" : ch < 0 ? "▼" : ""} {Math.abs(ch).toFixed(2)}% vs previous</span>
       {note && <span style={{ fontSize: 10, color: G.muted }}>{note}</span>}
       <div style={{ flex: 1 }} />
-      <CurToggle />
+      <CurToggle fx={fx} />
     </div>
   );
 };
@@ -116,13 +110,12 @@ export const Row = ({ k, v, strong, color }) => (
 );
 
 // How a local delivery charge was worked out, in words.
-export const localWorkings = (row, { kg, cartons }) => {
+export const localWorkings = (row, load) => {
   if (!row) return "No rate on file for this route";
-  const k = Math.round(kg), min = Number(row.min_charge) || 0;
-  if (row.basis === "kg") { const v = kg * row.rate; return `${k.toLocaleString()} kg × PKR ${row.rate}${v < min ? ` = ${fmt(v)}, minimum ${fmt(min)} applies` : ""}`; }
-  if (row.basis === "carton") { const v = cartons * row.rate; return `${cartons} carton${cartons === 1 ? "" : "s"} × PKR ${row.rate}${v < min ? ` = ${fmt(v)}, minimum ${fmt(min)} applies` : ""}`; }
-  const trips = Math.max(1, Math.ceil(kg / (Number(row.capacity_kg) || Infinity)));
-  return `${trips} trip${trips === 1 ? "" : "s"} × ${fmt(row.rate)}${row.capacity_kg ? ` (up to ${Number(row.capacity_kg).toLocaleString()} kg each)` : ""}`;
+  const { kg, cartons } = load, cur = localCurrency(row), show = v => fmtCur(v, cur), min = Number(row.min_charge) || 0;
+  if (row.basis === "trip") { const trips = Math.max(1, Math.ceil(kg / (Number(row.capacity_kg) || Infinity))); return `${trips} trip${trips === 1 ? "" : "s"} × ${show(row.rate)}${row.capacity_kg ? ` (up to ${Number(row.capacity_kg).toLocaleString()} kg each)` : ""}`; }
+  const n = row.basis === "kg" ? kg : cartons, v = n * row.rate, what = row.basis === "kg" ? `${Math.round(kg).toLocaleString()} kg` : `${cartons} carton${cartons === 1 ? "" : "s"}`;
+  return `${what} × ${cur} ${row.rate}${v < localCost(row, load) ? ` = ${show(v)}, minimum ${show(min)} applies` : ""}`;
 };
 
 export const Empty = ({ children }) => <div style={{ padding: 18, fontSize: 12, color: G.muted, textAlign: "center" }}>{children}</div>;

@@ -1,7 +1,7 @@
 // Sample data for the Exporter edition (Indonesia → Pakistan): exchange-rate history,
 // Rupiah-native vendor invoices with advances and settlements, freight rate cards,
 // local delivery rates and consignments. Called from buildSeed. Everything is fictional.
-import { bookPaymentPkr, rateOn, GOODS_TYPES } from "../lib/exportCalc.js";
+import { bookPayment, rateOn, GOODS_TYPES } from "../lib/exportCalc.js";
 
 export function makeExporterSeed({ profile, db, rnd, pick, int, chance, pad, now, DAY, ymd, iso, payments, nextPayId, nextItemId }) {
   const yy = new Date(now).getFullYear();
@@ -44,12 +44,12 @@ export function makeExporterSeed({ profile, db, rnd, pick, int, chance, pad, now
       const code = v.name.split(" ").filter(w => w.length > 2)[0].slice(0, 3).toUpperCase();
       const inv = { id, date, vendor_id: v.id, total: Math.round(totalFc * fx), notes: `Vendor Inv #${int(1000, 9999)}`, status: age > 10 ? "Received" : "Ordered", currency: "IDR", total_fc: totalFc, fx_rate: fx, vendor_inv_no: `INV/${code}/${yy}/${pad(int(100, 999))}`, due_date: ymd(now - (age - 30) * DAY) };
       purchaseRows.push(inv);
-      let paidFc = 0, paidPkr = 0;
+      let paidFc = 0, paidBase = 0;
       const pay = (kind, fc, daysBack, note) => {
         const d = ymd(now - Math.max(0, daysBack) * DAY);
-        const amount = bookPaymentPkr(inv, fc, paidFc, paidPkr);
+        const amount = bookPayment(inv, fc, paidFc, paidBase);
         payments.push({ id: nextPayId(), date: d, type: "Made", party_id: v.id, ref_id: id, amount, notes: note, method: "Bank Transfer (TT)", currency: "IDR", amount_fc: fc, fx_rate: fxAt(d), kind, bank_ref: `TT-${int(100000, 999999)}` });
-        paidFc += fc; paidPkr += amount;
+        paidFc += fc; paidBase += amount;
       };
       if (chance(0.55)) pay("Advance", Math.max(1e5, Math.round(totalFc * pick([0.3, 0.4, 0.5]) / 1e5) * 1e5), age + int(5, 20), "Advance against proforma");
       const settle = age > 40 ? chance(0.8) : age > 15 ? chance(0.45) : false;

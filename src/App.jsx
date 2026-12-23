@@ -48,7 +48,7 @@ function PublicDemo({ vkey, screen, onExit }) {
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
 function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onSaved }) {
   const [state, setState] = useState({ phase: "loading" });
-  const [merged, setMerged] = useState(0);         // counts how often a colleague's changes were taken in
+  const [merged, setMerged] = useState({ n: 0, forms: 0 });         // counts how often a colleague's changes were taken in
   const [notes, setNotes] = useState([]);          // what happened to this person's own changes then
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null);
@@ -64,7 +64,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
           const loaded = await backend.loadSnapshot(t.id);
           if (dead) return;
           openWorkspace(ws, loaded?.snapshot);
-          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => { if (s !== "merged") return setSave({ s, m }); setMerged(n => n + 1); if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });
+          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m, how) => { if (s !== "merged") return setSave({ s, m }); setMerged(x => ({ n: x.n + 1, forms: x.forms + (how?.keep ? 0 : 1) })); if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });
           persist.current = p;
           if (!loaded?.snapshot) await p.save();           // first visit: store the starting workspace
         });
@@ -83,7 +83,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   out.current = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
   // The screens are not drawn again when only the "saving" note changes: that would empty a form someone is filling in.
   const { email, name } = ws.user;
-  const app = useMemo(() => state.vertical && <CrmApp key={t.id} user={{ email, displayName: name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged} onLogout={() => out.current()} />, [t.id, email, name, state.vertical, screen, prefs, merged]);
+  const app = useMemo(() => state.vertical && <CrmApp key={t.id} user={{ email, displayName: name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged.n} renew={merged.forms} onLogout={() => out.current()} />, [t.id, email, name, state.vertical, screen, prefs, merged]);
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
@@ -91,7 +91,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   const ro = isReadOnly(ws.role);
   const blockedUi = save.s === "conflict" || save.s === "dropped";
   const onChip = () => (blockedUi ? window.location.reload() : persist.current?.save());
-  const mergeNotes = <MergeNotes notes={notes} onUseMine={n => { persist.current?.useMine(n); setNotes(x => x.filter(y => y !== n)); }} onClose={n => setNotes(x => (n ? x.filter(y => y !== n) : []))} />;
+  const mergeNotes = <MergeNotes notes={notes} onUseMine={n => setNotes(persist.current?.useMine(n) === false ? x => x.map(y => (y === n ? { ...n, wait: true } : y)) : x => x.filter(y => y !== n))} onClose={n => setNotes(x => (n ? x.filter(y => y !== n) : []))} />;
   if (screen === "quick" && !blockedUi && save.s === "saved" && notes.length) return <><Notice title="Please read this first" actions={<NoticeBtn primary onClick={() => setNotes([])}>Continue to quick entry</NoticeBtn>}>A colleague was working at the same time. The note says what happened to your changes.</Notice>{mergeNotes}</>;
   if (screen === "quick" && !blockedUi) return <Notice title={save.s === "error" ? "Your last changes are not saved yet" : "Saving your last changes…"} actions={<>{save.s === "error" && <NoticeBtn primary onClick={() => persist.current?.save()}>Try again</NoticeBtn>}<NoticeBtn onClick={() => navigate("/app/dashboard")}>Back to my workspace</NoticeBtn></>}>{save.s === "error" ? `${save.m}. Quick entry opens when they are saved, so nothing is lost.` : "Quick entry opens in a moment."}</Notice>;
   return <>

@@ -76,6 +76,21 @@ test("a phone keeps the client's own settings and uses them", async () => {
   assert.deepEqual([online().invoices[0].id, online().invoices[0].pay_terms], ["AB-1000", "Advance"]);
   const book = makeBook(ws); assert.deepEqual([book.methods, book.categories], [["Cash", "Raast"], ["Diesel"]]);
 });
+test("amounts are rounded to what the client's currency is kept in", async () => {
+  const items = [{ product_id: "P-001", name: "Bolt", qty: "3", rate: "1.115" }, { product_id: "", name: "Nut", qty: "3", rate: "0.335" }];
+  const add = () => addEntry(ws, "invoice", { ...blankEntry("invoice"), party: { id: "C1", name: "Ali Traders" }, items });
+  add(); await sendWaiting(backend, ws); assert.deepEqual([online().invoices[0].total, online().invoice_items.map(i => i.total)], [4, [3, 1]]);
+  saved.snapshot.config.currency = "USD"; saved.snapshot.db.invoices = []; saved.snapshot.db.invoice_items = []; add(); await sendWaiting(backend, ws);
+  assert.deepEqual([online().invoices[0].total, online().invoice_items.map(i => i.total)], [4.36, [3.35, 1.01]]);
+});
+test("an amount typed before the books changed currency goes back to the person, a stock change does not", async () => {
+  addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR");
+  addEntry(ws, "stock", { product_id: "P-001", name: "Bolt", direction: "in", qty: "10", reason: "", date: "2026-12-23" }, undefined, "PKR");
+  saved.snapshot.config.currency = "USD"; await sendWaiting(backend, ws);
+  const e = readOutbox(ws).find(x => x.kind === "expense"); assert.equal(e.state, "problem"); assert.match(e.error, /in PKR.*now in USD/);
+  assert.deepEqual([online().expenses.length, stock()], [0, 110]);
+  addEntry(ws, "expense", { ...e.data, amount: "1.80" }, e.id, "USD"); await sendWaiting(backend, ws); assert.deepEqual(online().expenses.map(x => x.amount), [1.8]);
+});
 test("an older app on the phone does not erase what a newer one saved", async () => {
   saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
   inv(); await sendWaiting(backend, ws);

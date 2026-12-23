@@ -158,7 +158,9 @@ export function replay(entries) {
       for (const e of g) {
         const params = renamed(e.params, names), was = renamed(e.was, names);
         if (e.restored && recordIn(getDb(), e.action, params)) continue;
-        for (const u of e.uses || []) if (refused.has(u.row.id)) throw new AlreadyChanged(`${label(createdRow(e.action, params), e.made)} was not saved, because it belongs to ${label(u.row, u.row.id)}, which was not saved either.`);
+        // Nothing is done to a record of ours that was not saved: a colleague may have one with the same number.
+        const own = targetOf(e.action, e.params), about = own ? (own.gone ? own.id : e.was && e.made) : e.params.id, lost = [about, ...links(e.params)].find(id => refused.has(id));
+        if (lost) throw new AlreadyChanged(`What you did with ${lost} was not saved, because ${lost} itself was not saved.`);
         const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored).length > 1 });
         if (r.skip) { itsNotes.push(...r.notes); continue; }
         // What it belongs to was deleted: a customer or product comes back, but nothing is added to a deleted invoice.
@@ -176,7 +178,7 @@ export function replay(entries) {
         itsNotes.push(...r.notes);
         const p = clone(r.params), run = performTracked(e.action, r.params, e), now = createdBy(e.action, p, run.out);
         if (e.made && now && e.made !== now) { names.set(e.made, now); if (!r.notes.length) itsNotes.push(numberNote(label(createdRow(e.action, p, run.out)), e.made, now)); }
-        its.push({ ...e, params: p, was: r.now, ids: run.ids, made: now });
+        its.push({ ...e, params: p, was: r.now, uses: renamed(e.uses, names), usedIn: renamed(e.usedIn, names), ids: run.ids, made: now });
       }
       done.push(...its); notes.push(...itsNotes);
     } catch (err) {

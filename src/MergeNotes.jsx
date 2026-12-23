@@ -14,6 +14,7 @@ export function MergeNotes({ notes, onUseMine, onClose }) {
       {n.text && <div>{n.text}</div>}
       {!n.fields && n.mine && <div style={{ marginTop: 6 }}><button type="button" onClick={() => onUseMine(n)} style={{ ...btn, background: "#4F46E5", color: "#fff" }}>Add it anyway</button></div>}
       {n.fields && <>
+        {n.wait && <div role="alert" style={{ fontWeight: 700, color: "#9A5200" }}>You are changing the company settings now. Save or leave them first, then choose "Use mine" again.</div>}
         <div>You both changed this. Your colleague's version is saved.</div>
         {n.fields.map(f => <div key={f.field} style={{ margin: "4px 0" }}>{words(f.field)}: saved <b>{value(f.theirs)}</b>, yours <b>{value(f.mine)}</b></div>)}
         <div style={{ display: "flex", gap: 8, marginTop: 6 }}><button type="button" onClick={() => onUseMine(n)} style={{ ...btn, background: "#4F46E5", color: "#fff" }}>Use mine</button><button type="button" onClick={() => onClose(n)} style={{ ...btn, background: "#F1F5F9", color: "#0F172A" }}>Keep theirs</button></div>
