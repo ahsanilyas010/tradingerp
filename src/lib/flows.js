@@ -5,6 +5,8 @@
 import { CONFIG } from "./config.js";
 
 export const FLOWS = {
+  rider_order: { label: "Rider orders", editions: ["distribution"], steps: [
+    { id: "Pending" }, { id: "Approved", does: "approve", note: "A new invoice opens, filled in from the order" }, { id: "Packed" }, { id: "Dispatched" }, { id: "Delivered", does: "deliver", note: "Counts as delivered for commission and reports" }] },
   production: { label: "Production orders", editions: ["manufacturing"], steps: [
     { id: "Planned" }, { id: "In Progress", does: "materials", note: "Raw materials leave stock" }, { id: "QC" }, { id: "Completed", does: "finish", note: "Finished goods come into stock" }] },
   sales_order: { label: "Sales orders", editions: ["wholesale"], steps: [

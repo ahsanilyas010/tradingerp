@@ -7,6 +7,7 @@ import { completeProduction, costInvoiceLines, costOut, invoiceFigures, invoiceL
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
+import { stepName } from "../lib/flows.js";
 import { taxesOn } from "../lib/taxes.js";
 import { creditOf, dueFcOn, dueOn, freeStuck, paidIndex, releasePayments, releaseVoided, removePayment, resettle, resettlePurchase, restoreVoided, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
 
@@ -97,12 +98,12 @@ function perform(action, params) {
     case "areas": out = [...db.areas].sort((a, b) => (a.city || "").localeCompare(b.city || "")); break;
     case "store_assignments": out = db.store_assignments; break;
     case "rider_areas": out = db.rider_areas; break;
-    case "report_orders": { const s = sinceDays(Number(params.days) || 30); out = db.orders.filter(o => o.created_at >= s).map(({ id, rider_id, total_value, incentive, status, created_at }) => ({ id, rider_id, total_value, incentive, status, created_at })); break; }
+    case "report_orders": { const s = sinceDays(Number(params.days) || 30); out = db.orders.filter(o => o.created_at >= s).map(({ id, rider_id, total_value, incentive, status, created_at, did, step_after }) => ({ id, rider_id, total_value, incentive, status, created_at, did, step_after })); break; }
     case "report_items": { const s = sinceDays(Number(params.days) || 30); const ids = new Set(db.orders.filter(o => o.created_at >= s).map(o => o.id)); out = db.order_items.filter(i => ids.has(i.order_id)).map(({ product_id, product_name, quantity, total }) => ({ product_id, product_name, quantity, total })); break; }
     case "app_settings": out = db.app_settings; break;
     case "upsert_setting": upsertRow("app_settings", { key: params.key, value: params.value, updated_at: nowIso() }, "key"); log("Setting updated", `${params.key} = ${params.value}`); out = null; break;
     case "push_subscriptions_count": out = db.push_subscriptions.length; break;
-    case "update_order_status": { const o = byId("orders", params.id); if (o) o.status = params.status; log("Order status", `#${o?.order_no} → ${params.status}`); out = null; break; }
+    case "update_order_status": { const o = byId("orders", params.id); if (o) Object.assign(o, params); log("Order status", `#${o?.order_no} → ${params.step_name || stepName("rider_order", params.status)}`); out = null; break; }
     case "update_store": { const { id, ...f } = params; const s = byId("stores", id); if (s) Object.assign(s, f); out = null; break; }
     case "delete_store": removeRow("stores", params.id); log("Store deleted", params.id); out = null; break;
     case "add_store": db.stores.push({ id: uuid(), created_at: nowIso(), ...params.store }); log("Store added", params.store?.name); out = null; break;

@@ -106,3 +106,18 @@ test("given an importer's and an exporter's own steps, goods follow them and com
   expect(shipment("snapshot->'db'->'shipments'->0->>'gd_no'")).toBe("GD-1");
   await goods(otherPage, "exporter", "consignments", { id: "CSG-1", ref: "B/1", mode: "Air", origin: "Jakarta", arrival_city: "Karachi", status: "Local Delivery", booked_on: "2026-01-01", eta: "2026-01-06", currency: "USD", fx_rate: 280, charges: [], lines: [{ product_id: "P1", product_name: "Lamp", qty: 6, unit_weight_kg: 1, per_carton: 6, unit_price_fc: 10, carrier_id: "x", deliver_to: "Karachi" }] }, "/app/consignments", ["At our store", "Papers filed"]);
 });
+
+test("given a distributor's own rider steps and commission, orders follow them and riders earn the new amounts", async ({ page }) => {
+  const email = newEmail("riders"), a = await createAccount({ email, company: "Rider Co", edition: "distribution" }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
+  await signIn(page, email); await expectSaved(page); await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Remove Packed" }).click(); await page.getByRole("button", { name: "+ Add step" }).click(); await page.getByLabel(/^Name of step/).last().fill("Cash collected");
+  await page.getByLabel("A store's first order", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save Settings" }).first().click(); await expect.poll(() => stored("snapshot->'config'->'settings'->'riderRates'->0->>'first'")).toBe("70"); await expectSaved(page);
+  await page.goto("about:blank");
+  const order = { id: "11111111-aaaa", order_no: 1, store_id: "S1", rider_id: "R1", status: "Approved", total_value: 500, created_at: new Date().toISOString() };
+  sql(`update public.tenant_data set snapshot = jsonb_set(jsonb_set(jsonb_set(snapshot, '{db,orders}', '${JSON.stringify([order])}'), '{db,stores}', '[{"id":"S1","name":"Corner Shop"}]'), '{db,profiles}', '[{"id":"R1","full_name":"Rider One","role":"rider"}]') where tenant_id = '${a.tenant.id}'`);
+  await page.goto("/app/rider-orders"); page.on("dialog", d => d.accept());
+  for (const step of ["Dispatched", "Delivered", "Cash collected"]) { await page.getByRole("button", { name: `→ ${step}` }).first().click(); await expect(page.getByRole("button", { name: `→ ${step}` })).toHaveCount(0); }
+  await expect.poll(() => stored("concat(snapshot->'db'->'orders'->0->>'did', ' ', snapshot->'db'->'orders'->0->>'step_name')")).toBe('["approve", "deliver"] Cash collected');
+  await page.goto("/app/rider-commission"); await expect(page.getByText("Rider One")).toBeVisible(); await expect(page.getByText("PKR 70").first()).toBeVisible();
+});

@@ -82,3 +82,10 @@ test("goods at a step the client added go on from there when the step is removed
   use({ shipment: S("Quotation", "Shipped", "Customs", ["bank", "Bank papers"], "Cleared", "In Warehouse") }); let row = { stage: "Customs" }; row = { ...row, ...taken("shipment", row, nextStep("shipment", row)) }; assert.equal(row.stage, "bank");
   use(undefined); assert.equal(nextStep("shipment", row).id, "Cleared"); assert.equal(phaseOf("shipment", row), "customs"); assert.equal(stepName("shipment", "bank", row), "Bank papers");
 });
+test("rider orders take the client's own steps, and undoing one puts the order back", async () => {
+  use(undefined); assert.deepEqual(walk("rider_order", { status: "Pending" }).names, ["Approved", "Packed", "Dispatched", "Delivered"]);
+  assert.equal(cleanSteps("rider_order", S("Pending", "Packed", "Delivered")), null, "approving stays");
+  use({ rider_order: S("Pending", "Approved", ["van", "On the van"], "Delivered", ["cash", "Cash collected"]) });
+  assert.deepEqual(walk("rider_order", { status: "Packed" }).names, ["On the van", "Delivered", "Cash collected"]);
+  assert.ok(isDone("rider_order", walk("rider_order", { status: "Pending" }).row, "deliver"), "still counts as delivered at a later step");
+});

@@ -9,6 +9,7 @@ import { PROFILES } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
 import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
 import { isCurrency } from "./currency.js";
+import { cleanRateHistory } from "./commission.js";
 import { cleanFlows } from "./flows.js";
 import { cleanTaxes } from "./taxes.js";
 
@@ -68,13 +69,14 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
   for (const name of Object.keys(TAX_NUMBERS)) { const label = String(s?.[name] || "").trim().slice(0, 40); if (label && label !== TAX_NUMBERS[name]) out[name] = label; }
   if (["fifo", "standard"].includes(s?.costing)) out.costing = s.costing;
   const flows = cleanFlows(s?.flows, edition); if (flows) out.flows = flows;
+  const rates = edition === "distribution" && cleanRateHistory(s?.riderRates); if (rates) out.riderRates = rates;
   if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
   return out;
 }
 
 // A phone can still run the version from before taxes for one last save. That version drops settings it does not know,
 // but passes on every table, so these also travel as a table of their own (`tax_settings`), which wins when reading.
-const WITH_DATA = ["taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", "costing", "flows", ...Object.keys(TAX_NUMBERS)];
+const WITH_DATA = ["taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", "costing", "flows", "riderRates", ...Object.keys(TAX_NUMBERS)];
 export const settingsTable = s => [Object.fromEntries(WITH_DATA.filter(k => s?.[k] !== undefined).map(k => [k, s[k]]))];
 export const settingsOf = (snap, edition) => cleanSettings({ ...snap?.config?.settings, ...snap?.db?.tax_settings?.[0] }, edition);
 

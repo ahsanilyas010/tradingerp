@@ -26,6 +26,8 @@ import { rememberRate, useRateField } from "../verticals/money.jsx";
 import { moveLine } from "../lib/exportCalc.js";
 import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
+import { isDone, nextStep, stepFilters, stepName, taken } from "../lib/flows.js";
+import { commissionOf, ratesNow } from "../lib/commission.js";
 import { navigate } from "../lib/router.js";
 import { options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
 import { canHide } from "../lib/prefs.js";
@@ -2039,7 +2041,15 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   };
 
   // ── RIDER HUB TABS ────────────────────────────────────────
-  const STATUS_NEXT = {Pending:"Approved",Approved:"Packed",Packed:"Dispatched",Dispatched:"Delivered"};
+  const RIDER_FLOW = "rider_order", CLOSED = ["Cancelled","Rejected"];
+  const riderNext = o => CLOSED.includes(o.status) ? null : nextStep(RIDER_FLOW, o);
+  const riderStep = o => CLOSED.includes(o.status) ? o.status : stepName(RIDER_FLOW, o.status, o);
+  const stepColor = o => STATUS_CLR[o.status] || STATUS_CLR[o.step_after] || G.muted;
+  const canInvoice = o => !CLOSED.includes(o.status) && !o.gas_invoice_id && isDone(RIDER_FLOW, o, "approve");
+  const canCancel = o => ["Pending","Approved"].includes(o.step_after || o.status);
+  const wasDelivered = o => !CLOSED.includes(o.status) && isDone(RIDER_FLOW, o, "deliver");
+  // What an order carries about its step, to put back when a change is undone.
+  const stepOf = o => ({ status:o.status, did:o.did ?? null, step_after:o.step_after ?? null, step_name:o.step_name ?? null, finished:o.finished ?? null });
   const STATUS_CLR  = {Pending:G.amber,Approved:G.blue,Packed:G.purple,Dispatched:"#00897B",Delivered:G.mid,Cancelled:G.red,Rejected:G.red};
 
   const RiderOrdersTab = () => {
@@ -2052,15 +2062,15 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       return true;
     });
     const advance = async (o) => {
-      const next = STATUS_NEXT[o.status]; if (!next) return;
-      const prevStatus = o.status;
+      const next = riderNext(o); if (!next) return;
+      const before = stepOf(o), after = taken(RIDER_FLOW, o, next);
       setBusy(o.id);
       try {
-        await sbPost("update_order_status",{id:o.id,status:next}); notify(`✅ Order → ${next}`); await loadSupabase(true);
-        pushUndo(`Order #${(o.id||"").slice(0,8)} → ${next}`, async () => {
-          await sbPost("update_order_status",{id:o.id,status:prevStatus}); await loadSupabase(true);
+        await sbPost("update_order_status",{id:o.id,...after}); notify(`✅ Order → ${next.name}`); await loadSupabase(true);
+        pushUndo(`Order #${(o.id||"").slice(0,8)} → ${next.name}`, async () => {
+          await sbPost("update_order_status",{id:o.id,...before}); await loadSupabase(true);
         });
-        if (next==="Approved") await startInvoice({...o, status:next});
+        if (next.does==="approve") await startInvoice({...o, ...after});
       }
       catch(e) { notify("❌ "+e.message,"err"); } finally { setBusy(null); }
     };
@@ -2112,24 +2122,24 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     };
     const cancel = async (o) => {
       if (!confirm(`Cancel order?`)) return;
-      const prevStatus = o.status;
+      const before = stepOf(o);
       setBusy(o.id+"_c");
       try {
         await sbPost("update_order_status",{id:o.id,status:"Cancelled"}); notify("Order cancelled"); await loadSupabase(true);
         pushUndo(`Order #${(o.id||"").slice(0,8)} cancelled`, async () => {
-          await sbPost("update_order_status",{id:o.id,status:prevStatus}); await loadSupabase(true);
+          await sbPost("update_order_status",{id:o.id,...before}); await loadSupabase(true);
         });
       }
       catch(e) { notify("❌ "+e.message,"err"); } finally { setBusy(null); }
     };
     if (sbLoading) return <div style={{padding:40,textAlign:"center",color:G.muted}}>⏳ Loading rider orders…</div>;
-    const exportOrdersCsv = ()=>exportCsv("rider-orders.csv",filtered.map(o=>({id:o.id,date:(o.created_at||"").slice(0,10),store:o.stores?.name,rider:o.profiles?.full_name,total:o.total_value||o.total||0,status:o.status,gas_invoice_id:o.gas_invoice_id})),[["id","Order"],["date","Date"],["store","Store"],["rider","Rider"],["total","Total"],["status","Status"],["gas_invoice_id","GAS Invoice"]]);
+    const exportOrdersCsv = ()=>exportCsv("rider-orders.csv",filtered.map(o=>({id:o.id,date:(o.created_at||"").slice(0,10),store:o.stores?.name,rider:o.profiles?.full_name,total:o.total_value||o.total||0,status:riderStep(o),gas_invoice_id:o.gas_invoice_id})),[["id","Order"],["date","Date"],["store","Store"],["rider","Rider"],["total","Total"],["status","Status"],["gas_invoice_id","GAS Invoice"]]);
     return (
       <div style={{display:"flex",flexDirection:"column",gap:12}}>
         {/* Status chips */}
         <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-          {["all","Pending","Approved","Packed","Dispatched","Delivered","Cancelled"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{padding:"5px 13px",borderRadius:20,fontSize:11,fontWeight:700,cursor:"pointer",background:statusFilter===s?G.dark:G.pale,color:statusFilter===s?G.white:G.dark,border:`1.5px solid ${statusFilter===s?G.dark:G.border}`,minHeight:32}}>{s==="all"?"All":s}</button>
+          {[{id:"all",name:"All"},...stepFilters(RIDER_FLOW, sbData.orders.filter(o=>!CLOSED.includes(o.status))),{id:"Cancelled",name:"Cancelled"}].map(({id:s,name})=>(
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{padding:"5px 13px",borderRadius:20,fontSize:11,fontWeight:700,cursor:"pointer",background:statusFilter===s?G.dark:G.pale,color:statusFilter===s?G.white:G.dark,border:`1.5px solid ${statusFilter===s?G.dark:G.border}`,minHeight:32}}>{name}</button>
           ))}
         </div>
         {/* Search + actions */}
@@ -2149,7 +2159,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                     <div style={{fontSize:10,color:G.muted,marginTop:2}}>{o.profiles?.full_name||"—"} · {(o.created_at||"").slice(0,10)}</div>
                     {o.gas_invoice_id&&<div style={{fontSize:9,color:G.mid,marginTop:2,fontWeight:700}}>✓ {o.gas_invoice_id}</div>}
                   </div>
-                  <span style={{background:(STATUS_CLR[o.status]||G.muted)+"22",color:STATUS_CLR[o.status]||G.muted,padding:"3px 10px",borderRadius:20,fontSize:10,fontWeight:700,flexShrink:0}}>{o.status}</span>
+                  <span style={{background:stepColor(o)+"22",color:stepColor(o),padding:"3px 10px",borderRadius:20,fontSize:10,fontWeight:700,flexShrink:0}}>{riderStep(o)}</span>
                 </div>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
                   <div>
@@ -2157,9 +2167,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                     <span style={{marginLeft:6,fontSize:9,padding:"2px 7px",borderRadius:20,fontWeight:700,background:o.payment_status==="paid"?"#E8F5E9":"#FFF8E1",color:o.payment_status==="paid"?G.mid:"#E65100"}}>{o.payment_status==="paid"?"💵 Paid":"Unpaid"}</span>
                   </div>
                   <div style={{display:"flex",gap:5,flexWrap:"wrap",justifyContent:"flex-end"}}>
-                    {STATUS_NEXT[o.status]&&<Btn sm v="primary" disabled={busy===o.id} onClick={()=>advance(o)}>{busy===o.id?"…":"→ "+STATUS_NEXT[o.status]}</Btn>}
-                    {o.status!=="Pending"&&o.status!=="Cancelled"&&o.status!=="Rejected"&&!o.gas_invoice_id&&<Btn sm v="secondary" disabled={!!busy} onClick={()=>startInvoice(o)}>🧾 Invoice</Btn>}
-                    {(o.status==="Pending"||o.status==="Approved")&&<Btn sm v="danger" disabled={!!busy} onClick={()=>cancel(o)}>✕</Btn>}
+                    {riderNext(o)&&<Btn sm v="primary" disabled={busy===o.id} onClick={()=>advance(o)}>{busy===o.id?"…":"→ "+riderNext(o).name}</Btn>}
+                    {canInvoice(o)&&<Btn sm v="secondary" disabled={!!busy} onClick={()=>startInvoice(o)}>🧾 Invoice</Btn>}
+                    {canCancel(o)&&<Btn sm v="danger" disabled={!!busy} onClick={()=>cancel(o)}>✕</Btn>}
                   </div>
                 </div>
               </div>
@@ -2178,13 +2188,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                   <div style={{fontWeight:700,fontSize:11}}>{fmt(o.total_value||o.total||0)}</div>
                   {o.payment_status==="paid"&&o.amount_paid>0&&<div style={{fontSize:9,color:G.mid,fontWeight:600}}>Coll: {fmt(o.amount_paid)}</div>}
                 </div>,
-                <span style={{background:(STATUS_CLR[o.status]||G.muted)+"22",color:STATUS_CLR[o.status]||G.muted,padding:"2px 9px",borderRadius:20,fontSize:10,fontWeight:700}}>{o.status}</span>,
+                <span style={{background:stepColor(o)+"22",color:stepColor(o),padding:"2px 9px",borderRadius:20,fontSize:10,fontWeight:700}}>{riderStep(o)}</span>,
                 <span style={{fontSize:9,padding:"2px 7px",borderRadius:20,fontWeight:700,background:o.payment_status==="paid"?"#E8F5E9":"#FFF8E1",color:o.payment_status==="paid"?G.mid:"#E65100"}}>{o.payment_status==="paid"?"💵 Paid":"Unpaid"}</span>,
                 o.gas_invoice_id?<span style={{fontSize:9,color:G.mid,fontWeight:700}}>✓ {o.gas_invoice_id}</span>:<span style={{fontSize:9,color:G.muted}}>—</span>,
                 <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-                  {STATUS_NEXT[o.status]&&<Btn sm v="primary" disabled={busy===o.id} onClick={()=>advance(o)}>{busy===o.id?"…":"→ "+STATUS_NEXT[o.status]}</Btn>}
-                  {o.status!=="Pending"&&o.status!=="Cancelled"&&o.status!=="Rejected"&&!o.gas_invoice_id&&<Btn sm v="secondary" disabled={!!busy} onClick={()=>startInvoice(o)}>🧾</Btn>}
-                  {(o.status==="Pending"||o.status==="Approved")&&<Btn sm v="danger" disabled={!!busy} onClick={()=>cancel(o)}>✕</Btn>}
+                  {riderNext(o)&&<Btn sm v="primary" disabled={busy===o.id} onClick={()=>advance(o)}>{busy===o.id?"…":"→ "+riderNext(o).name}</Btn>}
+                  {canInvoice(o)&&<Btn sm v="secondary" disabled={!!busy} onClick={()=>startInvoice(o)}>🧾</Btn>}
+                  {canCancel(o)&&<Btn sm v="danger" disabled={!!busy} onClick={()=>cancel(o)}>✕</Btn>}
                 </div>
               ])}
             />
@@ -2680,7 +2690,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       orders:repData.orders.length,
       revenue:repData.orders.reduce((s,o)=>s+Number(o.total_value||0),0),
       incentive:repData.orders.reduce((s,o)=>s+Number(o.incentive||0),0),
-      delivered:repData.orders.filter(o=>o.status==="Delivered").length,
+      delivered:repData.orders.filter(wasDelivered).length,
     } : null;
     return (
       <div style={{display:"flex",flexDirection:"column",gap:16}}>
@@ -3046,16 +3056,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   };
 
   // ── COMMISSION CALCULATOR ─────────────────────────────────
-  const COMMISSION_TIERS = [
-    { label: "First store order",      amount: 1000, color: "#2E7D32", bg: "#E8F5E9" },
-    { label: "Repeat order ≥ 10k",  amount: 500,  color: "#1565C0", bg: "#E3F2FD" },
-    { label: "Repeat order < 10k",  amount: 250,  color: "#FF8F00", bg: "#FFF8E1" },
-  ];
-
-  function calcOrderCommission(order, firstOrderIdByStore) {
-    if (firstOrderIdByStore[order.store_id] === order.id) return 1000;
-    return Number(order.total_value || 0) >= 10000 ? 500 : 250;
-  }
+  const TIER_CLR = { first: ["#2E7D32","#E8F5E9"], large: ["#1565C0","#E3F2FD"], small: ["#FF8F00","#FFF8E1"] };
+  const tierName = (tier, from) => tier==="first" ? "First store order" : `Repeat order ${tier==="large"?"≥":"<"} ${fmt(from)}`;
 
   const RiderCommissionTab = () => {
     const now = new Date();
@@ -3075,7 +3077,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     const filtered = useMemo(() => sbData.orders.filter(o => {
       const d = (o.created_at || "").slice(0,10);
       if (d < from || d > to) return false;
-      if (statusFilter !== "all" && o.status !== statusFilter) return false;
+      if (statusFilter === "Delivered" ? !wasDelivered(o) : statusFilter !== "all" && o.status !== statusFilter) return false;
       return true;
     }), [sbData.orders, from, to, statusFilter]);
 
@@ -3084,24 +3086,23 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       filtered.forEach(o => {
         const name = o.profiles?.full_name || "Unassigned";
         if (!m[name]) m[name] = { name, orders: [], total: 0, t1: 0, t2: 0, t3: 0 };
-        const comm = calcOrderCommission(o, firstOrderIdByStore);
-        m[name].orders.push({ ...o, _comm: comm });
-        m[name].total += comm;
-        if (comm === 1000) m[name].t1++;
-        else if (comm === 500) m[name].t2++;
-        else m[name].t3++;
+        const { tier, amount } = commissionOf(o, firstOrderIdByStore[o.store_id] === o.id);
+        m[name].orders.push({ ...o, _comm: amount, _tier: tier });
+        m[name].total += amount;
+        m[name][{ first: "t1", large: "t2", small: "t3" }[tier]]++;
       });
       return Object.values(m).sort((a,b) => b.total - a.total);
     }, [filtered, firstOrderIdByStore]);
 
-    const grandTotal = byRider.reduce((s,r) => s + r.total, 0);
+    const grandTotal = byRider.reduce((s,r) => s + r.total, 0), rates = ratesNow();
+    const earned = tier => byRider.reduce((s,r)=>s+r.orders.filter(o=>o._tier===tier).reduce((x,o)=>x+o._comm,0),0);
     const tierCounts = { t1: byRider.reduce((s,r)=>s+r.t1,0), t2: byRider.reduce((s,r)=>s+r.t2,0), t3: byRider.reduce((s,r)=>s+r.t3,0) };
 
     return (
       <div style={{display:"flex",flexDirection:"column",gap:16}}>
         {/* Tier reference */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:10}}>
-          {COMMISSION_TIERS.map(t=>(
+          {Object.keys(TIER_CLR).map(k=>({label:tierName(k,rates.from),amount:rates[k],color:TIER_CLR[k][0],bg:TIER_CLR[k][1]})).map(t=>(
             <div key={t.label} style={{background:t.bg,borderRadius:10,padding:"12px 14px",borderLeft:`3px solid ${t.color}`}}>
               <div style={{fontSize:9,fontWeight:800,color:t.color,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:4}}>{t.label}</div>
               <div style={{fontSize:20,fontWeight:800,color:G.ink}}>{fmt(t.amount)}</div>
@@ -3119,9 +3120,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <Inp label="To" type="date" value={to} onChange={e=>setTo(e.target.value)} style={{flex:"1 1 130px"}}/>
           <Sel label="Status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} style={{flex:"1 1 140px"}}>
             <option value="all">All statuses</option>
-            <option value="Delivered">Delivered</option>
-            <option value="Approved">Approved</option>
-            <option value="Pending">Pending</option>
+            {stepFilters(RIDER_FLOW, sbData.orders.filter(o=>!CLOSED.includes(o.status))).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </Sel>
         </div>
 
@@ -3129,9 +3128,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
           <Kpi label="Total Commission" value={fmt(grandTotal)} color={G.dark} icon={Banknote}/>
           <Kpi label="Orders" value={filtered.length} color={G.mid} icon={ClipboardList}/>
-          <Kpi label="First-Store Bonuses" value={`${tierCounts.t1} × ${fmt(1000)}`} color="#2E7D32" sub={fmt(tierCounts.t1*1000)} icon={Store}/>
-          <Kpi label="Repeat ≥10k" value={`${tierCounts.t2} × ${fmt(500)}`} color={G.blue} sub={fmt(tierCounts.t2*500)}/>
-          <Kpi label="Repeat <10k" value={`${tierCounts.t3} × ${fmt(250)}`} color={G.amber} sub={fmt(tierCounts.t3*250)}/>
+          <Kpi label="First-Store Orders" value={tierCounts.t1} color="#2E7D32" sub={fmt(earned("first"))} icon={Store}/>
+          <Kpi label="Large Repeat Orders" value={tierCounts.t2} color={G.blue} sub={fmt(earned("large"))}/>
+          <Kpi label="Other Repeat Orders" value={tierCounts.t3} color={G.amber} sub={fmt(earned("small"))}/>
         </div>
 
         {/* Per-rider breakdown */}
@@ -3150,7 +3149,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                     <div style={{width:34,height:34,borderRadius:"50%",background:G.mid,display:"flex",alignItems:"center",justifyContent:"center",color:G.white,fontWeight:800,fontSize:13}}>{r.name.charAt(0).toUpperCase()}</div>
                     <div>
                       <div style={{fontWeight:700,fontSize:13,color:G.ink}}>{r.name}</div>
-                      <div style={{fontSize:10,color:G.muted}}>{r.orders.length} order{r.orders.length!==1?"s":""} · {r.t1>0&&<span style={{color:"#2E7D32",fontWeight:700}}>{r.t1} first-store</span>}{r.t1>0&&(r.t2+r.t3)>0?" · ":""}{r.t2>0&&<span style={{color:G.blue}}>{r.t2} ≥10k</span>}{r.t2>0&&r.t3>0?" · ":""}{r.t3>0&&<span style={{color:G.amber}}>{r.t3} &lt;10k</span>}</div>
+                      <div style={{fontSize:10,color:G.muted}}>{r.orders.length} order{r.orders.length!==1?"s":""} · {r.t1>0&&<span style={{color:"#2E7D32",fontWeight:700}}>{r.t1} first-store</span>}{r.t1>0&&(r.t2+r.t3)>0?" · ":""}{r.t2>0&&<span style={{color:G.blue}}>{r.t2} large</span>}{r.t2>0&&r.t3>0?" · ":""}{r.t3>0&&<span style={{color:G.amber}}>{r.t3} other</span>}</div>
                     </div>
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:10}}>
@@ -3165,8 +3164,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                       <span style={{fontSize:10,color:G.muted}}>{(o.created_at||"").slice(0,10)}</span>,
                       <span style={{fontWeight:600,fontSize:11}}>{o.stores?.name||"—"}</span>,
                       <span style={{fontSize:11}}>{fmt(o.total_value||0)}</span>,
-                      <span style={{fontSize:10,fontWeight:700,color:o._comm===1000?"#2E7D32":o._comm===500?G.blue:G.amber}}>
-                        {o._comm===1000?"First store":o._comm===500?"Repeat ≥10k":"Repeat <10k"}
+                      <span style={{fontSize:10,fontWeight:700,color:TIER_CLR[o._tier][0]}}>
+                        {{first:"First store",large:"Large repeat",small:"Repeat"}[o._tier]}
                       </span>,
                       <span style={{fontWeight:800,fontSize:12,color:G.dark}}>{fmt(o._comm)}</span>,
                     ])}
