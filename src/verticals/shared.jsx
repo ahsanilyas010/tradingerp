@@ -218,7 +218,7 @@ export const ChequesPage = ({ ctx }) => {
     if (pay && ctx.payments.some(p => p.partyId === r.party_id && p.type === type && p.method === "Cheque" && (isAbroad(r) ? p.currency === r.currency && Number(p.amount_fc) === Number(r.amount) : p.amount_fc == null && Number(p.amount) === Number(r.amount))))
       pay = confirm(`A cheque payment of ${chequeMoney(r)} for ${r.party_name} is already recorded. Record this one as another payment?`);
     await sbPost("upsert", { table: "cheques", label: "Cheque", row: { ...r, status } });
-    if (pay) { await sbPost("upsert_payment", { payment: { id, date: todayStr(), type, party_id: r.party_id, amount: got ? roundMoney(r.amount * got.rate) : Number(r.amount), method: "Cheque", notes: `Cheque ${r.number} cleared`, ...fc } }); if (got) await rememberRate(fx, r.currency, got.rate); await ctx.loadData(true); }
+    if (pay) { await sbPost("upsert_payment", { payment: { id, date: todayStr(), type, party_id: r.party_id, amount: got ? roundMoney(r.amount * got.rate) : Number(r.amount), method: "Cheque", notes: `Cheque ${r.number} cleared`, ...fc } }); if (got) { await rememberRate(fx, r.currency, got.rate); ctx.bump(); } await ctx.loadData(true); }
     ctx.notify(pay ? `✅ ${r.id} cleared, ${chequeMoney(r)} recorded as a payment` : `✅ ${r.id} marked ${status}`); setClearing(null); reload();
   };
   const save = async () => {

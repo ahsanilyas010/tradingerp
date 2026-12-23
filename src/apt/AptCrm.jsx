@@ -1784,7 +1784,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const [f,setF]=useState({vendorId:editing?.vendorId||"",date:editing?.date||todayStr(),paid:"",notes:editing?.notes||"",received:editing?editing.status!=="Ordered":true,currency:editing?.total_fc!=null?editing.currency:fx.base,items:editing?[]:[blank]});
         const [ready,setReady]=useState(!editing); const [old,setOld]=useState(false); const [busy,setBusy]=useState(false);
         const onDay=c=>fx.rateAt(c,f.date), rate=useRateField({...fx,rateOf:onDay},f.currency,{initial:editing?.total_fc!=null?{currency:editing.currency,rate:editing.fx_rate}:undefined}), foreign=f.currency!==fx.base, money=v=>fmtCur(v,f.currency);
-        const move=(line,from,to)=>line.rate===""?line:moveLine(line,from,to,c=>c===f.currency?rate.rate:onDay(c));
+        // A cost that cannot be converted yet is left empty, so it has to be filled in: 0 would bring the goods in for nothing.
+        const move=(line,from,to)=>{if(line.rate===""&&!line.typed)return line;const m=moveLine(line,from,to,c=>c===f.currency?rate.rate:onDay(c));return m.rate||!m.typed.amount?m:{...m,rate:""};};
         const pickCurrency=to=>setF(p=>({...p,currency:to,paid:"",account_id:undefined,items:p.items.map(i=>move(i,p.currency,to))}));
         // A vendor usually bills in the same currency as last time.
         const pickVendor=id=>{const last=purchases.find(x=>x.vendorId===id),to=last?.total_fc!=null?last.currency:fx.base;setF(p=>({...p,vendorId:id}));if(!editing&&!vendorsApart&&last&&to!==f.currency)pickCurrency(to);};
@@ -1807,7 +1808,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           if(!f.vendorId){notify("Select a vendor","err");return;}
           if(!f.items.length||f.items.some(i=>!i.pid)){notify("Select a product on every line","err");return;}
           if(f.items.some(i=>i.pid==="other"&&!i.pname.trim())){notify("Describe what you bought","err");return;}
-          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||!validNum(i.rate)||+i.rate<0)){notify("Enter a quantity and a cost on every line","err");return;}
+          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||i.rate===""||!validNum(i.rate))){notify("Enter a quantity and a cost on every line","err");return;}
           if(total<=0){notify("Enter the cost","err");return;}
           if(!(rate.rate>0)){notify(`Enter the exchange rate for ${f.currency}`,"err");return;}
           if(f.paid!==""&&(!validNum(f.paid)||+f.paid<0)){notify("Paid amount is invalid","err");return;}

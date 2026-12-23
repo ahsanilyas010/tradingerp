@@ -59,3 +59,35 @@ test("given a supplier abroad, purchases, payments, expenses and cheques can be 
   await open("Bank & Cash"); await expect(page.getByText("USD 180.00").first()).toBeVisible();   // 300 in, 100 and 20 out
   await open("General Ledger"); await page.getByRole("button", { name: "Balance Sheet" }).click(); await shot("ledger");
 });
+
+test("given a currency without a rate, a cost is not saved as nothing, and the first rate entered stays", async ({ page }) => {
+  test.setTimeout(60_000); page.setDefaultTimeout(10_000);
+  const email = newEmail("first-rate"), { api } = await createAccount({ email, company: "First Rate", edition: "manufacturing" });
+  const db = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot?.db || {};
+  const form = page.getByRole("dialog"), open = name => page.getByRole("link", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click();
+  const field = label => form.locator("div", { has: page.locator(`> label:text-is("${label}")`) }).locator("> input, > select").last();
+  await signIn(page, email); await expectSaved(page);
+  await open("Customers"); await addCustomer(page, "Dubai Foods");
+  await open("Vendors"); await page.getByRole("button", { name: /Add Vendor/ }).first().click();
+  await field("Vendor Name").fill("Shenzhen Tools"); await form.getByRole("button", { name: /Save|Add/ }).last().click();
+
+  await open("Purchases"); await page.getByRole("button", { name: /New Purchase/ }).first().click();
+  await field("Vendor").selectOption({ label: "Shenzhen Tools" });
+  await form.locator("select").filter({ hasText: "— Product —" }).selectOption("other"); await form.getByPlaceholder("What was it?").fill("Drill bits"); await form.getByPlaceholder("Cost each").fill("2800");
+  await form.getByLabel("Currency").selectOption("USD"); await expect(form.getByPlaceholder("Cost each")).toHaveValue("");
+  await form.getByLabel("Rate", { exact: true }).fill("280"); await form.getByRole("button", { name: /Save Purchase/ }).click();
+  await expect(page.getByText("Enter a quantity and a cost on every line")).toBeVisible();
+  await form.getByLabel("Currency").selectOption("PKR"); await expect(form.getByPlaceholder("Cost each")).toHaveValue("2800");
+  await form.getByRole("button", { name: "Cancel" }).click();
+
+  await open("Cheques");
+  for (const [number, amount] of [["1001", "100"], ["1002", "150"]]) {
+    await page.getByRole("button", { name: "+ Add Cheque" }).click(); await field("Customer").selectOption({ label: "Dubai Foods" }); await field("Cheque Number").fill(number);
+    await form.getByLabel("Currency").selectOption("USD"); await field("Amount (USD)").fill(amount); await form.getByRole("button", { name: /Save/ }).click();
+    await page.getByRole("row").filter({ hasText: number }).getByRole("button", { name: "Deposit" }).click();
+  }
+  const clear = async (number, rate) => { const row = page.getByRole("row").filter({ hasText: number }); await row.getByRole("button", { name: "Cleared" }).click(); if (rate === "290") await expect(form.getByLabel("Rate that day")).toHaveValue("280.00"); await form.getByLabel("Rate that day").fill(rate); await form.getByRole("button", { name: /Record payment/ }).click(); await expect(row.getByRole("button")).toHaveCount(0); };
+  await clear("1001", "280"); await clear("1002", "290");
+  await expect.poll(async () => (await db()).payments?.length).toBe(2);
+  expect((await db()).fx_rates.find(r => r.code === "USD").rate).toBe(280);
+});
