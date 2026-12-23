@@ -463,7 +463,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   // AR/AP ledgers computed client-side from Supabase data
   const ar = useMemo(()=>balances({parties:customers,documents:invoices,payments,returns:data?.returns,type:"Received",docParty:"custId"})
-    .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance,...owedByCurrency({invoices,payments,custId:r.party.id,balance:r.balance})})),[customers,invoices,payments,data?.returns]);
+    .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance,...owedByCurrency({invoices,payments,returns:data?.returns,custId:r.party.id,balance:r.balance})})),[customers,invoices,payments,data?.returns]);
   const ap = useMemo(()=>balances({parties:vendors,documents:purchases,payments,type:"Made",docParty:"vendorId"})
     .map(r=>({vendorId:r.party.id,vendorName:r.party.name,totalOrdered:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[vendors,purchases,payments]);
   // What customers owe in all, opening balances included; and what is open on the invoices alone.
@@ -1421,9 +1421,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const onDay=c=>fx.rateAt(c,f.date), rate=useRateField({...fx,rateOf:onDay},f.currency,{label:"Rate",initial:editing?.total_fc!=null?{currency:editing.currency,rate:editing.fx_rate}:undefined}), money=v=>fmtCur(v,f.currency);
         const [loading, setLoading] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(!!editing);
-        const sums=invoiceSums(f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing,currency:f.currency,rate:rate.rate||1}), doc=asIssued({...sums,status:"Unpaid"});
+        const sums=invoiceSums(f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing,currency:f.currency,rate:rate.rate||1}), doc={...asIssued({...sums,status:"Unpaid"}),items:sums.items.map(i=>lineAsIssued(sums,i))};
         // Prices follow the currency. Without a rate yet they start empty: rupees must not be read as dollars.
-        const price=(amount,from,to)=>{const a=from===fx.base?1:onDay(from),b=to===fx.base?1:to===f.currency?rate.rate:onDay(to);return from===to?amount:a>0&&b>0?suggestPrice(amount*a/b,to):0;};
+        const price=(amount,from,to)=>{const a=from===fx.base?1:from===f.currency?rate.rate:onDay(from),b=to===fx.base?1:to===f.currency?rate.rate:onDay(to);return from===to?amount:a>0&&b>0?suggestPrice(amount*a/b,to):0;};
         const pickCurrency=to=>setF(p=>({...p,currency:to,items:p.items.map(i=>({...i,rate:price(+i.rate||0,p.currency,to)}))}));
         // A customer is usually billed in the same currency as last time.
         const pickCustomer=id=>{const last=invoices.find(i=>i.custId===id),to=last?.total_fc!=null?last.currency:fx.base;setF(p=>({...p,custId:id}));if(!editing&&last&&to!==f.currency)pickCurrency(to);};

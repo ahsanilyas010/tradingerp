@@ -8,7 +8,7 @@ import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
 import { taxesOn } from "../lib/taxes.js";
-import { dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, savePayment, settledOn, settleInvoices, useCredit } from "./settleRules.js";
+import { creditOf, dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -127,10 +127,10 @@ export async function sbPost(action, params = {}) {
       syncInvoice(db, byId("invoices", header.id));
       const inv = byId("invoices", header.id);
       const foreign = inv.total_fc != null;
-      if (foreign) resettle(db, inv, () => returnsOf(db, inv.id).forEach(r => creditReturn(db, r)));
+      if (foreign) resettle(db, inv, db.returns.filter(r => r.counted && (r.gas_invoice_id === inv.id || r.allocations?.some(a => a.ref === inv.id))), r => creditReturn(db, r));
       if (inv.status !== "Paid" && inv.status !== "VOIDED") {
         if (!foreign) useCredit(db, "Received", inv.cust_id);
-        db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0)).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
+        db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && (r.total_fc != null ? unusedFc(creditOf(r)) > 0 : r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0))).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
       }
       if (existing && !foreign && !header.status && paidIndex(db, "Received").get(header.id)) settleInvoices(db, [header.id]); // the total may have changed
       log(existing ? "Invoice updated" : "Invoice created", `${header.id}${header.status ? " · " + header.status : ""}`); out = null; break;
