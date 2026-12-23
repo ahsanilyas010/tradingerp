@@ -11,12 +11,12 @@ services:
   auth:
     image: supabase/gotrue:v2.200.0
     depends_on: { db: { condition: service_healthy } }
-    ports: ["127.0.0.1:54391:9999"]
+    ports: ["127.0.0.1:24391:9999"]
     environment:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: 9999
-      API_EXTERNAL_URL: http://localhost:54390/auth/v1
-      GOTRUE_SITE_URL: http://localhost:54390
+      API_EXTERNAL_URL: http://localhost:24390/auth/v1
+      GOTRUE_SITE_URL: http://localhost:24390
       GOTRUE_DB_DRIVER: postgres
       GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:postgres@db:5432/postgres
       GOTRUE_JWT_SECRET: &secret local-tests-only-not-a-real-secret-0123456789
@@ -29,7 +29,7 @@ services:
   rest:
     image: postgrest/postgrest:v16.8
     depends_on: { db: { condition: service_healthy } }
-    ports: ["127.0.0.1:54392:3000"]
+    ports: ["127.0.0.1:24392:3000"]
     environment:
       PGRST_DB_URI: postgres://authenticator:postgres@db:5432/postgres
       PGRST_DB_SCHEMAS: public
