@@ -46,7 +46,7 @@ Set up Supabase:
 The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run `supabase/standalone` (001 to 007) there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role, so it stops with an error if it finds other apps. Use these instead:
 
 - `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
-- `supabase/migrations/008_auth_mail_and_copies.sql` and `009_my_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
+- `supabase/migrations/008_auth_mail_and_copies.sql`, `009_my_settings.sql` and `010_site_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
 
 Do not use `supabase db push`, `db pull`, `migration repair` or `migration fetch` with that project. Its migration history belongs to all of its apps, so the CLI reports versions that are missing here; that is expected. `repair` would erase the other apps' history, and `pull` and `fetch` would copy their database design into this public repository. Run each new TradeDesk file on its own instead.
