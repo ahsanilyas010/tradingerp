@@ -186,8 +186,8 @@ export const PROFILES = {
   exporter: {
     key: "exporter",
     label: "Exporter",
-    title: "Exporter / Indonesia → Pakistan",
-    blurb: "Buy from Indonesian suppliers in Rupiah, ship with per-kg cargo companies and see the true landed cost per unit in PKR, local delivery included.",
+    title: "Exporter / Cross-border trade",
+    blurb: "Buy abroad in any currency, ship with per-kg cargo companies and see the true landed cost per unit in your own currency, local delivery included.",
     icon: "plane",
     accent: "#BE185D",
     riderHub: false,

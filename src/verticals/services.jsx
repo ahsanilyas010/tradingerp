@@ -3,7 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
-import { fmt, dayStr } from "../lib/config.js";
+import { fmt, roundMoney, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { FolderKanban, Timer, Repeat, Users } from "lucide-react";
 import { nextInvoiceId, options, startWith } from "../lib/settings.js";
@@ -20,7 +20,7 @@ const ProjectsPage = ({ ctx }) => {
   const fil = rows.filter(r => !q || `${r.name} ${r.cust_name} ${r.manager}`.toLowerCase().includes(q.toLowerCase()));
   const save = async () => { if (!f.name || !f.cust_id) return ctx.notify("Enter project name and client", "err"); await sbPost("upsert", { table: "projects", prefix: "PRJ", label: "Project", row: { ...f, cust_name: ctx.custMap[f.cust_id]?.name, budget: +f.budget || 0, hours_est: +f.hours_est || 0, billed: 0, hours_logged: 0, start: todayStr(), status: "Planning", progress: 0 } }); ctx.notify("✅ Project created"); setAdd(false); reload(); };
   const setStatus = async (r, status) => { await sbPost("upsert", { table: "projects", label: "Project", row: { ...r, status, progress: status === "Completed" ? 100 : r.progress } }); reload(); setView(null); };
-  const billMilestone = async r => { const amt = Math.round(r.budget * 0.25); const id = nextInvId(ctx); await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: amt, status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: `Milestone — ${r.name}`, items: [{ product_id: "", product_name: `${r.name} — milestone billing (25%)`, qty: 1, rate: amt, total: amt, notes: "" }] } }); await sbPost("upsert", { table: "projects", label: "Project", row: { ...r, billed: r.billed + amt } }); ctx.notify(`🧾 ${id} raised for ${fmt(amt)}`); await ctx.loadData(true); reload(); setView(null); };
+  const billMilestone = async r => { const amt = roundMoney(r.budget * 0.25); const id = nextInvId(ctx); await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: amt, status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: `Milestone — ${r.name}`, items: [{ product_id: "", product_name: `${r.name} — milestone billing (25%)`, qty: 1, rate: amt, total: amt, notes: "" }] } }); await sbPost("upsert", { table: "projects", label: "Project", row: { ...r, billed: r.billed + amt } }); ctx.notify(`🧾 ${id} raised for ${fmt(amt)}`); await ctx.loadData(true); reload(); setView(null); };
   const active = rows.filter(r => r.status === "In Progress");
   return (
     <div>

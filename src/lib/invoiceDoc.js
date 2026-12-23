@@ -2,7 +2,7 @@
 // Opens in a new tab where the browser's Print → Save as PDF produces the PDF. No server needed.
 import { getDb } from "../data/mockApi.js";
 import { dueOn, paidIndex } from "../data/settleRules.js";
-import { CONFIG, fmt } from "./config.js";
+import { CONFIG, fmt, roundMoney } from "./config.js";
 
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const line = (...parts) => parts.filter(Boolean).join(" · "); // leaves out what the company has not filled in
@@ -25,9 +25,9 @@ export function buildInvoiceHtml(invId) {
   const paid = paidIndex(db, "Received").get(invId) || 0;
   const sub = items.reduce((s, i) => s + Number(i.total), 0);
   const taxRate = Number(inv.tax_rate || 0);
-  const tax = Math.round(sub * taxRate / 100);
+  const tax = roundMoney(sub * taxRate / 100);
   const total = inv.status === "VOIDED" || !items.length ? sub + tax : Number(inv.total); // what was charged, after any discount
-  const discount = Math.round(sub + tax - total);
+  const discount = roundMoney(sub + tax - total);
   const c = CONFIG.company;
   const accent = "#0F3B4C";
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(inv.id)} — ${esc(c.name)}</title>

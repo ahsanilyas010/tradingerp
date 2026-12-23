@@ -1,5 +1,7 @@
 // Runtime (in-session) configuration shared across the app.
 // No environment variables: everything lives in memory and resets on reload.
+import { formatMoney, roundMoney as round } from "./currency.js";
+
 export const CONFIG = {
   currency: "PKR",
   locale: "en-PK",
@@ -24,9 +26,11 @@ const fire = () => listeners.forEach(fn => { try { fn(); } catch { /* ignore */ 
 export const setConfig = (patch) => { Object.assign(CONFIG, patch); fire(); };
 export const setCompany = (patch) => { Object.assign(CONFIG.company, patch); fire(); };
 
-export const fmt = (n) => `${CONFIG.currency} ${Math.round(n || 0).toLocaleString(CONFIG.locale)}`;
+export const fmt = (n) => formatMoney(n, CONFIG.currency, CONFIG.locale);
 export const fmtNum = (n, d = 0) => Number(n || 0).toLocaleString(CONFIG.locale, { minimumFractionDigits: d, maximumFractionDigits: d });
-export const fmtCur = (n, cur) => `${cur || CONFIG.currency} ${Number(n || 0).toLocaleString(CONFIG.locale, { maximumFractionDigits: 2 })}`;
+export const fmtCur = (n, cur) => formatMoney(n, cur || CONFIG.currency, CONFIG.locale);
+// Rounds to what the currency is kept in: whole rupees, but cents for dollars. Use it for every amount that is saved.
+export const roundMoney = (n, cur) => round(n, cur || CONFIG.currency);
 // The calendar day where the person is. toISOString() alone gives the day in London, which in Pakistan is still
 // yesterday until 5 AM.
 export const dayStr = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
