@@ -3,7 +3,7 @@ import { useState, useMemo, useEffect } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable, Bars, lastMonths, monthKey } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
-import { CONFIG, fmt } from "../lib/config.js";
+import { CONFIG, fmt, roundMoney } from "../lib/config.js";
 import { esc, openPrintable } from "../lib/invoiceDoc.js";
 import { nextId } from "./exporter/common.jsx";
 import { celebrate } from "../ui/motion.jsx";
@@ -18,7 +18,7 @@ const PosPage = ({ ctx }) => {
   const products = ctx.products.filter(p => p.currentStock > 0 || true);
   const cats = ["All", ...new Set(ctx.products.map(p => p.category))];
   const list = products.filter(p => (cat === "All" || p.category === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase())));
-  const price = p => Math.round(p.tradePrice * (1 + CONFIG.taxRate / 100));
+  const price = p => roundMoney(p.tradePrice * (1 + CONFIG.taxRate / 100));
   const add = p => setCart(c => { const i = c.findIndex(x => x.id === p.id); if (i >= 0) { const n = [...c]; n[i] = { ...n[i], qty: n[i].qty + 1 }; return n; } return [...c, { id: p.id, name: p.name, price: price(p), qty: 1 }]; });
   const setQty = (id, d) => setCart(c => c.map(x => x.id === id ? { ...x, qty: Math.max(0, x.qty + d) } : x).filter(x => x.qty > 0));
   const sub = cart.reduce((s, x) => s + x.price * x.qty, 0); const total = Math.max(0, sub - (+disc || 0)); const change = method === "Cash" && tendered ? +tendered - total : 0;
@@ -137,7 +137,7 @@ const LoyaltyPage = ({ ctx }) => {
     <div>
       <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setAdding(true)}>+ Enrol Member</Btn></Toolbar>
       <Grid cols={4}><Stat l="Members" v={rows.length} c={G.mid} /><Stat l="Gold Members" v={rows.filter(r => r.tier === "Gold").length} c={G.gold} /><Stat l="Points Outstanding" v={rows.reduce((s, r) => s + r.points, 0).toLocaleString()} c={G.blue} sub={`≈ ${fmt(rows.reduce((s, r) => s + r.points, 0))} liability`} /><Stat l="Avg Visits" v={(rows.reduce((s, r) => s + r.visits, 0) / Math.max(1, rows.length)).toFixed(1)} /></Grid>
-      <Card title="Loyalty Members (1 point per PKR 100 spent)"><TblWrap compact heads={["Card", "Customer", "Tier", "Points", "Visits", "Last Visit", "Action"]} rows={rows.map(r => [<b style={{ fontSize: 11 }}>{r.card_no}</b>, <span style={{ fontSize: 11, fontWeight: 600 }}>{ctx.custMap[r.customer_id]?.name || r.customer_id}</span>, <Pill text={r.tier} color={tierC[r.tier]?.[0]} bg={tierC[r.tier]?.[1]} />, <b style={{ fontSize: 12, color: G.dark }}>{r.points.toLocaleString()}</b>, <span style={{ fontSize: 11 }}>{r.visits}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.last_visit}</span>, <Btn sm v="secondary" onClick={() => redeem(r)}>Redeem 500</Btn>])} /></Card>
+      <Card title={`Loyalty Members (1 point per ${CONFIG.currency} 100 spent)`}><TblWrap compact heads={["Card", "Customer", "Tier", "Points", "Visits", "Last Visit", "Action"]} rows={rows.map(r => [<b style={{ fontSize: 11 }}>{r.card_no}</b>, <span style={{ fontSize: 11, fontWeight: 600 }}>{ctx.custMap[r.customer_id]?.name || r.customer_id}</span>, <Pill text={r.tier} color={tierC[r.tier]?.[0]} bg={tierC[r.tier]?.[1]} />, <b style={{ fontSize: 12, color: G.dark }}>{r.points.toLocaleString()}</b>, <span style={{ fontSize: 11 }}>{r.visits}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.last_visit}</span>, <Btn sm v="secondary" onClick={() => redeem(r)}>Redeem 500</Btn>])} /></Card>
       {adding && <Modal title="🎁 Enrol Loyalty Member" onClose={() => setAdding(false)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}><Sel label="Customer" value={cust} onChange={e => setCust(e.target.value)}><option value="">— Select —</option>{ctx.customers.filter(c => !rows.some(r => r.customer_id === c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel><div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setAdding(false)}>Cancel</Btn><Btn onClick={enrol}>Enrol</Btn></div></div></Modal>}
     </div>
   );

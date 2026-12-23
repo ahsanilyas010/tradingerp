@@ -136,3 +136,18 @@ test("work done without a connection is combined when it returns", async () => {
   start(); fail.offline = true; await invoice("INV-1001", 2); await settle(); (await colleague(() => invoice("INV-1001", 3)))();
   fail.offline = false; await p.save(); assert.equal(online().invoices.length, 3); assert.equal(stock(), 85);
 });
+
+test("the books never change currency under an entry somebody made at the same time", async () => {
+  // A workspace with nothing recorded yet, so its currency can still change.
+  for (const t of ["invoices", "invoice_items"]) saved.snapshot.db[t] = [];
+  openWorkspace(ws, copy(saved.snapshot));
+  let land = await colleague(() => invoice("INV-1000", 1)); start(); land();
+  setConfig({ currency: "USD" }); await settle();
+  assert.equal(saved.snapshot.config.currency, "PKR"); assert.equal(online().invoices.length, 1); assert.match(notes[0].text, /currency of your books was not changed/); p.stop();
+
+  for (const t of ["invoices", "invoice_items"]) saved.snapshot.db[t] = [];
+  openWorkspace(ws, copy(saved.snapshot));
+  land = await colleague(async () => {}, { currency: "USD" }); start(); land();
+  await invoice("INV-1000", 1); await settle();
+  assert.equal(CONFIG.currency, "USD"); assert.equal(online().invoices.length, 0); assert.match(notes[0].text, /from PKR to USD/);
+});

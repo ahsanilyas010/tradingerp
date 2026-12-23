@@ -6,9 +6,11 @@
 // Order stages, calculations and what each role may do are rules, not wording, and stay in the code.
 import { PROFILES } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
-import { GOODS_TYPES, ARRIVAL_CITIES, PK_CITIES } from "./exportCalc.js";
+import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
+import { isCurrency } from "./currency.js";
 
 const only = (edition, items) => key => (key === edition ? items : null);
+const perEdition = lists => key => lists[key] || null;
 const profile = key => PROFILES[key] || PROFILES.distribution;
 // `keep` is an entry the software itself relies on, so it cannot be removed.
 export const LISTS = {
@@ -16,18 +18,23 @@ export const LISTS = {
   payTerms: { label: "Payment terms", items: key => profile(key).payTerms },
   payMethods: { label: "Payment methods", items: () => ["Cash", "Bank Transfer", "EasyPaisa", "JazzCash", "Cheque"], keep: ["Cash"] },
   tillMethods: { label: "Payment methods at the till", items: only("retail", ["Cash", "Card", "JazzCash", "EasyPaisa"]), keep: ["Cash"] },
-  vendorMethods: { label: "Ways you pay vendors abroad", items: only("exporter", ["Bank Transfer (TT)", "Cash (Jakarta office)", "Money changer", "Card"]) },
+  vendorMethods: { label: "Ways you pay vendors abroad", items: only("exporter", ["Bank Transfer (TT)", "Cash", "Money changer", "Card"]) },
   units: { label: "Product units", items: () => ["pc", "kg", "gram", "litre", "metre", "carton", "dozen", "set", "unit"] },
   banks: { label: "Banks (for cheques and letters of credit)", items: () => ["HBL", "UBL", "MCB", "Meezan", "Allied", "Bank Alfalah", "Askari", "Standard Chartered"] },
   goodsTypes: { label: "Types of goods", items: only("exporter", GOODS_TYPES) },
-  arrivalCities: { label: "Arrival cities", items: only("exporter", ARRIVAL_CITIES) },
-  deliveryCities: { label: "Delivery cities", items: only("exporter", PK_CITIES) },
-  buyingCurrencies: { label: "Currencies you buy in", items: only("importer", ["USD", "EUR", "AED", "CNY", "GBP"]) },
+  shippingPoints: { label: "Where goods leave from", items: only("exporter", ["Jakarta (CGK)", "Tanjung Priok"]), place: true },
+  arrivalCities: { label: "Arrival cities", items: only("exporter", ARRIVAL_CITIES), place: true },
+  deliveryCities: { label: "Delivery cities", items: only("exporter", DELIVERY_CITIES), place: true },
+  arrivalPorts: { label: "Ports your goods arrive at", items: only("importer", ["Karachi (KICT)"]), place: true },
+  // Currency codes, picked on the page rather than typed. The first one is the main one.
+  buyingCurrencies: { label: "Currencies you trade in", items: perEdition({ exporter: ["IDR", "USD"], importer: ["USD", "EUR", "AED", "CNY", "GBP"] }), currency: true },
   containers: { label: "Container sizes", items: only("importer", ["20ft", "40ft", "40ft HC", "LCL"]) },
   tasks: { label: "Types of work", items: only("services", ["Development", "Design", "Client call", "QA", "Reporting", "Research", "Support tickets", "Admin"]) },
   retainers: { label: "Retainer services", items: only("services", ["SEO Retainer", "Bookkeeping", "Social Media Mgmt", "Call Center 3 Seats", "Paid Ads Mgmt", "IT Support", "Consulting"]) },
   defects: { label: "Defects", items: only("automotive", ["Dimension out of tolerance", "Surface finish", "Hardness below spec", "Porosity / casting void", "Thread damage", "Plating peel", "Burr not removed", "Packaging / labelling", "Crack at weld"]) },
 };
+// The countries of the client's trade, used in the wording of the screens.
+export const COUNTRIES = { sourceCountry: { label: "You buy in", editions: { exporter: "Indonesia" } }, homeCountry: { label: "Goods arrive in", editions: { exporter: "Pakistan", importer: "Pakistan" } } };
 export const OVERDUE = [15, 30, 45], FISCAL_MONTH = 7, PREFIX = "INV";   // Pakistan's financial year starts in July
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -41,11 +48,12 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
   for (const [name, list] of Object.entries(LISTS)) {
     const own = list.items(edition), given = s?.lists?.[name];
     if (!own || !Array.isArray(given)) continue;
-    const items = tidy([...(list.keep || []).filter(k => !given.includes(k)), ...given]);
+    const items = tidy([...(list.keep || []).filter(k => !given.includes(k)), ...given]).filter(x => !list.currency || isCurrency(x));
     if (items.length && !same(items, own)) out.lists[name] = items;
   }
   if (validOverdue(s?.overdue) && !same(s.overdue, OVERDUE)) out.overdue = [...s.overdue];
   if (Number.isInteger(s?.fiscalMonth) && s.fiscalMonth >= 1 && s.fiscalMonth <= 12) out.fiscalMonth = s.fiscalMonth;
+  for (const [name, { editions }] of Object.entries(COUNTRIES)) if (editions[edition] && typeof s?.[name] === "string" && s[name].trim() && s[name] !== editions[edition]) out[name] = s[name].trim().slice(0, 60);
   if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
   return out;
 }
@@ -57,6 +65,12 @@ export const listOf = name => saved().lists?.[name] || LISTS[name].items(CONFIG.
 export const options = (name, current) => [...new Set([...listOf(name), current].filter(Boolean))];
 // The choice a new form starts with: the usual one, unless the client took it off their list.
 export const startWith = (name, usual) => { const l = listOf(name); return l.includes(usual) ? usual : l[0] || ""; };
+
+// The foreign currencies this client works with, the main one first.
+export const tradeCurrencies = () => listOf("buyingCurrencies").filter(c => c !== CONFIG.currency);
+export const country = name => saved()[name] || COUNTRIES[name].editions[CONFIG.vertical] || "";
+// A client's own reference for shipments: the initials of their name, the year and a running number.
+export const shipmentRef = n => `${(CONFIG.company.name || "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(w => w[0]).join("").slice(0, 4).toUpperCase() || "SHP"}/${new Date().getFullYear()}/${String(n).padStart(3, "0")}`;
 
 export const overdueDays = () => saved().overdue || OVERDUE;
 // 0 current, 1 caution, 2 overdue, 3 critical

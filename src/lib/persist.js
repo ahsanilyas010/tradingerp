@@ -7,6 +7,7 @@
 import { exportDb, getDb, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
 import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
 import { cleanSettings } from "./settings.js";
+import { currencyUse } from "./currency.js";
 import { rebase, record, recordIn, renamed, replay } from "./merge.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
@@ -89,7 +90,16 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       loadDb({ ...old, ...theirs.db }, old._profile);
       const edition = old._profile, c = theirs.config || {};
       putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: cleanSettings(c.settings, edition) });
-      result = replay(log.filter(e => !e.settings)); notes = result.notes;
+      // The books change currency only while nothing is recorded in them. If one person changed it while another recorded
+      // the first entry, that amount would silently count in the wrong currency, so the change or the entry is left out.
+      const lost = [], switched = log.filter(e => e.settings?.some(([path]) => path === "currency")).map(e => e.group);
+      if (switched.length && currencyUse(getDb()).locked) { log = log.filter(e => !switched.includes(e.group)); lost.push({ kind: "skipped", text: `A colleague recorded an entry in ${CONFIG.currency} at the same time, so the currency of your books was not changed. The other settings you saved with it were not kept either.` }); }
+      const clean = exportDb();
+      result = replay(log.filter(e => !e.settings));
+      if (CONFIG.currency !== oldSettings.get("currency") && !switched.length && currencyUse(getDb()).locked) {
+        loadDb(clean, edition); result = { entries: [], notes: [{ kind: "skipped", text: `A colleague changed the currency of your books from ${oldSettings.get("currency")} to ${CONFIG.currency} at the same time, so what you had just entered was not saved. Please enter it again in ${CONFIG.currency}.` }], names: new Map() };
+      }
+      notes = [...lost, ...result.notes];
       const now = settingsNow(), mine = log.filter(e => e.settings), put = [];
       const kept = mine.map(e => ({ ...e, settings: e.settings.filter(([path, was, v]) => {
         if (json(now.get(path)) === json(v)) return false;
