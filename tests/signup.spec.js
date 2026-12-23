@@ -1,4 +1,6 @@
 // A new client registers, gets their own workspace and finds their work again later.
+import { readdirSync, readFileSync } from "node:fs";
+import { ROOT } from "./stack/env.mjs";
 import { test, expect, newEmail, register, signIn, signOut, expectSaved, addCustomer, lastEmail, sql, createAccount } from "./helpers.js";
 
 for (const { edition, word, plural } of [{ edition: "manufacturing", word: "customer", plural: "Customers" }, { edition: "exporter", word: "buyer", plural: "Buyers" }]) {
@@ -79,10 +81,19 @@ test("given an invited colleague, the link lets them join that workspace and no 
   expect(sql(`select tenant_id from public.tenant_members where email = '${mate}'`)).toBe(tenant.id);
 });
 
-test("given a project of its own, the plain migrations give a new client the same workspace", () => {
+test("given a project of its own, the stand-alone setup gives a new client the same workspace", () => {
   const out = sql(`begin;
     insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000000001', 'plain@example.com', '{"company":"Plain Co","full_name":"Plain Owner","edition":"exporter","seed_mode":"blank"}');
     select t.name || ',' || t.edition || ',' || m.role || ',' || m.settings from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = 'plain@example.com';
     rollback;`, "own_project");
   expect(out).toBe("Plain Co,exporter,owner,{}");
+});
+
+test("given a database shared with other apps, our setup files cannot replace their sign-up step", () => {
+  const read = dir => readdirSync(`${ROOT}${dir}`).sort().map(f => readFileSync(`${ROOT}${dir}/${f}`, "utf8"));
+  const theirs = () => sql("select md5(pg_get_functiondef('public.handle_new_user()'::regprocedure)) || (select string_agg(tgname, ',' order by tgname) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal)");
+  const before = theirs();
+  expect(() => sql(read("supabase/standalone")[0])).toThrow();       // refuses before it changes anything
+  read("supabase/migrations").forEach(m => sql(m));                  // what `supabase db push` would run
+  expect(theirs()).toBe(before);
 });
