@@ -36,19 +36,20 @@ If you already deploy previews (for example on Vercel) without Supabase settings
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, in the SQL editor (in that order).
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, then `008_auth_mail_and_copies.sql`, in the SQL editor (in that order).
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
 
 ### Sharing a Supabase project that already runs other apps
 
-The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run the numbered migrations there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role. Use these instead:
+The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run migrations 001 to 007 there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role. Use these instead:
 
-- `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, and a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read.
+- `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
+- `supabase/migrations/008_auth_mail_and_copies.sql` is written to be safe there too. Run it after the shared file.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
 
-A schema change needs both a numbered migration and the same change in the shared file. If you add an APT CRM table that every signed-in user can read, give it the same `not for tradedesk logins` policy. Logins are shared by all apps in the project, so an email already used in APT CRM or Kamai cannot register again, and the auth settings (email templates, redirect addresses, confirmation) are shared too.
+From 008 on, write each migration so that it is safe in the shared project (touch only TradeDesk's own tables and functions), and add anything new to the undo file. If you add an APT CRM table that every signed-in user can read, give it the same `not for tradedesk logins` policy. Logins are shared by all apps in the project, so an email already used in APT CRM or Kamai cannot register again, and the auth settings (email templates, redirect addresses, confirmation) are shared too.
 
 Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. The invitation is emailed when email delivery is set up (below); otherwise, or if an email fails, the link can be copied or sent by WhatsApp. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
 
@@ -60,6 +61,20 @@ supabase secrets set RESEND_API_KEY=re_xxx FROM_EMAIL=invites@yourdomain.com APP
 ```
 
 `APP_URL` is the address the invite link points to (https, or `http://localhost` for development); it is never taken from the browser. Without the function or the secrets the invite is still created and the Team screen tells you to share the link yourself. The database limits sending to 1 email per address per minute, 3 per address per day and 20 per workspace per hour (`004_invite_email.sql`). Demo mode never sends email.
+
+Password reset and confirm-your-email messages are sent by the `tradedesk-mail` edge function, not by Supabase's own emails, because a shared project has one email template and redirect address for all its apps. It only emails TradeDesk logins and founders:
+
+```bash
+supabase functions deploy tradedesk-mail --no-verify-jwt     # people who forgot their password are signed out
+supabase secrets set TRADEDESK_RESEND_API_KEY=re_xxx
+# optional: TRADEDESK_FROM_EMAIL, TRADEDESK_REPLY_TO, TRADEDESK_APP_URL (defaults are in the function's index.ts)
+```
+
+A new account works straight away; until the emailed link is opened, the workspace shows a reminder and the founder dashboard says "not confirmed". Limits are in the database: one email a minute and five a day per person and kind, 40 an hour in total. Without the function or its key, "Forgot password?" says that email is not available and nothing else is affected.
+
+Daily copies: `copy_tenant_data()` runs every night at 20:15 UTC through `pg_cron` and stores each workspace that changed in `tenant_data_copies`, kept for 30 days. `008_auth_mail_and_copies.sql` shows how to restore one. **They sit in the same database, so they do not replace real database backups** (a paid Supabase plan).
+
+The terms of service and privacy policy are in `src/legal/Legal.jsx`. Update them when hosting, the email provider or the trial changes.
 
 Roles decide which screens a person can open (defined in `src/lib/access.js`, shown as a table on the Team screen):
 
@@ -97,7 +112,8 @@ src/
   data/seed.js            deterministic dummy-data generator
   data/seedExporter.js    Exporter edition sample data (Rupiah invoices, rate cards, consignments)
   backend/                Supabase backend + local demo backend (same interface)
-  auth/AuthPage.jsx       sign in, register, reset password
+  auth/AuthPage.jsx       sign in, register, reset password, confirm email
+  legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)

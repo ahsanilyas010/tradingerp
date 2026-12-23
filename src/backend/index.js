@@ -8,9 +8,10 @@
 //
 // Every backend exposes the same interface:
 //   mode                          "supabase" | "local" | "unconfigured"
-//   getWorkspace()                -> { user, tenant, role, isFounder } | null when signed out
+//   getWorkspace()                -> { user, tenant, role, isFounder, emailVerified } | null when signed out
 //   signUp({email,password,fullName,company,edition,phone,country,seedMode,inviteToken}) -> { needsConfirm }
-//   signIn(email,password) · signOut() · resetPassword(email) · updatePassword(pw)
+//   signIn(email,password) · signOut() · resetPassword(email) · openResetLink(token) · updatePassword(pw)
+//   sendVerifyEmail() · confirmEmail(token) -> true when the address is now confirmed
 //   onChange(cb(event))           -> unsubscribe
 //   loadSnapshot(tenantId) -> { snapshot, version } | null · saveSnapshot(tenantId, snapshot, expectedVersion) -> version
 //   snapshotVersion(tenantId) · touch()
@@ -22,7 +23,7 @@ export const NOT_SET_UP = "Accounts are not set up on this site yet. The site ow
 function createUnconfiguredBackend() {
   const no = async () => { throw new Error(NOT_SET_UP); };
   return { mode: "unconfigured", getWorkspace: async () => null, onChange: () => () => {}, inviteInfo: async () => ({ valid: false }),
-    signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, updatePassword: no, acceptInvite: no };
+    signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, openResetLink: no, updatePassword: no, sendVerifyEmail: no, confirmEmail: no, acceptInvite: no };
 }
 
 // Chooses and loads the backend for a given environment (kept separate from import.meta.env so it can be tested).

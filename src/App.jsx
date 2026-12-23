@@ -1,6 +1,7 @@
 // App shell. Routes by URL hash:
 //   (none)            marketing landing page            #login / #register   account screens
 //   #<edition>        public sample-data demo           #founder             founder dashboard
+//   #terms / #privacy legal pages                       #join= #reset= #verify=   links from our emails
 // A signed-in customer always lands in their own workspace (their edition, their data).
 import { useState, useEffect, useRef, useCallback } from "react";
 import CrmApp from "./apt/AptCrm.jsx";
@@ -11,8 +12,9 @@ import { PROFILES } from "./data/profiles.js";
 import { setCompany, setConfig, CONFIG } from "./lib/config.js";
 import { startPersistence } from "./lib/persist.js";
 import Landing from "./Landing.jsx";
-import AuthPage, { SetPassword, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
+import AuthPage, { SetPassword, VerifyEmail, Notice, NoticeBtn } from "./auth/AuthPage.jsx";
 import Founder from "./founder/Founder.jsx";
+import Legal from "./legal/Legal.jsx";
 import JoinPage from "./auth/JoinPage.jsx";
 import TeamPage from "./team/TeamPage.jsx";
 import { setRuntime } from "./lib/runtime.js";
@@ -22,7 +24,7 @@ import { getBackend } from "./backend/index.js";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
 const readHash = () => (typeof window !== "undefined" && window.location.hash.replace("#", "").split("&")[0].split("=")[0]) || "";
-const readToken = () => (typeof window !== "undefined" && (window.location.hash.match(/join=([A-Za-z0-9]+)/) || [])[1]) || "";
+const readToken = () => (typeof window !== "undefined" && (window.location.hash.match(/^#(?:join|reset|verify)=([\w-]+)/) || [])[1]) || "";
 const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
 const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
@@ -87,16 +89,29 @@ function TenantApp({ backend, ws, onSignOut }) {
         <p style={{ margin: "0 0 18px", fontSize: 14, lineHeight: 1.6, color: "#475569" }}>A colleague saved newer data to this workspace, and saving here would overwrite theirs. Reload to get the latest, then repeat your last change.</p>
         <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
       </div></div>}
+    {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
     <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} onLogout={out} />
     <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
+}
+
+// Shown until the person opens the link we emailed. It never blocks their work.
+function VerifyReminder({ backend, email }) {
+  const [s, setS] = useState(""); const [hide, setHide] = useState(false);
+  if (hide) return null;
+  const send = async () => { setS("Sending…"); try { await backend.sendVerifyEmail(); setS("Sent. Check your inbox and spam folder."); } catch (e) { setS(e.message); } };
+  const b = { background: "none", border: "none", padding: 0, color: "#4F46E5", fontWeight: 800, fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
+  return <div role="status" style={{ position: "fixed", right: 14, bottom: 46, zIndex: 900, maxWidth: 330, background: "#fff", border: "1.5px solid #C7D2FE", borderRadius: 12, padding: "10px 13px", fontSize: 12, lineHeight: 1.5, color: "#0F172A", boxShadow: "0 6px 24px rgba(15,23,42,0.18)", fontFamily: "'DM Sans',system-ui,sans-serif" }}>
+    <b>Please confirm your email.</b> Use the link we email to {email}.
+    <div style={{ display: "flex", gap: 14, marginTop: 5, alignItems: "baseline", flexWrap: "wrap" }}>{s ? <span style={{ color: "#475569" }}>{s}</span> : <button type="button" style={b} onClick={send}>Send the link</button>}<button type="button" style={{ ...b, color: "#64748B" }} onClick={() => setHide(true)}>Later</button></div>
+  </div>;
 }
 
 export default function App() {
   const [backend, setBackend] = useState(null);
   const [ws, setWs] = useState(undefined);          // undefined = checking, null = signed out
   const [route, setRoute] = useState(readHash);
-  const [joinToken, setJoinToken] = useState(readToken);
+  const [linkToken, setLinkToken] = useState(readToken);   // from an emailed link
   const [recovery, setRecovery] = useState(false);
   const [bootErr, setBootErr] = useState("");
   const [loadErr, setLoadErr] = useState("");      // last workspace refresh failed (we keep what we have and retry)
@@ -106,7 +121,7 @@ export default function App() {
     if (h) window.location.hash = h; else history.replaceState(null, "", window.location.pathname + window.location.search);
     setRoute(h); window.scrollTo(0, 0);
   }, []);
-  useEffect(() => { const on = () => { setRoute(readHash()); setJoinToken(readToken()); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
+  useEffect(() => { const on = () => { setRoute(readHash()); setLinkToken(readToken()); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
 
   // Only a successful answer changes who is signed in. A failed refresh (network blip, server error) keeps the
   // current workspace on screen, shows a small notice and tries again, instead of treating it as "signed out".
@@ -136,7 +151,10 @@ export default function App() {
   if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<><NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn><NoticeBtn onClick={async () => { try { await backend.signOut(); } catch { /* ignore */ } setLoadErr(""); setWs(null); }}>Sign out</NoticeBtn></>}>{loadErr}</Notice>;
   if (!backend || ws === undefined) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
   const joinDone = async () => { await refresh(backend); go(""); };
-  if (route === "join" && joinToken) return <JoinPage key={joinToken} backend={backend} token={joinToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;
+  if (route === "terms" || route === "privacy") return <Legal page={route} onPick={go} />;
+  if (route === "join" && linkToken) return <JoinPage key={linkToken} backend={backend} token={linkToken} ws={ws} onDone={joinDone} onHome={() => go("")} onSignOut={signOut} />;
+  if (route === "reset" && linkToken) return <SetPassword key={linkToken} backend={backend} token={linkToken} onDone={() => { setRecovery(false); go(""); }} onForgot={() => go("forgot")} />;
+  if (route === "verify" && linkToken) return <VerifyEmail key={linkToken} backend={backend} token={linkToken} onDone={joinDone} />;
   if (recovery) return <SetPassword backend={backend} onDone={() => { setRecovery(false); go(""); }} />;
 
   if (ws) {
@@ -150,7 +168,7 @@ export default function App() {
     return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} onSignOut={signOut} /></>;
   }
 
-  if (route === "login" || route === "register" || route === "founder") return <AuthPage backend={backend} mode={route === "register" ? "register" : route === "forgot" ? "forgot" : "login"} forFounder={route === "founder"} onMode={m => go(m === "forgot" ? "login" : m)} onHome={() => go("")} />;
+  if (route === "login" || route === "register" || route === "forgot" || route === "founder") return <AuthPage backend={backend} mode={route === "register" ? "register" : route === "forgot" ? "forgot" : "login"} forFounder={route === "founder"} onMode={go} onHome={() => go("")} />;
   if (isEdition(route)) return <PublicDemo key={route} vkey={route} onExit={() => go("")} />;
   return <Landing onPick={go} onSignIn={() => go("login")} onRegister={() => go("register")} />;
 }

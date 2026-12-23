@@ -7,7 +7,9 @@
 --   * Its own sign-up trigger, tradedesk_on_signup. It ignores every sign-up that does not carry app = 'tradedesk'.
 --     It runs after on_auth_user_created (triggers fire in name order) and removes the APT CRM profile and rider role
 --     which that trigger has just given to the new TradeDesk login.
---   * A restrictive policy on the APT CRM tables that any signed-in user could otherwise use.
+--   * A restrictive policy on the APT CRM tables that any signed-in user could otherwise use, and a trigger that refuses
+--     orders and returns from TradeDesk logins.
+-- Then run supabase/migrations/008_auth_mail_and_copies.sql (and anything numbered after it that says it is safe here).
 -- To undo: supabase/shared/tradedesk_shared_project_undo.sql
 begin;
 
@@ -372,6 +374,18 @@ do $$ declare t text; begin
     execute format('create policy "not for tradedesk logins" on public.%I as restrictive for all to authenticated using (not (select public.is_tradedesk_login())) with check (not (select public.is_tradedesk_login()))', t);
   end loop;
 end $$;
+
+-- submit_order() and create_return() only check that the caller is signed in. A trigger keeps TradeDesk logins out of
+-- them without touching either function.
+create function public.tradedesk_block_apt_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_tradedesk_login() then raise exception 'not authorized' using errcode = '42501'; end if;
+  return new;
+end $$;
+revoke all on function public.tradedesk_block_apt_write() from public, anon, authenticated;
+create trigger a_tradedesk_block before insert on public.orders for each row execute function public.tradedesk_block_apt_write();
+create trigger a_tradedesk_block before insert on public.returns for each row execute function public.tradedesk_block_apt_write();
 
 -- ───────────── sign-up ─────────────
 create trigger tradedesk_on_signup after insert on auth.users

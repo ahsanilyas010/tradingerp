@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { ShieldCheck } from "lucide-react";
 import { ROLES } from "../lib/access.js";
-import { Notice, NoticeBtn, Shell, Field, Err, PasswordInput, inp, btn, link, card } from "./AuthPage.jsx";
+import { Notice, NoticeBtn, Shell, Field, Err, PasswordInput, inp, btn, link, card, Terms } from "./AuthPage.jsx";
 
 export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut }) {
   const [info, setInfo] = useState(undefined); const [mode, setMode] = useState("create");
@@ -37,7 +37,7 @@ export default function JoinPage({ backend, token, ws, onDone, onHome, onSignOut
         {ws ? <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 14 }}>You are signed in as {ws.user.email}. {ws.user.email.toLowerCase() === info.email.toLowerCase() ? "Accept to join." : "This invitation was sent to a different email, so it will not work with this login."}</p> : <>
           {mode === "create" && <Field label="Your full name"><input style={inp} value={f.fullName} onChange={e => set("fullName", e.target.value)} autoComplete="name" /></Field>}
           <Field label={mode === "create" ? "Choose a password" : "Your password"} hint={mode === "create" ? "At least 8 characters." : undefined}><PasswordInput value={f.password} onChange={v => set("password", v)} autoComplete={mode === "create" ? "new-password" : "current-password"} /></Field>
-          {mode === "create" && <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12, opacity: 0.85, marginBottom: 16, cursor: "pointer", lineHeight: 1.5 }}><input type="checkbox" checked={f.agree} onChange={e => set("agree", e.target.checked)} style={{ marginTop: 2 }} /><span>I agree to the terms of service and privacy policy.</span></label>}
+          {mode === "create" && <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12, opacity: 0.85, marginBottom: 16, cursor: "pointer", lineHeight: 1.5 }}><input type="checkbox" checked={f.agree} onChange={e => set("agree", e.target.checked)} style={{ marginTop: 2 }} /><span><Terms /></span></label>}
         </>}
         <button type="submit" disabled={busy} style={{ ...btn, opacity: busy ? 0.7 : 1 }}>{busy ? "Please wait…" : ws ? "Accept invitation" : mode === "create" ? "Create my login and join" : "Sign in and join"}</button>
         {!ws && <div style={{ marginTop: 16, fontSize: 13, textAlign: "center" }}>{mode === "create" ? <>Already have a TradeDesk login? <button type="button" style={link} onClick={() => { setMode("signin"); setErr(""); }}>Sign in instead</button></> : <button type="button" style={link} onClick={() => { setMode("create"); setErr(""); }}>Create a new login instead</button>}</div>}
