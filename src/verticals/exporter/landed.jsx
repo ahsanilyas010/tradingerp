@@ -13,13 +13,14 @@ const MarginPill = ({ m }) => { const [c, b] = marginColor(m); return <Pill text
 
 export const LandedCostPage = ({ ctx }) => {
   const fx = useFx(ctx); const [p] = usePrimary();
-  const [products] = useTable("products", [ctx.dataVersion]); const [cons] = useTable("consignments", [ctx.dataVersion]); const [carriers] = useTable("freight_carriers", [ctx.dataVersion]);
+  const [products, , loadingP] = useTable("products", [ctx.dataVersion]); const [cons] = useTable("consignments", [ctx.dataVersion]); const [carriers] = useTable("freight_carriers", [ctx.dataVersion]);
   const [fr] = useTable("freight_rates", [ctx.dataVersion]); const [lr] = useTable("local_rates", [ctx.dataVersion]); const [pItems] = useTable("purchase_items", [ctx.dataVersion]);
   const [tab, setTab] = useState("products"); const [city, setCity] = useState("All"); const [basis, setBasis] = useState("today"); const [estMode, setEstMode] = useState("Sea");
   const [goods, setGoods] = useState("All"); const [q, setQ] = useState(""); const [pre, setPre] = useState(null);
   const items = useMemo(() => newestFirst(pItems, ctx.purchases), [pItems, ctx.purchases]);
   const rows = useMemo(() => (fx.rate && products.length ? productLandedCosts({ products, consignments: cons, freightRates: fr, localRates: lr, carriers, purchaseItems: items, fxToday: fx.rate, basis, city, est: { mode: estMode, arrival: estMode === "Sea" ? "Karachi" : "Lahore", kg: estMode === "Sea" ? 500 : 100 } }) : []), [products, cons, fr, lr, carriers, items, fx.rate, basis, city, estMode]);
-  if (!fx.ready || !products.length) return <Loading />;
+  if (!fx.ready || (loadingP && !products.length)) return <Loading />;
+  if (!products.length) return <Card title="Landed cost"><Empty>No products yet. Add them under Products to see what each one costs delivered.</Empty></Card>;
   const name = id => carriers.find(x => x.id === id)?.name || "—";
   const fil = rows.filter(r => (goods === "All" || r.product.category === goods) && (!q || r.product.name.toLowerCase().includes(q.toLowerCase())));
   const avg = fil.length ? fil.reduce((s, r) => s + r.marginPct, 0) / fil.length : 0;

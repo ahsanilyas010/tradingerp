@@ -9,6 +9,7 @@ import { SERVICES } from "./services.jsx";
 import { MANUFACTURING } from "./manufacturing.jsx";
 import { AUTOMOTIVE } from "./automotive.jsx";
 import { EXPORTER } from "./exporter.jsx";
+import { ProductsPage } from "./products.jsx";
 
 const ICONS = { truck: Truck, ship: Ship, store: Store, warehouse: Warehouse, briefcase: Briefcase, factory: Factory, car: Car, plane: PlaneTakeoff };
 const EXT = { importer: IMPORTER, retail: RETAIL, wholesale: WHOLESALE, services: SERVICES, manufacturing: MANUFACTURING, automotive: AUTOMOTIVE, exporter: EXPORTER };
@@ -21,8 +22,9 @@ export function getVertical(key) {
     company: p.company, customerWord: p.customerWord, customerWordPlural: p.customerWordPlural,
     expenseCats: p.expenseCats, payTerms: p.payTerms, defaultCity: p.cityOf(p.areas[0]),
     LogoIcon: ICONS[p.icon],
-    navGroups: ext.navGroups || [],
-    pages: { ...SHARED_PAGES, ...(ext.pages || {}) },
+    // Distribution keeps its products in the Rider Hub; every other edition gets the shared Products screen.
+    navGroups: p.riderHub ? ext.navGroups || [] : [{ group: "Catalogue", items: [{ id: "products", label: "Products" }] }, ...(ext.navGroups || [])],
+    pages: { ...SHARED_PAGES, products: ProductsPage, ...(ext.pages || {}) },
     DashboardExtra: ext.DashboardExtra || null,
     TopBarExtra: ext.TopBarExtra || null,
   };
