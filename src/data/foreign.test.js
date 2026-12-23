@@ -7,9 +7,10 @@ import { PROFILES } from "./profiles.js";
 import { balances, owedByCurrency } from "./settleRules.js";
 import { bankBook, openingRate } from "./bankRules.js";
 import { balanceSheet, buildJournal, profitFigures, trialBalance } from "./stockRules.js";
-import { asIssued, invoiceSums, lineAsIssued } from "./taxDocs.js";
+import { asIssued, carryTaxes, docAsIssued, invoiceSums, lineAsIssued } from "./taxDocs.js";
 import { setConfig } from "../lib/config.js";
 import { totalLines } from "../lib/taxes.js";
+import { movePrice } from "../lib/exportCalc.js";
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.01, `${msg || "value"}: ${a} should be ${b}`);
 const RATES = { USD: [["2026-01-01", 280], ["2026-02-01", 290]], EUR: [["2026-01-01", 300]] };
@@ -151,4 +152,21 @@ test("an opening balance keeps its rate until it is entered again", () => {
   const old = { id: "D", currency: "USD", opening_balance: 1000, opening_rate: 280 };
   assert.equal(openingRate(old, { ...old, name: "New name" }, 290), 280); assert.equal(openingRate({ ...old, opening_rate: undefined }, old, 290), undefined, "the first known rate still counts");
   assert.equal(openingRate(old, { ...old, currency: "IDR" }, 0.017), 0.017); assert.equal(openingRate(null, old, 290), 290); assert.equal(openingRate({ ...old, opening_balance: 0 }, old, 290), 290);
+});
+test("an accepted quotation keeps its dollars and is booked at the rate of the invoice's day", async () => {
+  const items = [{ product_id: "", product_name: "Goods", qty: 3, rate: 33.33 }], line = i => ({ product_id: "", product_name: i.product_name, qty: i.qty, rate: i.rate, total: i.total });
+  for (const taxes of [undefined, [{ id: "v", name: "VAT", rate: 10, kind: "percent", on: "both", auto: true, claim: true }]]) {
+    setConfig({ settings: { lists: {}, taxes } });
+    const quote = JSON.parse(JSON.stringify({ id: "QT-1", ...invoiceSums(items, { currency: "USD", rate: 280 }) })), seen = docAsIssued(quote);
+    if (taxes) setConfig({ settings: { lists: {}, taxes: [{ ...taxes[0], rate: 50 }] } });   // a tax changed later is not what was agreed
+    const sums = carryTaxes(quote, quote.items.map(line), 290); await sbPost("upsert_invoice", { invoice: { id: taxes ? "I2" : "I1", date: "2026-02-03", cust_id: "C1", cust_name: "Buyer", status: "Unpaid", ...sums } });
+    const i = await get(taxes ? "I2" : "I1"), total = taxes ? 109.99 : 99.99;
+    assert.deepEqual([seen.total, seen.items[0].rate, i.currency, i.total_fc, i.due_fc, i.fx_rate, i.total], [total, 33.33, "USD", total, total, 290, Math.round(total * 290)]);
+    assert.deepEqual(asIssued(i).taxes?.map(t => t.amount), taxes && [10]); near(sums.items[0].total, 99.99 * 290); if (taxes) near(sums.items[0].net, 99.99 * 290);
+    assert.equal(carryTaxes(quote, quote.items.map(line)).fx_rate, 280, "no rate for today: the quotation's"); await books();
+  }
+});
+test("prices move between currencies only when both rates are known", () => {
+  const rateOf = c => ({ PKR: 1, USD: 280, EUR: 300 })[c] || 0;
+  assert.deepEqual([movePrice(2800, "PKR", "USD", rateOf), movePrice(10, "USD", "PKR", rateOf), movePrice(30, "USD", "EUR", rateOf), movePrice(5, "USD", "USD", rateOf), movePrice(2800, "PKR", "GBP", rateOf)], [10, 2800, 28, 5, 0]);
 });

@@ -51,10 +51,23 @@ export const asIssued = inv => (inv?.total_fc != null ? { ...inv, ...inv.fc, tot
 /** A line of such an invoice. */
 export const lineAsIssued = (inv, i) => (inv?.total_fc != null ? { ...i, rate: i.rate_fc ?? i.rate / inv.fx_rate, total: i.total_fc ?? i.total / inv.fx_rate } : i);
 
-/** Turns a quotation or order into the lines and totals of its invoice. What was agreed, taxes included, stays as it was. */
-export const carryTaxes = (doc, items) => (doc.taxes
-  ? { items: items.map((i, k) => { const l = doc.items[k]; return { ...i, tax_ids: l.tax_ids, net: l.net, gross: l.gross, cost_total: l.cost_total }; }), total: doc.total, taxes: doc.taxes, tax_total: doc.tax_total, tax_claimed: doc.tax_claimed, net_total: doc.net_total, exempt_total: doc.exempt_total, tax_included: doc.tax_included }
-  : withTaxes("sales", items));
+/** A quotation or order the way its customer sees it, lines included. */
+export const docAsIssued = doc => ({ ...asIssued(doc), items: doc.items.map(i => lineAsIssued(doc, i)) });
+
+/**
+ * Turns a quotation or order into the lines and totals of its invoice. What was agreed, taxes included, stays as it was.
+ * One in a foreign currency keeps its prices in that currency and is booked at `rate`, the rate of the invoice's day.
+ */
+export function carryTaxes(doc, items, rate) {
+  const taxed = l => (doc.taxes ? { tax_ids: l.tax_ids, net: l.net, gross: l.gross, cost_total: l.cost_total } : {});
+  if (doc.total_fc != null) {
+    const back = x => x / doc.fx_rate;
+    return bookedAt({ ...doc.fc, items: items.map((i, k) => { const l = doc.items[k], t = taxed(l); return { ...i, rate: l.rate_fc, total: l.total_fc, ...(doc.taxes ? { ...t, net: back(t.net), gross: back(t.gross), cost_total: back(t.cost_total) } : {}) }; }) }, doc.currency, rate || doc.fx_rate);
+  }
+  return doc.taxes
+    ? { items: items.map((i, k) => ({ ...i, ...taxed(doc.items[k]) })), total: doc.total, taxes: doc.taxes, tax_total: doc.tax_total, tax_claimed: doc.tax_claimed, net_total: doc.net_total, exempt_total: doc.exempt_total, tax_included: doc.tax_included }
+    : withTaxes("sales", items);
+}
 
 /** What a customer pays for one of a product, tax included. */
 export function priceWithTax(productId, price) {

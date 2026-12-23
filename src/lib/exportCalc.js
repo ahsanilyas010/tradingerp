@@ -271,3 +271,6 @@ export function productLandedCosts({ products, consignments, freightRates, local
 function finish(row, sell) {
   return { ...row, sell, marginBase: sell - row.landedBase, marginPct: sell ? (sell - row.landedBase) / sell * 100 : 0 };
 }
+
+/** A price typed in one currency, in another. 0 when a rate is missing, so that rupees are never read as dollars. */
+export const movePrice = (amount, from, to, rateOf) => (from === to ? num(amount) : rateOf(from) > 0 && rateOf(to) > 0 ? suggestPrice(num(amount) * rateOf(from) / rateOf(to), to) : 0);

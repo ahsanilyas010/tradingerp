@@ -22,7 +22,7 @@ const lockDown = html => {
 
 // The totals of a quotation or order as table rows, with each tax on its own row.
 export const printTotals = (doc, items, span) => totalLines(doc, items.reduce((s, i) => s + (Number(i.total ?? i.qty * i.rate) || 0), 0)).filter(r => r.strong || doc.taxes?.length)
-  .map(r => { const b = x => (r.strong ? `<b>${x}</b>` : x); return `<tr><td colspan="${span}">${b(esc(r.label))}</td><td class="r">${b(r.value < 0 ? `- ${fmt(-r.value)}` : fmt(r.value))}</td></tr>`; }).join("");
+  .map(r => { const b = x => (r.strong ? `<b>${x}</b>` : x); return `<tr><td colspan="${span}">${b(esc(r.label))}</td><td class="r">${b(r.value < 0 ? `- ${fmtCur(-r.value, doc.shown_in)}` : fmtCur(r.value, doc.shown_in))}</td></tr>`; }).join("");
 
 export function buildInvoiceHtml(invId) {
   const db = getDb();
