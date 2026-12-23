@@ -9,7 +9,7 @@ import { costOf, isStocked, moveStock } from "./stockRules.js";
 import { roundMoney } from "../lib/config.js";
 import { taxDocument, taxesOn } from "../lib/taxes.js";
 import { taxChoices, usualTaxes } from "./taxDocs.js";
-import { allocate, creditOf, dueFor, paidIndex, settleInvoices } from "./settleRules.js";
+import { allocate, creditOf, dueFor, dueFcOn, paidIndex, settledOn, settleInvoices } from "./settleRules.js";
 
 const num = x => Number(x) || 0;
 export const returnNo = r => `RET-${r.return_no}`;
@@ -60,6 +60,10 @@ export function creditReturn(db, ret) {
   const others = { ...db, returns: db.returns.filter(r => r.id !== ret.id) }, inv = others.invoices.find(i => i.id === ret.gas_invoice_id);
   const own = inv ? Math.min(ret.total, dueFor(inv, paidIndex(others, "Received").get(inv.id), creditOf(ret))) : 0;
   const first = own > 0 ? [{ ref: inv.id, amount: own }] : [];
+  if (own > 0 && inv.total_fc != null) {
+    const open = dueFcOn({ ...inv, status: "" }, settledOn(others, "Received", inv.id).fc), left = dueFor(inv, paidIndex(others, "Received").get(inv.id), creditOf(ret));
+    first[0].fc = own >= left ? open : Math.min(open, roundMoney(own / inv.fx_rate, inv.currency));
+  }
   others.returns = [...others.returns, { ...ret, total: own, allocations: first, id: "own" }];
   ret.allocations = [...first, ...(ret.total > own ? allocate(others, creditOf({ ...ret, total: ret.total - own })) : [])];
 }

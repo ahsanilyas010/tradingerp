@@ -38,9 +38,9 @@ export const rememberRate = async (fx, code, rate) => { if (code !== fx.base && 
 // A slip of the decimal point would misprice everything booked afterwards.
 const looksWrong = (old, rate) => old > 0 && (rate > old * 1.4 || rate < old / 1.4);
 
-/** The currencies this client trades in, plus their own. */
-export const CurrencySel = ({ fx, label = "Currency", value, onChange, ...rest }) => (
-  <Sel label={label} aria-label={label || "Currency"} value={value} onChange={e => onChange(e.target.value)} {...rest}>{[...new Set([...fx.codes, fx.base, value].filter(Boolean))].map(c => <option key={c} value={c}>{c}</option>)}</Sel>
+/** The currencies this client trades in, plus their own. With `all`, every other currency below them. */
+export const CurrencySel = ({ fx, label = "Currency", value, onChange, all, ...rest }) => (
+  <Sel label={label} aria-label={label || "Currency"} value={value} onChange={e => onChange(e.target.value)} {...rest}>{[...new Set([...fx.codes, fx.base, value].filter(Boolean))].map(c => <option key={c} value={c}>{c}</option>)}{all && <optgroup label="Other currencies"><AllCurrencies not={[...fx.codes, fx.base, value]} /></optgroup>}</Sel>
 );
 
 const UNITS = [1, 100, 1000, 1000000];

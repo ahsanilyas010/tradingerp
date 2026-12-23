@@ -4,11 +4,14 @@
 // plus and minus those, plus the deposits, withdrawals and transfers typed on the Bank & Cash page. Money without an
 // account is listed as "not assigned", so the accounts together always agree with the ledger.
 // A foreign-currency payment moves what it really cost that day, which can differ from what the invoice was booked at.
-// Accounts in another currency keep only what is typed on the page: payments are booked in the workspace's own currency.
+// An account in another currency holds that currency. Payments in it can go through the account, and every movement also has
+// its value in the books that day (`base`). What the account holds is worth more or less as the rate moves; that
+// difference is an exchange gain or loss as well (`rateGain`). Without any rate for the currency it stays out of the books.
 
 import { roundMoney } from "../lib/config.js";
 
 const num = x => Number(x) || 0;
+const dayBefore = day => new Date(Date.parse(`${day}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
 
 export const cashOf = p => (num(p.amount_fc) > 0 && num(p.fx_rate) > 0 ? roundMoney(num(p.amount_fc) * num(p.fx_rate)) : num(p.amount));
 // What a payment cost above (or below) the amount it settled: a loss (or gain) on exchange.
@@ -30,16 +33,28 @@ export function usualAccount(accounts, currency, method) {
   return fit.length === 1 ? fit[0].id : "";
 }
 
-export function bankBook({ accounts, transactions, payments, expenses, currency }) {
-  const own = new Set(accounts.filter(a => a.currency === currency).map(a => a.id)), known = id => (own.has(id) ? id : "");
+// `rateAt(currency, day)` is the rate in force that day, 0 if there is none; without a day, the first one known.
+export function bankBook({ accounts, transactions, payments, expenses, currency, rateAt = () => 0 }) {
+  const byId = new Map(accounts.map(a => [a.id, a])), own = new Set(accounts.filter(a => a.currency === currency).map(a => a.id)), known = id => (own.has(id) ? id : "");
+  const foreign = accounts.filter(a => !own.has(a.id)), today = "9999-12-31";
+  const holds = p => num(p.amount_fc) > 0 && byId.has(p.account_id) && byId.get(p.account_id).currency === p.currency && !own.has(p.account_id);
+  const worth = t => (own.has(t.account_id) ? num(t.amount) : num(t.amount) * (num(t.fx_rate) || rateAt(byId.get(t.account_id)?.currency, t.date)));
   const rows = [
-    ...transactions.map(t => ({ id: t.id, date: t.date, account_id: t.account_id, amount: t.type === "Deposit" ? num(t.amount) : -num(t.amount), text: t.ref || t.notes || "", source: "typed", transfer: isTransfer(t) })),
-    ...payments.map(p => ({ id: p.id, date: p.date, account_id: known(p.account_id), amount: p.type === "Received" ? cashOf(p) : -cashOf(p), party_id: p.party_id || p.partyId, text: p.notes || "", source: "payment" })),
-    ...expenses.map(e => ({ id: e.id, date: e.date, account_id: known(e.account_id), amount: -num(e.amount), text: [e.category, e.notes].filter(Boolean).join(" · "), source: "expense" })),
+    ...transactions.map(t => ({ id: t.id, date: t.date, account_id: t.account_id, amount: t.type === "Deposit" ? num(t.amount) : -num(t.amount), base: t.type === "Deposit" ? worth(t) : -worth(t), text: t.ref || t.notes || "", source: "typed", transfer: isTransfer(t) })),
+    ...payments.map(p => ({ id: p.id, date: p.date, account_id: holds(p) ? p.account_id : known(p.account_id), currency: p.amount_fc != null ? p.currency : undefined, amount: (p.type === "Received" ? 1 : -1) * (holds(p) ? num(p.amount_fc) : cashOf(p)), base: p.type === "Received" ? cashOf(p) : -cashOf(p), party_id: p.party_id || p.partyId, text: p.notes || "", source: "payment" })),
+    ...expenses.map(e => ({ id: e.id, date: e.date, account_id: known(e.account_id), amount: -num(e.amount), base: -num(e.amount), text: [e.category, e.notes].filter(Boolean).join(" · "), source: "expense" })),
   ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const balance = Object.fromEntries(accounts.map(a => [a.id, num(a.opening_balance)]));
   let unassigned = 0;
   rows.forEach(r => { if (r.account_id in balance) balance[r.account_id] += r.amount; else if (!r.account_id) unassigned += r.amount; });
-  const total = accounts.filter(a => own.has(a.id)).reduce((s, a) => s + balance[a.id], 0) + unassigned;
-  return { rows, balance, unassigned, unassignedCount: rows.filter(r => !r.account_id).length, total };
+  const openingOf = a => num(a.opening_balance) * (own.has(a.id) ? 1 : num(a.opening_rate) || rateAt(a.currency, ""));
+  // What the money in a foreign account is worth on a day, above (or below) what it was worth when it came in.
+  const gainOf = (a, day) => { const rate = rateAt(a.currency, day); if (!rate) return 0; const mine = rows.filter(r => r.account_id === a.id && String(r.date) <= day); return (num(a.opening_balance) + mine.reduce((s, r) => s + r.amount, 0)) * rate - openingOf(a) - mine.reduce((s, r) => s + r.base, 0); };
+  const rateGain = (from, to) => foreign.reduce((s, a) => s + gainOf(a, to && to < today ? to : today) - (from ? gainOf(a, dayBefore(from)) : 0), 0);
+  const valued = accounts.map(a => ({ ...a, opening_balance: openingOf(a), gain: own.has(a.id) ? 0 : gainOf(a, today) }));
+  const value = Object.fromEntries(valued.map(a => [a.id, own.has(a.id) ? balance[a.id] : a.opening_balance + a.gain + rows.filter(r => r.account_id === a.id).reduce((s, r) => s + r.base, 0)]));
+  const total = Object.values(value).reduce((s, v) => s + v, 0) + unassigned;
+  // For the ledger: accounts and typed movements at what they are worth in the books, without transfers.
+  const typed = transactions.filter(t => !isTransfer(t) && byId.has(t.account_id)).map(t => ({ ...t, amount: worth(t) }));
+  return { value, rateGain, valued, typed, rows, balance, unassigned, unassignedCount: rows.filter(r => !r.account_id).length, total };
 }

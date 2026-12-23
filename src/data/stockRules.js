@@ -182,13 +182,14 @@ export function stockSummary(db) {
   };
 }
 
+// `rateGain` is what money in foreign accounts gained as rates moved (bankRules.js).
 // Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet. Tax on a sale is owed to the
 // government and tax on a purchase is claimed back, so where it is recorded it is neither income nor cost.
 const beforeTax = d => num(d.total) - num(d.tax_total);
-export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [] }) {
+export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [], rateGain = 0 }) {
   const live = invoices.filter(i => i.status !== VOID);
   const back = returns.filter(r => r.counted), returned = sum(back, beforeTax);
-  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss);
+  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss) - rateGain;
   return { revenue, returned, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, exchange, net: revenue - cogs - direct - spent - exchange, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
 }
 
@@ -196,6 +197,7 @@ export function profitFigures({ invoices, purchases, expenses, payments = [], re
 export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], accounts = [], bank = [], returns = [], partyName = id => id }) {
   const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
   accounts.forEach(a => post("", a.id, `Opening balance of ${a.name}`, "Cash & Bank", "Opening Capital", a.opening_balance));
+  accounts.forEach(a => (a.gain > 0 ? post("", a.id, `Value of ${a.name} at the latest rate`, "Cash & Bank", "Exchange Gain or Loss", a.gain) : post("", a.id, `Value of ${a.name} at the latest rate`, "Exchange Gain or Loss", "Cash & Bank", -num(a.gain))));
   customers.forEach(c => post("", c.id, `Opening balance of ${c.name}`, "Accounts Receivable", "Opening Balances", c.openBal));
   vendors.forEach(v => post("", v.id, `Opening balance of ${v.name}`, "Opening Balances", "Accounts Payable", v.openBal));
   invoices.filter(i => i.status !== VOID).forEach(i => {
