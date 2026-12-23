@@ -17,6 +17,23 @@ for (const { edition, word, plural } of [{ edition: "manufacturing", word: "cust
   });
 }
 
+for (const edition of ["manufacturing", "exporter"]) {
+  test(`given a new ${edition} client starting empty, they can add their first product and it is kept`, async ({ page }) => {
+    const email = newEmail(edition); await createAccount({ email, company: "Empty Co", edition }); await signIn(page, email);
+    await page.goto("/app/products");
+    await page.getByRole("button", { name: "+ Add Product" }).click();
+    const field = (label, kind = "input") => page.getByText(label, { exact: true }).last().locator(`xpath=following::${kind}[1]`);
+    await field("Product name").fill("First product");
+    await field("Category", "select").selectOption({ index: 1 });
+    if (edition === "exporter") await field("Weight per piece (kg)").fill("2");
+    const saved = page.waitForResponse(r => r.url().includes("/rpc/save_snapshot") && r.ok());
+    await page.getByRole("button", { name: /Save|💾/ }).last().click();
+    await saved;
+    await page.reload();
+    await expect(page.getByText("First product").first()).toBeVisible();
+  });
+}
+
 test("given a new client who chose sample data, the workspace opens with records in it", async ({ page }) => {
   const email = newEmail("sample");
   await register(page, { email, company: "Sample Data Co", edition: "manufacturing", start: "Sample data" });

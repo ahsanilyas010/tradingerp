@@ -100,7 +100,7 @@ npm install
 npm run dev
 ```
 
-Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`).
+Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`). Vercel and the tests install with npm from `package-lock.json`; `pnpm-lock.yaml` is not used for either.
 
 ## Page addresses
 
