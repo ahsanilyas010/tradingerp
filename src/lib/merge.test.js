@@ -219,4 +219,14 @@ test("a change made with 'Use mine' counts as unsaved at once", async () => {
   const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
   assert.equal(hasUnsaved(), false); p.useMine(notes[0]); assert.equal(hasUnsaved(), true); await settle(); assert.equal(hasUnsaved(), false);
 });
+test("editing an invoice does not bring back a customer that a colleague replaced on it", async () => {
+  await customer({ id: "C2", name: "Double" }); await invoice("INV-1000", 10, { cust_id: "C2" }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const land = await colleague(async () => { await invoice("INV-1000", 10, { cust_id: "C1" }); await sbPost("delete_customer", { id: "C2" }); }); start(); land();
+  await invoice("INV-1000", 10, { cust_id: "C2", notes: "mine" }); await settle();
+  assert.deepEqual([online().customers.length, get("invoices", "INV-1000").cust_id, get("invoices", "INV-1000").notes], [1, "C1", "mine"]); assert.deepEqual(notes, []);
+});
+test("'Use mine' waits while a form is open", async () => {
+  const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
+  open = true; assert.equal(p.useMine(notes[0]), false); open = false; assert.equal(p.useMine(notes[0]), true); await settle(); assert.equal(get("customers", "C1").mobile, "0321");
+});
 after(() => p?.stop());

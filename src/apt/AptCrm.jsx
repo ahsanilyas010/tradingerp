@@ -318,7 +318,7 @@ export const LoadingScreen = ({msg}) => (
 // ═══════════════════════════════════════════════════════════════
 const PageTitle = ({ children }) => { useEffect(() => { document.title = `${children} · TradeDesk ERP`; }, [children]); return null; };
 
-function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh, renew }) {
+function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const CW = vertical.customerWord || "Customer";
   const CWP = vertical.customerWordPlural || "Customers";
   // The address says which screen is open, so refresh, Back, bookmarks and shared links all work.
@@ -3183,7 +3183,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh, renew 
     "rider-orders":<RiderOrdersTab/>,"rider-stores":<RiderStoresTab/>,
     riders:<RidersTab/>,locations:<LocationsTab/>,"rider-products":<RiderProductsTab/>,
     "store-assign":<StoreAssignTab/>,areas:<AreasTab/>,"rider-reports":<RiderReportsTab/>,"rider-config":<RiderConfigTab/>,"rider-commission":<RiderCommissionTab/>,"returns":<ReturnsTab/>,
-    ...Object.fromEntries(Object.entries(vertical.pages||{}).map(([id,Comp])=>[id,<Comp key={id==="settings"?`settings-${renew}`:id} ctx={ctx}/>])),
+    ...Object.fromEntries(Object.entries(vertical.pages||{}).map(([id,Comp])=>[id,<Comp key={id==="settings"?`settings-${refresh}`:id} ctx={ctx}/>])),
   };
 
   const zoom = prefs?.zoom || 1, fullHeight = `calc(100vh / ${zoom})`;     // the person's text size

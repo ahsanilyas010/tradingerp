@@ -58,6 +58,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   // Typing in a page (not in a search box) keeps it as it is for two minutes, a page marked data-draft until it is saved.
   const onInput = e => {
     const el = e.target, page = !!el.closest?.("[data-draft]"); if (el.closest?.('[role="dialog"]') || el.type === "search" || /search|filter/i.test(`${el.placeholder || ""} ${el.getAttribute?.("aria-label") || ""}`)) return;
+    if (!page && (!el.value || !/^(text|number|tel|email|textarea)$/.test(el.type))) return;     // a filter, not something being written
     draft = { el, page, at: Date.now(), path: location.pathname };
   };
   const onClick = e => { click(); if (e.target.closest?.("[data-draft] button")) draft = { el: e.target.closest("[data-draft]"), page: true, at: Date.now(), path: location.pathname }; };
@@ -69,7 +70,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
 
   const recorder = (action, params) => {
     const { out, entry } = record(action, params, recordIn(getDb(), action, params), { seq: ++seq, group });
-    draft = null;
+    if (!draft?.page) draft = null;             // settings being changed stay as they are until they are saved
     if (!readOnly && !blocked) log.push(entry);
     return out;
   };
@@ -182,10 +183,10 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     save: async () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); await run(); },   // save now
     flush: async () => { clearTimeout(timer); forced = true; try { await run(); } finally { forced = false; } },   // save only if something changed, without waiting for an open form
     click,                                       // the person did something new (called by the page itself in a browser)
-    // False when it has to wait, because the company settings are being changed right now.
+    // False when it has to wait: it redraws the screens, which would empty a form that is being filled in.
     useMine: note => {
-      if (note.settings && drafting() && draft.page) return false;
-      const tell = text => onStatus("merged", text ? [{ kind: "skipped", text }] : [], { keep: drafting() });
+      if (formOpen() || drafting()) return false;
+      const tell = text => onStatus("merged", text ? [{ kind: "skipped", text }] : []);
       click();
       if (note.settings?.some(([path]) => path === "currency") && currencyUse(getDb()).locked) { tell("Your books already have entries, so their currency can no longer change."); return true; }
       if (note.settings) { putSettings(note.settings); tell(); return true; }

@@ -164,7 +164,10 @@ export function replay(entries) {
         const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored).length > 1 });
         if (r.skip) { itsNotes.push(...r.notes); continue; }
         // What it belongs to was deleted: a customer or product comes back, but nothing is added to a deleted invoice.
+        // An edit counts only for what it changed: the rest of a form repeats links that a colleague may have replaced.
+        const linked = links(r.params);
         for (const { table, row } of renamed(e.uses || [], names)) {
+          if (e.was && !linked.has(row.id)) continue;
           if (getDb()[table].some(x => x.id === row.id)) continue;
           if (DOCUMENTS.includes(table)) throw new AlreadyChanged(`${row.id} was deleted by a colleague, so what you added to it was not saved.`);
           const back = { action: "upsert", params: { table, row }, was: null, at: e.at, by: e.by, ids: [], made: row.id, restored: true, seq: e.seq, group: e.group };
@@ -183,7 +186,7 @@ export function replay(entries) {
       done.push(...its); notes.push(...itsNotes);
     } catch (err) {
       loadDb(before, before._profile); names.clear(); keptNames.forEach((v, k) => names.set(k, v));
-      g.forEach(e => { if (e.made && !e.was) refused.add(e.made); });
+      g.forEach(e => { if (e.made && !e.was && !e.restored) refused.add(e.made); });
       notes.push({ kind: "skipped", text: err instanceof AlreadyChanged ? err.message : `A change you made no longer fits what a colleague saved, so it was not kept: ${err.message}`, ...(err.mine ? { mine: err.mine } : {}) });
     }
   }
