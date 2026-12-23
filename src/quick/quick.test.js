@@ -68,6 +68,11 @@ test("an entry that cannot be saved says why and does not hold up the others", a
   const bad = readOutbox(ws).find(e => e.kind === "stock");
   assert.equal(bad.state, "problem"); assert.match(bad.error, /Old nut is no longer/); assert.equal(online().invoices.length, 1);
 });
+test("an older app on the phone does not erase what a newer one saved", async () => {
+  saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
+  inv(); await sendWaiting(backend, ws);
+  assert.deepEqual([saved.snapshot.later, saved.snapshot.config.fromLater, online().later_table, online().invoices.length], [1, { a: 1 }, [{ id: 1 }], 1]);
+});
 test("a login being renewed is not taken for an empty workspace", async () => {
   inv(); fail.empty = 1; await sendWaiting(backend, ws); assert.equal(readOutbox(ws)[0].state, "saved"); assert.equal(online().customers.length, 1);
   inv(); fail.empty = 9; fail.who = { ...ws, tenant: { ...ws.tenant, open: false } }; await assert.rejects(sendWaiting(backend, ws), /not open for writing/); assert.equal(readOutbox(ws)[0].state, "waiting");

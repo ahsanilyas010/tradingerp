@@ -22,6 +22,10 @@ async function newest(backend, ws) {
   return timed(backend.loadSnapshot(id));
 }
 
+// A phone that opened without a connection can run an older version of the app than the one that saved last. Whatever
+// this version does not know about is passed on as it was.
+const keepUnknown = (was, now) => ({ ...was, ...now, config: { ...was?.config, ...now.config } });
+
 const edit = (ws, change) => { const rows = change(readOutbox(ws)); writeOutbox(ws, rows); return rows; };
 const mark = (ws, id, patch) => edit(ws, rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
 export const waiting = ws => readOutbox(ws).filter(e => e.state === "waiting");
@@ -49,7 +53,7 @@ export const sendWaiting = (backend, ws) => withWorkspace(() => oneTab(async () 
       catch (err) { loadDb(before, ws.tenant.edition); mark(ws, e.id, { state: "problem", error: err.message }); }
     }
     if (fresh) {
-      try { await timed(backend.saveSnapshot(ws.tenant.id, makeSnapshot(), version)); }
+      try { await timed(backend.saveSnapshot(ws.tenant.id, keepUnknown(loaded?.snapshot, makeSnapshot()), version)); }
       catch (err) { if (err.conflict && turn < 5) continue; throw err; }
     }
     const at = new Date().toISOString();
