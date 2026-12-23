@@ -183,6 +183,33 @@ export const PROFILES = {
     expenseCats: ["Electricity","Gas","Direct Labour","Salaries","Machine Maintenance","Tooling & Dies","Freight","Safety & Consumables","Misc"],
     payTerms: ["Advance 30%","NET 15","NET 30","NET 60","LC at Sight"],
   },
+  exporter: {
+    key: "exporter",
+    label: "Exporter",
+    title: "Exporter / Indonesia → Pakistan",
+    blurb: "Buy from Indonesian suppliers in Rupiah, ship with per-kg cargo companies and see the true landed cost per unit in PKR, local delivery included.",
+    icon: "plane",
+    accent: "#BE185D",
+    riderHub: false,
+    company: { name: "Java Indus Trade Link", tagline: "Indonesia → Pakistan · Sourcing, Cargo & Delivery", address: "Jl. Mas Mansyur 45, Tanah Abang, Jakarta · Lahore office: Shah Alam Market", phone: "+62 21 3000 0000", email: "trade@javaindus.demo", ntn: "6677889-0", strn: "03-00-7788-990-11" },
+    customerWord: "Buyer", customerWordPlural: "Buyers",
+    custPrefixes: ["Shah Alam Fabric House","Anarkali Modest Wear","Liberty Cosmetics Mart","Capital Gift Gallery","Blue Area Organic Store","Raja Bazaar Spice Traders","Saddar Home Decor","Bolton Market Wholesalers","Tariq Road Boutique","Lyallpur Cloth Merchants","Khyber Dry Fruit & Spice","Multan Handicraft Emporium"],
+    areas: ["Shah Alam Market (LHR)","Anarkali (LHR)","Liberty Market (LHR)","Blue Area (ISB)","F-10 Markaz (ISB)","Raja Bazaar (RWP)","Saddar (RWP)","Bolton Market (KHI)","Tariq Road (KHI)","Faisalabad","Peshawar","Multan","Sialkot","Gujranwala"],
+    cityOf: a => a.includes("LHR") ? "Lahore" : a.includes("ISB") ? "Islamabad" : a.includes("RWP") ? "Rawalpindi" : a.includes("KHI") ? "Karachi" : a,
+    custCount: 34,
+    // The first six are the Indonesian suppliers (purchases are raised against them, one goods type each).
+    vendors: [["PT Batik Arjuna Solo","Indonesia · Batik & Textiles"],["CV Busana Zahra Bandung","Indonesia · Modest Wear"],["PT Kirana Lestari Kosmetika","Indonesia · Cosmetics"],["PT Rempah Nusa Makmur","Indonesia · Spices & Coffee"],["UD Pangan Jaya Surabaya","Indonesia · Packaged Food"],["CV Rotan Indah Cirebon","Indonesia · Rattan & Handicraft"],["Lintas Nusa Cargo","Indonesia · Air & Sea Cargo"],["Samudra Raya Freight","Indonesia · Sea Cargo"],["Merapi Air Express","Indonesia · Air Cargo"],["Selat Sunda Logistics","Indonesia · Air & Sea Cargo"],["Punjab Goods Carriers","Local Transport"],["Indus Express Courier","Local Courier"],["Motorway Mini Trucks","Local Transport"]],
+    vendorGoods: ["Garments & Textiles","Garments & Textiles","Cosmetics & Personal Care","Food & Spices","Food & Spices","Handicrafts & Home"],
+    // [name, goods type, selling price PKR, min stock, unit weight kg, units per carton]
+    products: [
+      ["Batik Cotton Fabric 2.5m (hand-stamped)","Garments & Textiles",3200,40,0.45,40],["Batik Silk Scarf","Garments & Textiles",2600,40,0.12,100],["Printed Viscose Hijab","Garments & Textiles",950,80,0.10,120],["Embroidered Abaya (Gamis)","Garments & Textiles",6800,20,0.65,24],["Men's Batik Shirt Long Sleeve","Garments & Textiles",4200,30,0.30,40],["Prayer Garment Set (Mukena)","Garments & Textiles",3900,30,0.55,30],
+      ["Herbal Face Serum 30ml","Cosmetics & Personal Care",1650,60,0.09,96],["Rice Brightening Body Lotion 250ml","Cosmetics & Personal Care",1250,60,0.30,36],["Coconut Oil Hair Tonic 100ml","Cosmetics & Personal Care",980,60,0.14,72],["Herbal Scrub Soap Bar 90g","Cosmetics & Personal Care",380,150,0.10,144],["Halal Lip Tint 5g","Cosmetics & Personal Care",890,80,0.03,240],
+      ["Sumatra Arabica Coffee Beans 250g","Food & Spices",2400,50,0.27,40],["Instant Ginger Drink (box of 20)","Food & Spices",780,80,0.42,30],["Whole Cloves 500g","Food & Spices",3600,30,0.52,20],["Whole Nutmeg 250g","Food & Spices",2100,30,0.27,40],["Cassia Cinnamon Sticks 500g","Food & Spices",1900,30,0.52,20],["Palm Sugar Blocks 1kg","Food & Spices",1150,40,1.05,12],["Spicy Cassava Chips 200g","Food & Spices",520,100,0.22,48],
+      ["Rattan Storage Basket (set of 3)","Handicrafts & Home",5400,15,1.80,6],["Teak Wood Serving Tray","Handicrafts & Home",3800,20,1.20,10],["Coconut Shell Bowl Set (4 pc)","Handicrafts & Home",2200,25,0.60,20],["Pandan Woven Table Mats (set of 6)","Handicrafts & Home",1800,30,0.50,24],
+    ],
+    expenseCats: ["International Freight","Local Delivery (Pakistan)","Packing & Handling","Export Documentation","Salaries","Bank & FX Charges","Warehouse Rent","Travel (Sourcing)","Misc"],
+    payTerms: ["Advance","COD","NET 15","NET 30","NET 45"],
+  },
 };
 
 export const PROFILE_LIST = Object.values(PROFILES);

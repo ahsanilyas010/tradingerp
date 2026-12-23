@@ -17,6 +17,7 @@ const FEATURES = {
   services: ["Clients, projects & jobs", "Timesheets & time billing", "Retainers & recurring invoices", "Staff utilisation & profitability"],
   manufacturing: ["Bills of material (BOM)", "Production orders & work centres", "Raw material planning (MRP)", "Yield, scrap & unit cost"],
   automotive: ["Lot / batch traceability & dispatch", "Incoming QC, PPM & defect Pareto", "Customer complaints, rejections & 8D", "Tooling & dies register, BOMs & production"],
+  exporter: ["Vendor invoices & advances in Rupiah and PKR", "Freight companies with per-kg rate cards", "Landed cost per unit incl. local delivery", "IDR ⇄ PKR converter & rate at every stage"],
 };
 
 const PAINS = [
@@ -42,7 +43,7 @@ const COMPARE = {
 };
 
 const FAQ = [
-  ["Is my data safe?", "In production every business gets its own secure database with daily backups, role-based access and a full audit log of who changed what. This demo runs entirely in your browser with fictional data."],
+  ["Is my data safe?", "Every business gets its own private workspace that no other customer can open, with role-based access and an audit log of who changed what. This demo runs entirely in your browser with fictional data."],
   ["Can my team use it on phones?", "Yes. The whole system is responsive, and riders or salesmen get a dedicated mobile app for orders, deliveries and collections."],
   ["Do I have to migrate from my current system?", "We import your customers, products, opening balances and open invoices from Excel or your existing software. Most businesses are live within a week."],
   ["Does it handle Pakistani tax and payments?", "Sales tax (18%), withholding, NTN/STRN on invoices, cheques and post-dated cheques, JazzCash, EasyPaisa and bank transfers are all first-class."],
@@ -61,9 +62,9 @@ const Counter = ({ to, suffix = "", prefix = "" }) => {
 };
 const Mark = ({ v }) => v === "yes" ? <span style={{ color: "#4ADE80", display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700 }}><CheckCircle2 size={16} /> Yes</span> : v === "no" ? <span style={{ color: "#F87171", display: "inline-flex", alignItems: "center", gap: 5 }}><XCircle size={16} /> No</span> : v === "partial" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Partial</span> : v === "add-on" ? <span style={{ color: "#FBBF24", fontWeight: 600 }}>Paid add-on</span> : <span style={{ opacity: 0.85 }}>{v}</span>;
 
-const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto-parts makers"];
+const WORDS = ["distributors", "importers", "retailers", "wholesalers", "agencies", "manufacturers", "auto-parts makers", "exporters"];
 
-export default function Landing({ onPick }) {
+export default function Landing({ onPick, onSignIn, onRegister }) {
   const reduce = useReducedMotion();
   const [word, setWord] = useState(0); const [faq, setFaq] = useState(0); const [hover, setHover] = useState(null);
   useEffect(() => { const t = setInterval(() => setWord(w => (w + 1) % WORDS.length), 2200); return () => clearInterval(t); }, []);
@@ -82,7 +83,8 @@ export default function Landing({ onPick }) {
             {[["Why TradeDesk", "why"], ["Compare", "compare"], ["Editions", "editions"], ["How it works", "how"], ["FAQ", "faq"]].map(([l, id]) => <button key={id} onClick={() => go(id)} style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, opacity: 0.85, padding: 0 }}>{l}</button>)}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer", boxShadow: "0 8px 24px rgba(34,211,238,0.35)" }}>Try the live demo</motion.button>
+            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={onSignIn} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.2)", color: "#fff", fontWeight: 700, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer" }}>Sign in</motion.button>
+            <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} onClick={onRegister} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 13, padding: "10px 16px", borderRadius: 10, cursor: "pointer", boxShadow: "0 8px 24px rgba(34,211,238,0.35)" }}>Start free trial</motion.button>
           </div>
         </div>
       </div>
@@ -107,16 +109,17 @@ export default function Landing({ onPick }) {
             Invoices, receivables, purchasing, stock, cash, cheques, riders and reports in one place. Stop stitching Excel, WhatsApp and a diary together: see today's real numbers in seconds.
           </motion.p>
           <motion.div initial={reduce ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.3 }} style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 24px", borderRadius: 12, cursor: "pointer", boxShadow: "0 12px 36px rgba(99,102,241,0.45)", display: "inline-flex", alignItems: "center", gap: 8 }}><Rocket size={18} /> Open the demo</motion.button>
+            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={onRegister} style={{ background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 24px", borderRadius: 12, cursor: "pointer", boxShadow: "0 12px 36px rgba(99,102,241,0.45)", display: "inline-flex", alignItems: "center", gap: 8 }}><Rocket size={18} /> Start your free trial</motion.button>
+            <motion.button whileHover={{ scale: 1.05, y: -2 }} whileTap={{ scale: 0.97 }} onClick={() => go("editions")} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff", fontWeight: 700, fontSize: 15, padding: "14px 22px", borderRadius: 12, cursor: "pointer" }}>Try the live demo</motion.button>
             <motion.a whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }} href={waLink("Hi, I would like a TradeDesk ERP demo for my business.")} target="_blank" rel="noreferrer" style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff", fontWeight: 700, fontSize: 15, padding: "14px 22px", borderRadius: 12, cursor: "pointer", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} color="#4ADE80" /> Book a free walkthrough</motion.a>
           </motion.div>
           <motion.div initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6, duration: 0.8 }} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, maxWidth: 820, margin: "44px auto 0" }}>
-            {[[7, "", "business editions"], [40, "+", "modules & reports"], [3, " days", "typical go-live"], [100, "%", "runs on your phone"]].map(([n, s, l], i) => <div key={i} style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, padding: "14px 10px" }}><div style={{ fontSize: 28, fontWeight: 800, background: "linear-gradient(90deg,#22D3EE,#A78BFA)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}><Counter to={n} suffix={s} /></div><div style={{ fontSize: 11, opacity: 0.7, fontWeight: 600 }}>{l}</div></div>)}
+            {[[8, "", "business editions"], [40, "+", "modules & reports"], [3, " days", "typical go-live"], [100, "%", "runs on your phone"]].map(([n, s, l], i) => <div key={i} style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 14, padding: "14px 10px" }}><div style={{ fontSize: 28, fontWeight: 800, background: "linear-gradient(90deg,#22D3EE,#A78BFA)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}><Counter to={n} suffix={s} /></div><div style={{ fontSize: 11, opacity: 0.7, fontWeight: 600 }}>{l}</div></div>)}
           </motion.div>
         </Section>
         {/* marquee */}
         <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", borderBottom: "1px solid rgba(255,255,255,0.08)", overflow: "hidden", padding: "12px 0", background: "rgba(255,255,255,0.03)" }}>
-          <div className="td-marquee">{[...Array(2)].map((_, k) => <div key={k} style={{ display: "flex", gap: 36, paddingRight: 36, whiteSpace: "nowrap", fontSize: 12, fontWeight: 700, opacity: 0.7 }}>{["Invoices & PDF", "AR aging", "Rider Hub", "POS terminal", "Landed cost", "Letters of credit", "Cheque register", "Cash-flow forecast", "General ledger", "Sales tax 18%", "Quotations", "Credit control", "Timesheets", "Bills of material", "Production orders", "Alerts", "Users & roles", "Audit log"].map(t => <span key={t}>✦ {t}</span>)}</div>)}</div>
+          <div className="td-marquee">{[...Array(2)].map((_, k) => <div key={k} style={{ display: "flex", gap: 36, paddingRight: 36, whiteSpace: "nowrap", fontSize: 12, fontWeight: 700, opacity: 0.7 }}>{["Invoices & PDF", "AR aging", "Rider Hub", "POS terminal", "Landed cost", "Letters of credit", "Per-kg freight rates", "IDR ⇄ PKR", "Cheque register", "Cash-flow forecast", "General ledger", "Sales tax 18%", "Quotations", "Credit control", "Timesheets", "Bills of material", "Production orders", "Alerts", "Users & roles", "Audit log"].map(t => <span key={t}>✦ {t}</span>)}</div>)}</div>
         </div>
       </div>
 
@@ -166,7 +169,7 @@ export default function Landing({ onPick }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 16 }}>
           {[["1", "Walkthrough", "A 30-minute call where we map how your business runs today: products, customers, riders, cheques, taxes.", Users], ["2", "Import & configure", "We load your Excel sheets and opening balances, set roles, invoice design and tax settings.", Globe], ["3", "Go live & train", "Your team is trained in an afternoon. We stay on WhatsApp for the first month.", ShieldCheck]].map(([n, t, d, I], i) => <Reveal key={n} delay={i * 0.1}><div style={{ position: "relative", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 18, padding: "26px 22px 22px", height: "100%" }}><div style={{ position: "absolute", top: -16, left: 20, width: 34, height: 34, borderRadius: 10, background: "linear-gradient(135deg,#FACC15,#F97316)", color: "#000", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 8px 20px rgba(250,204,21,0.35)" }}>{n}</div><I size={22} color="#FACC15" style={{ marginBottom: 10 }} /><div style={{ fontWeight: 800, fontSize: 17, marginBottom: 6 }}>{t}</div><div style={{ fontSize: 13, opacity: 0.72, lineHeight: 1.6 }}>{d}</div></div></Reveal>)}
         </div>
-        <Reveal delay={0.15}><div style={{ marginTop: 22, display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center" }}>{["PKR & multi-currency", "Sales tax 18% · NTN / STRN", "Cheques & post-dated cheques", "JazzCash · EasyPaisa · bank", "WhatsApp invoices & reminders", "Urdu-ready interface", "Works offline on the rider app", "Daily backups"].map(t => <span key={t} style={{ fontSize: 12, fontWeight: 700, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 30, padding: "8px 14px" }}>🇵🇰 {t}</span>)}</div></Reveal>
+        <Reveal delay={0.15}><div style={{ marginTop: 22, display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center" }}>{["PKR & multi-currency", "Sales tax 18% · NTN / STRN", "Cheques & post-dated cheques", "JazzCash · EasyPaisa · bank", "WhatsApp invoices & reminders", "Urdu-ready interface", "Works offline on the rider app"].map(t => <span key={t} style={{ fontSize: 12, fontWeight: 700, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 30, padding: "8px 14px" }}>🇵🇰 {t}</span>)}</div></Reveal>
       </Section>
 
       {/* FAQ */}

@@ -1,16 +1,17 @@
 // Assembles a business-edition config: profile vocabulary + nav groups + extension pages.
 import { PROFILES } from "../data/profiles.js";
 import { SHARED_PAGES } from "./shared.jsx";
-import { Truck, Ship, Store, Warehouse, Briefcase, Factory, Car } from "lucide-react";
+import { Truck, Ship, Store, Warehouse, Briefcase, Factory, Car, PlaneTakeoff } from "lucide-react";
 import { IMPORTER } from "./importer.jsx";
 import { RETAIL } from "./retail.jsx";
 import { WHOLESALE } from "./wholesale.jsx";
 import { SERVICES } from "./services.jsx";
 import { MANUFACTURING } from "./manufacturing.jsx";
 import { AUTOMOTIVE } from "./automotive.jsx";
+import { EXPORTER } from "./exporter.jsx";
 
-const ICONS = { truck: Truck, ship: Ship, store: Store, warehouse: Warehouse, briefcase: Briefcase, factory: Factory, car: Car };
-const EXT = { importer: IMPORTER, retail: RETAIL, wholesale: WHOLESALE, services: SERVICES, manufacturing: MANUFACTURING, automotive: AUTOMOTIVE };
+const ICONS = { truck: Truck, ship: Ship, store: Store, warehouse: Warehouse, briefcase: Briefcase, factory: Factory, car: Car, plane: PlaneTakeoff };
+const EXT = { importer: IMPORTER, retail: RETAIL, wholesale: WHOLESALE, services: SERVICES, manufacturing: MANUFACTURING, automotive: AUTOMOTIVE, exporter: EXPORTER };
 
 export function getVertical(key) {
   const p = PROFILES[key] || PROFILES.distribution;
@@ -23,6 +24,7 @@ export function getVertical(key) {
     navGroups: ext.navGroups || [],
     pages: { ...SHARED_PAGES, ...(ext.pages || {}) },
     DashboardExtra: ext.DashboardExtra || null,
+    TopBarExtra: ext.TopBarExtra || null,
   };
 }
 export const VERTICAL_LIST = Object.values(PROFILES).map(p => ({ ...p, LogoIcon: ICONS[p.icon] }));
