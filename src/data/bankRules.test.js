@@ -19,7 +19,7 @@ const books = async () => {
   const accounts = db.bank_accounts, transactions = db.bank_transactions, own = accounts.filter(a => a.currency === "PKR");
   const book = bankBook({ accounts, transactions, payments, expenses, currency: "PKR" }), profit = profitFigures({ invoices, purchases, expenses, payments });
   const bank = transactions.filter(t => !isTransfer(t) && own.some(a => a.id === t.account_id));
-  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments, expenses, bank })), stock, opening: own.reduce((s, a) => s + a.opening_balance, 0) });
+  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments, expenses, bank, accounts: own })), stock });
   near(book.total, bs.cash, "accounts against the ledger"); near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit against the profit report");
   return { book, bs, profit };
 };

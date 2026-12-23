@@ -235,10 +235,9 @@ export const CashFlowPage = ({ ctx }) => {
 // ── General ledger: journal derived from documents + trial balance + balance sheet ──
 export const LedgerPage = ({ ctx }) => {
   const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]), [txs] = useTable("bank_transactions", [ctx.dataVersion]);
-  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, customers: ctx.customers, vendors: ctx.vendors, bank: txs.filter(t => !isTransfer(t) && accounts.some(a => a.id === t.account_id && a.currency === CONFIG.currency)), partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, txs, accounts]); // eslint-disable-line
+  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, returns: ctx.returns, customers: ctx.customers, vendors: ctx.vendors, accounts: accounts.filter(a => a.currency === CONFIG.currency), bank: txs.filter(t => !isTransfer(t) && accounts.some(a => a.id === t.account_id && a.currency === CONFIG.currency)), partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, ctx.returns, txs, accounts]); // eslint-disable-line
   const tb = useMemo(() => trialBalance(journal), [journal]);
-  const opening = accounts.filter(a => a.currency === CONFIG.currency).reduce((s, a) => s + (Number(a.opening_balance) || 0), 0);
-  const bs = balanceSheet({ tb, stock: ctx.stock || {}, opening });
+  const bs = balanceSheet({ tb, stock: ctx.stock || {} });
   const printTb = () => openPrintable("Trial Balance", `<table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr>${tb.map(r => `<tr><td>${r.acc}</td><td class="r">${fmt(r.dr)}</td><td class="r">${fmt(r.cr)}</td><td class="r">${fmt(r.bal)}</td></tr>`).join("")}</table>`);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -257,7 +256,7 @@ export const LedgerPage = ({ ctx }) => {
 // ── Sales tax (output vs input) ──
 export const TaxPage = ({ ctx }) => {
   const rate = CONFIG.taxRate; const months = lastMonths(6);
-  const rows = months.map(k => { const sales = ctx.invoices.filter(i => i.status !== "VOIDED" && monthKey(i.date) === k).reduce((s, i) => s + Number(i.total), 0); const pur = ctx.purchases.filter(p => monthKey(p.date) === k).reduce((s, p) => s + Number(p.total), 0); const out = Math.round(sales * rate / (100 + rate)), inp = Math.round(pur * rate / (100 + rate)); return { k, sales, pur, out, inp, net: out - inp }; });
+  const rows = months.map(k => { const sales = ctx.invoices.filter(i => i.status !== "VOIDED" && monthKey(i.date) === k).reduce((s, i) => s + Number(i.total), 0) - ctx.returns.filter(r => r.counted && monthKey(r.date) === k).reduce((s, r) => s + r.total, 0); const pur = ctx.purchases.filter(p => monthKey(p.date) === k).reduce((s, p) => s + Number(p.total), 0); const out = Math.round(sales * rate / (100 + rate)), inp = Math.round(pur * rate / (100 + rate)); return { k, sales, pur, out, inp, net: out - inp }; });
   const t = rows.reduce((a, r) => ({ sales: a.sales + r.sales, out: a.out + r.out, inp: a.inp + r.inp, net: a.net + r.net }), { sales: 0, out: 0, inp: 0, net: 0 });
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -346,7 +345,6 @@ export const SettingsPage = ({ ctx }) => {
       <Card title="Finance Preferences" color={G.blue}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Sel label="Currency" value={cur} onChange={e => setCur(e.target.value)}>{["PKR", "USD", "AED", "SAR", "GBP", "EUR"].map(x => <option key={x}>{x}</option>)}</Sel>
         <Inp label="Sales Tax Rate (%)" type="number" value={tax} onChange={e => setTax(e.target.value)} />
-        <Inp label="Invoice Prefix" value={CONFIG.invoicePrefix} readOnly /><Inp label="Fiscal Year Start" value="1 July" readOnly />
       </div></Card>
       {CONFIG.tenant ? <Card title="Your workspace" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</div><Btn onClick={save}>💾 Save Settings</Btn></div></Card> : <Card title="Demo Data" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>All data in this demo is fictional and lives in your browser session. Nothing is sent to a server.</div><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn><Btn onClick={save}>💾 Save Settings</Btn></div></div></Card>}
       {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 10 }}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}

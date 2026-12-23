@@ -227,6 +227,10 @@ export function buildSeed(profile) {
     for (let k = 0; k < int(1, 3); k++) { const p = pick(sellable); if (used.has(p.id)) continue; used.add(p.id); const q = int(1, 6); total += q * p.trade_price; db.return_items.push({ id: itemId++, return_id: id, product_id: p.id, product_name: p.name, qty: q, trade_price: p.trade_price }); }
     const linkedOrder = profile.riderHub ? pick(db.orders.filter(o => o.store_id === store.id)) : null;
     db.returns.push({ id, return_no: 301 + i, store_id: store.id, order_id: linkedOrder?.id || null, rider_id: linkedOrder?.rider_id || null, gas_invoice_id: pick(invoices.filter(x => x.cust_id === store.gas_customer_id))?.id || null, reason: pick(retReasons), total, status: i < 3 ? "Pending" : "Processed", gas_credit_id: i > 5 ? `CN-${pad(i, 3)}` : null, created_at: iso(daysAgo(int(0, 40))) });
+    // Sample returns lower sales and what the customer owes, like real ones. They name no invoice, because their goods are drawn at random.
+    const ret = db.returns[db.returns.length - 1], items = db.return_items.filter(x => x.return_id === id);
+    items.forEach(x => { x.unit_cost = db.products.find(p => p.id === x.product_id).cost_price; });
+    if (store.gas_customer_id && total > 0) Object.assign(ret, { counted: true, restocked: true, cust_id: store.gas_customer_id, date: ret.created_at.slice(0, 10), gas_invoice_id: null, allocations: [], cost: items.reduce((s, x) => s + x.qty * x.unit_cost, 0) });
   }
   db.returns.sort((a, b) => b.created_at.localeCompare(a.created_at));
 

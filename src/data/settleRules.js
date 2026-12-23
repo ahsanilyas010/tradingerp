@@ -9,10 +9,15 @@ const VOID = "VOIDED";
 const refsOf = p => (p.ref_id ? [{ ref: p.ref_id, amount: num(p.amount) }] : p.allocations || []);
 const isForeign = x => x.total_fc != null || x.amount_fc != null || !!x.kind;
 
+// A customer's return settles debt just like money received does (returnRules.js), but it is not money.
+export const creditOf = r => ({ id: `return:${r.id}`, type: "Received", party_id: r.cust_id, amount: num(r.total), allocations: r.allocations });
+const credits = db => (db.returns || []).filter(r => r.counted).map(creditOf);
+const settling = db => [...db.payments, ...credits(db)];
+
 // How much was paid on each document, by its number. `type` is "Received" (customers) or "Made" (vendors).
 export function paidIndex(db, type) {
   const m = new Map();
-  db.payments.filter(p => p.type === type).forEach(p => refsOf(p).forEach(r => m.set(r.ref, (m.get(r.ref) || 0) + num(r.amount))));
+  settling(db).filter(p => p.type === type).forEach(p => refsOf(p).forEach(r => m.set(r.ref, (m.get(r.ref) || 0) + num(r.amount))));
   return m;
 }
 // An invoice marked paid counts as settled, even if it was marked before payments were recorded for it.
@@ -20,7 +25,7 @@ export const dueOn = (doc, paid) => (doc.status === VOID || doc.status === "Paid
 
 export function allocate(db, pay) {
   if (pay.ref_id || isForeign(pay)) return [];
-  const customer = pay.type === "Received", others = { payments: db.payments.filter(p => p.id !== pay.id) };
+  const customer = pay.type === "Received", others = { payments: settling(db).filter(p => p.id !== pay.id) };
   const party = (customer ? db.customers : db.vendors).find(x => x.id === pay.party_id);
   const spentOnOpening = others.payments.filter(p => p.type === pay.type && p.party_id === pay.party_id && !p.ref_id && !isForeign(p))
     .reduce((s, p) => s + num(p.amount) - refsOf(p).reduce((a, r) => a + num(r.amount), 0), 0);
@@ -64,10 +69,11 @@ export function releasePayments(db, ref) {
   db.payments.filter(p => refsOf(p).some(r => r.ref === ref)).forEach(p => savePayment(db, { ...p, ref_id: null }));
 }
 
-// What each customer (or vendor) owes: opening balance + documents - payments.
-export function balances({ parties, documents, payments, type, docParty }) {
+// What each customer (or vendor) owes: opening balance + documents - returns - payments.
+export function balances({ parties, documents, payments, returns = [], type, docParty }) {
   const by = new Map(parties.map(p => [p.id, { party: p, billed: 0, paid: 0, opening: num(p.openBal) }]));
   documents.forEach(d => { const r = by.get(d[docParty]); if (r && d.status !== VOID) r.billed += num(d.total); });
+  returns.forEach(x => { const r = x.counted && by.get(x.cust_id); if (r) r.billed -= num(x.total); });
   payments.forEach(p => { const r = p.type === type && by.get(p.partyId); if (r) r.paid += num(p.amount); });
   return [...by.values()].map(r => ({ ...r, balance: r.opening + r.billed - r.paid })).filter(r => r.billed > 0 || Math.abs(r.balance) > 0.005);
 }

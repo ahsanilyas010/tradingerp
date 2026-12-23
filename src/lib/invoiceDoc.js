@@ -56,8 +56,8 @@ td.r,th.r{text-align:right}
 <div class="wrap">
 <div class="top"><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.tagline || "")}</div><div class="muted">${esc(line(c.address, c.phone))}</div><div class="muted">${esc(line(c.ntn && `NTN ${c.ntn}`, c.strn && `STRN ${c.strn}`))}</div></div>
 <div style="text-align:right"><div style="font-size:22px;font-weight:800;color:${accent}">INVOICE</div><div style="font-size:14px;font-weight:700">${esc(inv.id)}</div><div class="muted">Date: ${esc(inv.date)}</div><div class="muted">Terms: ${esc(inv.pay_terms || "COD")}</div><div style="margin-top:6px"><span class="status">${esc(inv.status)}</span></div></div></div>
-<div class="meta"><div class="box"><b>Bill To</b><div style="font-weight:700">${esc(inv.cust_name)}</div><div>${esc(cust.area || "")}${cust.city ? ", " + esc(cust.city) : ""}</div><div>${esc(cust.owner_name || "")} ${cust.mobile ? "· " + esc(cust.mobile) : ""}</div></div>
-<div class="box"><b>Notes</b><div>${esc(inv.notes || "—")}</div><div class="muted" style="margin-top:6px">Prepared by ${esc((inv.created_by || "").split("@")[0])}</div></div></div>
+<div class="meta"><div class="box"><b>Bill To</b><div style="font-weight:700">${esc(inv.cust_name)}</div><div>${esc([cust.area, cust.city].filter(Boolean).join(", "))}</div><div>${esc(line(cust.owner_name, cust.mobile))}</div></div>
+<div class="box"><b>Notes</b><div>${esc(inv.notes || "—")}</div><div class="muted" style="margin-top:6px">Prepared by ${esc(inv.created_by_name || (inv.created_by || "").split("@")[0])}</div></div></div>
 <table><thead><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
 ${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.product_name)}</td><td class="r">${esc(it.qty)}</td><td class="r">${fmt(it.rate)}</td><td class="r">${fmt(it.total)}</td></tr>`).join("")}
 ${items.length ? "" : `<tr><td colspan="5" class="muted">No line items</td></tr>`}
