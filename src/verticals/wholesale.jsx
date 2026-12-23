@@ -100,7 +100,7 @@ const CreditPage = ({ ctx }) => {
   const [edit, setEdit] = useState({});
   const rows = ctx.customers.map(c => { const bal = ctx.ar.find(r => r.custId === c.id)?.balance || 0; const lim = c.credit_limit || 0; const oldest = ctx.invoices.filter(i => i.custId === c.id && (i.status === "Unpaid" || i.status === "Partial")).map(i => Math.floor((Date.now() - new Date(i.date)) / 864e5)); return { ...c, bal, lim, util: lim ? bal / lim : 0, oldest: oldest.length ? Math.max(...oldest) : 0 }; }).sort((a, b) => b.util - a.util);
   const over = rows.filter(r => r.util > 1), near = rows.filter(r => r.util > 0.8 && r.util <= 1);
-  const setLimit = async c => { const v = Number(edit[c.id]); if (!v) return; await sbPost("upsert_customer", { customer: { id: c.id, credit_limit: v } }); ctx.notify(`✅ ${c.name} limit → ${fmt(v)}`); setEdit(p => ({ ...p, [c.id]: "" })); ctx.loadData(true); };
+  const setLimit = async c => { const v = Number(edit[c.id]); if (edit[c.id] === undefined || edit[c.id] === "") return; if (!(v >= 0)) return ctx.notify("Enter a limit of 0 or more", "err"); await sbPost("upsert_customer", { customer: { id: c.id, credit_limit: v } }); ctx.notify(`✅ ${c.name} limit → ${fmt(v)}`); setEdit(p => ({ ...p, [c.id]: "" })); ctx.loadData(true); };
   const toggleHold = async c => { await sbPost("upsert_customer", { customer: { id: c.id, on_hold: !c.on_hold } }); ctx.notify(c.on_hold ? `✅ ${c.name} released` : `⛔ ${c.name} put on credit hold`); ctx.loadData(true); };
   return (
     <div>

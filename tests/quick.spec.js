@@ -44,7 +44,10 @@ test("given a computer with the workspace open, a phone entry appears there and 
   test.setTimeout(90_000);
   const a = await start(page);
   await otherPage.setViewportSize({ width: 1280, height: 900 }); await signIn(otherPage, a.email); await expectSaved(otherPage); await otherPage.goto("/app/customers"); await expectSaved(otherPage);
+  await otherPage.getByRole("button", { name: "Add customer" }).first().click(); await otherPage.getByPlaceholder("Business name").fill("Half typed");
   await invoice(page, { customer: "Phone Customer", item: "Bolt" }); await expect(status(page)).toHaveText("All saved");
+  await expect(otherPage.getByText("Phone Customer").first()).toBeAttached({ timeout: 40_000 }); await expect(otherPage.getByPlaceholder("Business name")).toHaveValue("Half typed");   // what they were typing stays
+  await otherPage.getByRole("button", { name: "Cancel" }).click();
   await addCustomer(otherPage, "Computer Customer"); await expectSaved(otherPage);
   await expect(otherPage.getByText("Phone Customer").first()).toBeVisible(); await expect(otherPage.getByRole("alertdialog")).toHaveCount(0);
   const saved = await db(a); expect(saved.customers.map(c => c.name).sort()).toEqual(["Computer Customer", "Phone Customer"]); expect(saved.invoices).toHaveLength(1);

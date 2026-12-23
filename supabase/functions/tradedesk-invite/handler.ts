@@ -1,11 +1,11 @@
-// send-invite: creates (or re-sends) a workspace invitation and emails the link through Resend.
+// tradedesk-invite: creates (or re-sends) a workspace invitation and emails the link through Resend.
 // Pure logic with injected dependencies so it can be tested without Deno or a network.
 //
 // Security: the caller's own JWT is used for every database call, so the database decides who may invite
-// (owner/admin only) and enforces the email limits. The link base comes from the APP_URL secret, never
+// (owner/admin only) and enforces the email limits. The link base comes from the server's settings, never
 // from the request, so nobody can make the app send a phishing link.
 
-export interface Env { RESEND_API_KEY?: string; FROM_EMAIL?: string; APP_URL?: string }
+export interface Env { RESEND_API_KEY?: string; FROM_EMAIL?: string; REPLY_TO?: string; APP_URL?: string }
 type DbResult = { data: any; error: { message: string; code?: string } | null };
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<DbResult>;
 export interface Deps { env: Env; rpcFor: (authHeader: string) => Rpc; fetch: typeof fetch; log?: (...a: unknown[]) => void }
@@ -74,11 +74,11 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const release = () => rpc("release_invite_email", { p_log: logId }).catch(() => {});
 
   // 5. send
-  const mail = buildEmail({ company, inviter, role: out.role, email: out.email, link: `${base}/#join=${encodeURIComponent(out.token)}` });
+  const mail = buildEmail({ company, inviter, role: out.role, email: out.email, link: `${base}/join#${encodeURIComponent(out.token)}` });
   try {
     const r = await deps.fetch("https://api.resend.com/emails", {
       method: "POST", headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `TradeDesk ERP <${line(env.FROM_EMAIL)}>`, to: [out.email], subject: mail.subject, html: mail.html, text: mail.text }),
+      body: JSON.stringify({ from: `TradeDesk ERP <${line(env.FROM_EMAIL)}>`, to: [out.email], ...(env.REPLY_TO ? { reply_to: line(env.REPLY_TO) } : {}), subject: mail.subject, html: mail.html, text: mail.text }),
     });
     if (!r.ok) { log("resend refused", r.status, (await r.text()).slice(0, 300)); await release(); return json(200, { invite: out, emailed: false, configured: true, error: "The email service did not accept the message. Share the invite link instead." }); }
   } catch (e) {

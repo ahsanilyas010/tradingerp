@@ -55,14 +55,15 @@ From 008 on, write each migration so that it is safe in the shared project (touc
 
 Staff: the owner and admins open **Team** (under Administration) to invite colleagues by email and role (admin or member). An invite is a one-use link that expires in 7 days and only works for the invited email; the colleague creates a login from it (or signs in with an existing one) and joins the same workspace and data. The invitation is emailed when email delivery is set up (below); otherwise, or if an email fails, the link can be copied or sent by WhatsApp. The owner can change roles and remove anyone; admins can manage members only. Roles currently control team management only, not access to individual screens.
 
-Emailing invites (optional, but recommended): the email is sent by the `send-invite` edge function, which keeps your email-provider key on the server. It uses [Resend](https://resend.com); add and verify your sending domain there, then:
+Emailing invites (optional, but recommended): the email is sent by the `tradedesk-invite` edge function, which keeps your email-provider key on the server. It uses [Resend](https://resend.com) and the same settings as `tradedesk-mail` below:
 
 ```bash
-supabase functions deploy send-invite
-supabase secrets set RESEND_API_KEY=re_xxx FROM_EMAIL=invites@yourdomain.com APP_URL=https://your-app.vercel.app
+supabase functions deploy tradedesk-invite
+supabase secrets set TRADEDESK_RESEND_API_KEY=re_xxx
+# optional: TRADEDESK_FROM_EMAIL, TRADEDESK_REPLY_TO, TRADEDESK_APP_URL (defaults are in the function's index.ts)
 ```
 
-`APP_URL` is the address the invite link points to (https, or `http://localhost` for development); it is never taken from the browser. Without the function or the secrets the invite is still created and the Team screen tells you to share the link yourself. The database limits sending to 1 email per address per minute, 3 per address per day and 20 per workspace per hour (`004_invite_email.sql`). Demo mode never sends email.
+`TRADEDESK_APP_URL` is the address the invite link points to (https, or `http://localhost` for development); it is never taken from the browser. Without the function or the key the invite is still created and the Team screen tells you to share the link yourself. The database limits sending to 1 email per address per minute, 3 per address per day and 20 per workspace per hour (`004_invite_email.sql`). Demo mode never sends email.
 
 Password reset and confirm-your-email messages are sent by the `tradedesk-mail` edge function, not by Supabase's own emails, because a shared project has one email template and redirect address for all its apps. It only emails TradeDesk logins and founders:
 
@@ -108,10 +109,18 @@ Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a stati
 
 Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `/forgot`, `/founder`, `/terms`, `/privacy`, `/app/<screen>` for a customer's workspace and `/demo/<edition>/<screen>` for the public demo. A signed-out visitor who opens an `/app/…` or `/founder` address signs in first and then continues to it. Screens outside a person's role stay closed (`src/lib/access.js`). Join, reset and confirm links carry their one-use token after a `#` (`/reset#TOKEN`) on purpose: browsers never send that part to a server, so it cannot end up in access logs. Addresses from before December 2026 (`/#login`, `/#reset=TOKEN`) still work.
 
+## Quick entry on phones
+
+`/app/quick` records a quotation, invoice, payment, stock change or expense with one short form. It can be installed from the browser on Android and iPhone (`public/manifest.webmanifest`) and opens without a connection (`src/sw.js`, written to `/sw.js` by the build).
+
+An entry is stored on the phone first (`src/quick/store.js`). `src/quick/sync.js` then loads the newest workspace, applies what is waiting through the same actions as the full screens, and saves. If somebody saved in between, it starts again from their version. Each entry has an id and counts once. A computer that has the workspace open takes phone entries in by itself (`src/lib/persist.js`); any other change by a colleague still asks for a reload.
+
+Anything that records for the user later, such as an assistant, can create the same entries (`src/quick/entries.js`).
+
 ## Tests
 
 ```bash
-npm run test:rules         # stock, cost and profit rules only; takes seconds, no Docker
+npm run test:rules         # stock, cost, profit and quick-entry rules only; takes seconds, no Docker
 npm test                   # everything; needs Docker, and once: npx playwright install chromium
 npx playwright test pages  # only tests/pages.spec.js, once the test copy is running
 npm run test:stop          # removes the test copy
@@ -136,6 +145,8 @@ src/
   settings/MySettings.jsx each person's own settings
   legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
+  quick/                  quick entry for phones
+  lib/workspace.js        opens a tenant's workspace in memory
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/config.js           runtime settings (company, currency, tax)

@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
 import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
-import { invoicePost } from "../lib/invoiceDoc.js";
+import { esc, invoicePost, openPrintable } from "../lib/invoiceDoc.js";
 import { balances } from "../data/settleRules.js";
+import { AccountSel } from "./AccountSel.jsx";
 import { CONFIG, fmt, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
@@ -166,10 +167,10 @@ export const Sel = ({label,children,style:st,...p}) => (
     <select style={{border:`1.5px solid ${G.border}`,borderRadius:8,padding:"8px 11px",fontSize:13,color:G.ink,background:G.bg,outline:"none",width:"100%",boxSizing:"border-box"}} {...p}>{children}</select>
   </div>
 );
-export const Btn = ({children,v="primary",onClick,sm,disabled,full}) => {
+export const Btn = ({children,v="primary",onClick,sm,disabled,full,title}) => {
   const vs={primary:{bg:G.dark,c:G.white,br:"none"},secondary:{bg:G.pale,c:G.dark,br:`1.5px solid ${G.mid}`},danger:{bg:G.pink,c:G.red,br:`1.5px solid ${G.red}`},success:{bg:G.mid,c:G.white,br:"none"},ghost:{bg:"transparent",c:G.muted,br:`1.5px solid ${G.border}`},amber:{bg:"#FFF8E1",c:G.amber,br:`1.5px solid ${G.amber}`}};
   const s=vs[v]||vs.primary;
-  return <button onClick={onClick} disabled={disabled} style={{background:s.bg,color:s.c,border:s.br,borderRadius:8,padding:sm?"5px 11px":"9px 18px",fontSize:sm?11:13,fontWeight:700,cursor:disabled?"not-allowed":"pointer",display:"inline-flex",alignItems:"center",gap:5,whiteSpace:"nowrap",opacity:disabled?0.6:1,width:full?"100%":"auto",justifyContent:full?"center":"flex-start"}}>{children}</button>;
+  return <button title={title} aria-label={title} onClick={onClick} disabled={disabled} style={{background:s.bg,color:s.c,border:s.br,borderRadius:8,padding:sm?"5px 11px":"9px 18px",fontSize:sm?11:13,fontWeight:700,cursor:disabled?"not-allowed":"pointer",display:"inline-flex",alignItems:"center",gap:5,whiteSpace:"nowrap",opacity:disabled?0.6:1,width:full?"100%":"auto",justifyContent:full?"center":"flex-start"}}>{children}</button>;
 };
 export const Kpi = ({label,value,sub,color,trend,icon:Ico}) => (
   <div className="td-card" style={{background:G.card,borderRadius:12,padding:"14px 16px",boxShadow:"0 2px 12px rgba(15,23,42,0.07)",borderLeft:`3px solid ${color||G.mid}`,display:"flex",flexDirection:"column",gap:5}}>
@@ -385,7 +386,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if (showSync) setSyncing(true); else setLoading(true);
     try {
       // All financial data loads from Supabase — fast, no GAS dependency
-      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts, stockSummary] = await Promise.all([
+      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts, stockSummary, returns] = await Promise.all([
         sbPost("customers"),
         sbPost("vendors"),
         sbPost("invoices"),
@@ -394,6 +395,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         sbPost("expenses"),
         sbPost("products"),
         sbPost("stock_summary"),
+        sbPost("returns"),
       ]);
       const vMap = Object.fromEntries((sbVendors || []).map(v => [v.id, v]));
       const normalizedPayments = (sbPayments || []).map(p => ({ ...p, partyId: p.party_id || p.partyId, refId: p.ref_id || p.refId }));
@@ -412,6 +414,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         purchases: (sbPurchases || []).map(p => ({ ...p, vendorId: p.vendor_id || p.vendorId, vendor: vMap[p.vendor_id]?.name || p.vendor || p.vendor_id || '' })),
         payments: normalizedPayments,
         expenses: sbExpenses || [],
+        returns: returns || [],
       }));
       setLastSync(new Date());
       if (showSync) notify("✅ Synced");
@@ -432,6 +435,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const payments   = data?.payments   || [];
   const expenses   = data?.expenses   || [];
   const inventory  = data?.inventory  || [];
+  const goodsBack  = data?.returns    || [];
 
   const custMap = useMemo(()=>Object.fromEntries(customers.map(c=>[c.id,c])),[customers]);
   const vendMap = useMemo(()=>Object.fromEntries(vendors.map(v=>[v.id,v])),[vendors]);
@@ -443,16 +447,18 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const totalPurchases  = useMemo(()=>purchases.reduce((s,p)=>s+(Number(p.total)||0),0),[purchases]);
   const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+(Number(e.amount)||0),0),[expenses]);
   // Only what was sold counts as cost. Goods still in stock are an asset until then (src/data/stockRules.js).
-  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses}),[invoices,purchases,expenses]);
+  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses,payments,returns:data?.returns}),[invoices,purchases,expenses,payments,data?.returns]);
   const { costOfSales, gross: grossProfit, net: netProfit } = profit;
-  const gpMargin        = totalRevenue ? ((grossProfit/totalRevenue)*100).toFixed(1) : 0;
-  const npMargin        = totalRevenue ? ((netProfit/totalRevenue)*100).toFixed(1)   : 0;
+  // Sales after returns. "Total invoiced" (totalRevenue) stays what the invoices say.
+  const netSales        = profit.revenue;
+  const gpMargin        = netSales ? ((grossProfit/netSales)*100).toFixed(1) : 0;
+  const npMargin        = netSales ? ((netProfit/netSales)*100).toFixed(1)   : 0;
   const unpaidInv       = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial"),[invoices]);
   const lowStock        = useMemo(()=>inventory.filter(p=>p.stock<=p.minStock&&p.stock>=0),[inventory]);
 
   // AR/AP ledgers computed client-side from Supabase data
-  const ar = useMemo(()=>balances({parties:customers,documents:invoices,payments,type:"Received",docParty:"custId"})
-    .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[customers,invoices,payments]);
+  const ar = useMemo(()=>balances({parties:customers,documents:invoices,payments,returns:data?.returns,type:"Received",docParty:"custId"})
+    .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[customers,invoices,payments,data?.returns]);
   const ap = useMemo(()=>balances({parties:vendors,documents:purchases,payments,type:"Made",docParty:"vendorId"})
     .map(r=>({vendorId:r.party.id,vendorName:r.party.name,totalOrdered:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[vendors,purchases,payments]);
   // What customers owe in all, opening balances included; and what is open on the invoices alone.
@@ -559,7 +565,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         total: invTotal,
         status: formData.status || "Unpaid",
         pay_terms: formData.payTerms,
-        created_by: user.email,
+        created_by: user.email, created_by_name: user.displayName,
         notes: formData.notes,
         items: enrichedItems,
       }
@@ -637,7 +643,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   const saveExpense = async (d) => {
     try {
-      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: Number(d.amount) || 0, notes: d.notes } });
+      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: Number(d.amount) || 0, notes: d.notes, account_id: d.account_id } });
       notify("✅ Expense saved");
       closeModal();
       await loadData(true);
@@ -655,7 +661,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   const savePayment = async (d) => {
     try {
-      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, method: d.method, notes: d.notes } });
+      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, method: d.method, notes: d.notes, account_id: d.account_id } });
       notify("✅ Payment recorded");
       closeModal();
       await loadData(true);
@@ -667,7 +673,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       const poId = d.id || `PO-${Date.now()}`;
       const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, total: (Number(it.qty) || 0) * (Number(it.rate) || 0), notes: it.notes || "" }));
       await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), items } });
-      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}` } });
+      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}`, account_id: d.account_id } });
       notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
       await loadData(true);
@@ -782,7 +788,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     { label: "Expenses", color: G.amber, values: trendMonths.map(k => expenses.filter(e => String(e.date).slice(0, 7) === k).reduce((s, e) => s + Number(e.amount || 0), 0)) },
   ];
   // Shared context handed to TradeDesk extension pages
-  const ctx = { company: CONFIG.company, allScreens: NAV_FLAT, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
+  const ctx = { company: CONFIG.company, allScreens: NAV_FLAT, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, returns: goodsBack, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
     totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, profit, stock: data?.stock, unpaidInv, lowStock,
     notify, setTab, setModal, closeModal, exportCsv, loadData, loadSupabase, pushUndo, dataVersion, bump:()=>setDataVersion(v=>v+1), resetDemo, isMobile, search, setSearch, markPaid, savePayment, saveExpense, savePurchase, addCustomer, pdfCache, cachePdf };
 
@@ -845,7 +851,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         {showFin&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>P&L Snapshot</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
-            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
+            {[{l:"Revenue",v:netSales,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},...(profit.exchange?[{l:"Exchange difference",v:-profit.exchange,c:profit.exchange>0?G.red:G.mid}]:[]),{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
               <div key={i} style={{display:"flex",justifyContent:"space-between",paddingTop:r.border?"7px":0,borderTop:r.border?`2px solid ${G.pale}`:"none"}}>
                 <span style={{fontSize:r.big?13:11,fontWeight:r.bold?700:400,color:G.ink}}>{r.l}</span>
                 <span style={{fontSize:r.big?14:11,fontWeight:r.bold?800:500,color:r.c}}>{r.v<0?`(${fmt(-r.v)})`:fmt(r.v)}</span>
@@ -1190,7 +1196,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
       {profit.uncosted.length>0&&<div style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:600,color:G.ink}}>⚠️ Profit is shown too high: {profit.uncosted.length===1?"a product was":`${profit.uncosted.length} products were`} sold with no cost recorded ({profit.uncosted.slice(0,3).join(", ")}{profit.uncosted.length>3?" and more":""}). Record the purchase, or enter the cost under Products.</div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
-        {[{l:"Revenue",v:fmt(totalRevenue),c:G.mid},{l:"COGS",v:fmt(costOfSales),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
+        {[{l:"Revenue",v:fmt(netSales),c:G.mid},{l:"COGS",v:fmt(costOfSales),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:10,padding:"12px 15px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:18,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1201,7 +1207,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},...(profit.returned?[{l:"Customer returns",v:-profit.returned,indent:true}]:[]),{l:"Total Revenue",v:netSales,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;
@@ -1215,7 +1221,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.mid,padding:"10px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:12}}>Revenue vs Cost</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:10}}>
-            {[{l:"Revenue",v:totalRevenue,max:totalRevenue,c:G.mid},{l:"COGS",v:costOfSales,max:totalRevenue,c:G.purple},{l:"Gross Profit",v:grossProfit,max:totalRevenue,c:G.light},{l:"Expenses",v:totalExpenses,max:totalRevenue,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:totalRevenue,c:netProfit>=0?G.mid:G.red}].map(row=>(
+            {[{l:"Revenue",v:netSales,max:netSales,c:G.mid},{l:"COGS",v:costOfSales,max:netSales,c:G.purple},{l:"Gross Profit",v:grossProfit,max:netSales,c:G.light},{l:"Expenses",v:totalExpenses,max:netSales,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:netSales,c:netProfit>=0?G.mid:G.red}].map(row=>(
               <div key={row.l}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}><span style={{fontSize:10,fontWeight:600,color:G.ink}}>{row.l}</span><span style={{fontSize:10,fontWeight:700,color:row.c}}>{fmt(row.v)}</span></div>
                 <div style={{height:7,background:G.pale,borderRadius:4}}><div style={{height:"100%",width:`${Math.min(100,Math.max(0,(row.v/row.max)*100)).toFixed(1)}%`,background:row.c,borderRadius:4}}/></div>
@@ -1275,7 +1281,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}</span>,
               r.balance>0
                 ?<Btn sm v="success" onClick={()=>setModal({t:"recordPayment",d:{custId:r.custId}})}>Collect</Btn>
-                :<Badge text="Settled"/>,
+                :<Badge text={r.balance<-0.5?"In credit":"Settled"}/>,
             ])}
           />
         </div>
@@ -1293,7 +1299,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}</span>,
               r.balance>0
                 ?<Btn sm v="danger" onClick={()=>setModal({t:"vendorPayment",d:{vendorId:r.vendorId}})}>Pay</Btn>
-                :<Badge text="Settled"/>,
+                :<Badge text={r.balance<-0.5?"Paid ahead":"Settled"}/>,
             ])}
           />
         </div>
@@ -1494,7 +1500,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       return(
         <Modal title={`Invoice — ${inv.id}`} onClose={closeModal} wide>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:14}}>
-            {[{l:"Invoice #",v:inv.id},{l:"Customer",v:inv.custName},{l:"Date",v:inv.date},{l:"Status",v:inv.status},{l:"Total",v:fmt(inv.total)},{l:"Still Due",v:fmt(inv.due)},{l:"Terms",v:inv.payTerms||"COD"},{l:"Age",v:(inv.status==="Paid"||inv.status==="VOIDED"||ageDaysOf(inv)==null)?"—":`${ageDaysOf(inv)} days`},{l:"Created By",v:(inv.createdBy||"").split("@")[0]}].map(r=>(
+            {[{l:"Invoice #",v:inv.id},{l:"Customer",v:inv.custName},{l:"Date",v:inv.date},{l:"Status",v:inv.status},{l:"Total",v:fmt(inv.total)},{l:"Still Due",v:fmt(inv.due)},...(inv.returned?[{l:"Returned",v:fmt(inv.returned)}]:[]),{l:"Terms",v:inv.payTerms||"COD"},{l:"Age",v:(inv.status==="Paid"||inv.status==="VOIDED"||ageDaysOf(inv)==null)?"—":`${ageDaysOf(inv)} days`},{l:"Created By",v:inv.created_by_name||(inv.createdBy||"").split("@")[0]}].map(r=>(
               <div key={r.l} style={{background:G.pale,borderRadius:7,padding:"8px 11px"}}>
                 <div style={{fontSize:8,fontWeight:700,color:G.muted,textTransform:"uppercase",marginBottom:2}}>{r.l}</div>
                 <div style={{fontSize:12,fontWeight:600,color:G.ink}}>{r.v}</div>
@@ -1611,6 +1617,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
                 {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
               </Sel>
+              <AccountSel label="Received into" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Reference or memo"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
@@ -1652,6 +1659,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
                 {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
               </Sel>
+              <AccountSel label="Paid from" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Reference or memo"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
@@ -1668,7 +1676,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="addExpense"){
       const ExpForm=stable("ExpForm",()=>()=>{
         const old=modal.d;
-        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
+        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||"",account_id:old.account_id||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -1678,6 +1686,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               </Sel>
             </div>
             <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
+            <AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="What is this for?"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
@@ -1765,6 +1774,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               </Sel>
               <Inp label="PO Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
               {!editing&&showFin&&<Inp label="Amount Paid Now" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
+              {!editing&&showFin&&+f.paid>0&&<AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>}
               <Inp label="Notes / Vendor Invoice Ref" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Invoice #"/>
             </div>
             <div style={{fontWeight:700,color:G.dark,fontSize:10,textTransform:"uppercase",letterSpacing:"0.07em"}}>What you bought (quantity, cost of one)</div>
@@ -1875,7 +1885,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
-              <Btn v="danger" onClick={()=>deleteEntry("delete_customer",c.id,c.name,[...invoices.filter(i=>i.custId===c.id),...payments.filter(p=>p.partyId===c.id)])}>Delete</Btn>
+              <Btn v="danger" onClick={()=>deleteEntry("delete_customer",c.id,c.name,[...invoices.filter(i=>i.custId===c.id),...payments.filter(p=>p.partyId===c.id),...goodsBack.filter(r=>r.cust_id===c.id)])}>Delete</Btn>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
               <Btn onClick={()=>{if(!f.name){notify("Enter a name","err");return;}updateCustomer({...f,id:c.id});}}>💾 Update</Btn>
             </div>
@@ -2761,8 +2771,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     const [q, setQ] = useState("");
 
     // New return form state
-    const [form, setForm] = useState({ store_id: "", gas_invoice_id: "", reason: "" });
-    const [formItems, setFormItems] = useState([{ product_id: "", product_name: "", qty: 1, trade_price: 0 }]);
+    const blankItem = { product_id: "", qty: 1, trade_price: 0 };
+    const [form, setForm] = useState({ cust_id: "", gas_invoice_id: "", date: todayStr(), reason: "", restocked: true });
+    const [formItems, setFormItems] = useState([blankItem]);
     const [submitting, setSubmitting] = useState(false);
 
     const load = useCallback(async () => {
@@ -2790,19 +2801,36 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
     async function submitReturn(e) {
       e.preventDefault();
-      if (!form.store_id) return notify("Select a store","err");
-      const validItems = formItems.filter(it => it.product_id && it.qty > 0);
-      if (!validItems.length) return notify("Add at least one return item","err");
+      if (!form.cust_id) return notify(`Select a ${CW.toLowerCase()}`,"err");
+      const items = formItems.filter(it => it.product_id);
+      if (!items.length) return notify("Add at least one return item","err");
       setSubmitting(true);
       try {
-        await sbPost("admin_create_return", { ...form, items: validItems });
-        notify("✅ Return logged");
+        const r = await sbPost("admin_create_return", { ...form, items });
+        notify(`✅ Return saved, ${fmt(r.total)} taken off what they owe`);
         setShowNew(false);
-        setForm({ store_id: "", gas_invoice_id: "", reason: "" });
-        setFormItems([{ product_id: "", product_name: "", qty: 1, trade_price: 0 }]);
-        await load();
+        await loadData(true); await load();
       } catch(e) { notify("❌ "+e.message,"err"); }
       finally { setSubmitting(false); }
+    }
+    function openNew() {
+      setForm({ cust_id: "", gas_invoice_id: "", date: todayStr(), reason: "", restocked: true }); setFormItems([blankItem]); setShowNew(true);
+    }
+    // Choosing the invoice fills in what was on it, at the price it was sold for.
+    async function pickInvoice(id) {
+      setForm(f => ({ ...f, gas_invoice_id: id }));
+      if (!id) return;
+      const lines = (await sbPost("invoice_items", { invoice_id: id })).filter(l => l.product_id);
+      if (lines.length) setFormItems(lines.map(l => ({ product_id: l.product_id, qty: Number(l.qty), trade_price: Number(l.qty) ? Number(l.total ?? l.qty*l.rate)/Number(l.qty) : 0 })));
+    }
+    async function removeReturn(r) {
+      if (!confirm(`Delete return #${r.return_no}, ${fmt(r.total)}? This cannot be undone.`)) return;
+      try { await sbPost("delete_return", { id: r.id }); notify(`✅ Return #${r.return_no} deleted`); await loadData(true); await load(); }
+      catch(e) { notify("❌ "+e.message,"err"); }
+    }
+    function printCredit(r) {
+      const rows = (expandedItems[r.id]||[]).map(it => `<tr><td>${esc(it.product_name)}</td><td class="r">${it.qty}</td><td class="r">${fmt(it.trade_price)}</td><td class="r">${fmt(it.qty*it.trade_price)}</td></tr>`).join("");
+      openPrintable(`Credit Note ${r.gas_credit_id||`RET-${r.return_no}`}`, `<p>${esc(CW)}: <b>${esc(r.cust_name)}</b> · Date: ${esc(r.date||(r.created_at||"").slice(0,10))}${r.gas_invoice_id?` · Invoice: ${esc(r.gas_invoice_id)}`:""}${r.reason?` · Reason: ${esc(r.reason)}`:""}</p><table><tr><th>Product</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr>${rows}<tr><td colspan="3"><b>Total credit</b></td><td class="r"><b>${fmt(r.total)}</b></td></tr></table>`);
     }
 
     function updateItem(idx, key, val) {
@@ -2810,35 +2838,29 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     }
 
     function pickProduct(idx, pid) {
-      const p = sbData.products.find(x => x.id === pid);
+      const p = products.find(x => x.id === pid);
       if (!p) return;
-      setFormItems(prev => prev.map((it,i) => i===idx ? { ...it, product_id: p.id, product_name: p.name, trade_price: Number(p.trade_price||0) } : it));
+      setFormItems(prev => prev.map((it,i) => i===idx ? { ...it, product_id: p.id, trade_price: p.tradePrice } : it));
     }
 
     const filtered = (returns||[]).filter(r => {
       if (!q) return true;
       const s = q.toLowerCase();
-      return (r.stores?.name||"").toLowerCase().includes(s)||(r.profiles?.full_name||"").toLowerCase().includes(s)||(r.reason||"").toLowerCase().includes(s)||(String(r.return_no||"")).includes(s);
+      return (r.cust_name||"").toLowerCase().includes(s)||(r.profiles?.full_name||"").toLowerCase().includes(s)||(r.reason||"").toLowerCase().includes(s)||(String(r.return_no||"")).includes(s);
     });
 
-    // GAS invoices for the selected customer/store (match by store name or show all)
-    const storeInvoices = useMemo(() => {
-      if (!form.store_id) return invoices;
-      const storeName = normTxt(sbData.stores.find(s => s.id === form.store_id)?.name || "");
-      if (!storeName) return invoices;
-      return invoices.filter(inv => normTxt(inv.custName || "").includes(storeName) || storeName.includes(normTxt(inv.custName || "")));
-    }, [form.store_id, invoices, sbData.stores]);
+    const custInvoices = invoices.filter(inv => inv.custId === form.cust_id && inv.status !== "VOIDED");
 
     return (
       <div style={{display:"flex",flexDirection:"column",gap:16}}>
         {/* Header */}
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
           <div style={{display:"flex",gap:8,flex:1,minWidth:0}}>
-            <Inp style={{flex:1,minWidth:120}} label="" placeholder="Search store, rider, reason…" value={q} onChange={e=>setQ(e.target.value)}/>
+            <Inp style={{flex:1,minWidth:120}} label="" placeholder={`Search ${CW.toLowerCase()}, reason, number…`} value={q} onChange={e=>setQ(e.target.value)}/>
           </div>
           <div style={{display:"flex",gap:8}}>
             <Btn sm v="secondary" onClick={load}>{loading?"⏳ Loading…":"↻ Refresh"}</Btn>
-            <Btn sm onClick={()=>setShowNew(true)}>+ New Return</Btn>
+            <Btn sm onClick={openNew}>+ New Return</Btn>
           </div>
         </div>
 
@@ -2847,7 +2869,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
             <Kpi label="Total Returns" value={returns.length} color={G.red} icon={Undo2}/>
             <Kpi label="Total Value Returned" value={fmt(returns.reduce((s,r)=>s+Number(r.total||0),0))} color={G.amber}/>
-            <Kpi label="Stores with Returns" value={new Set(returns.map(r=>r.store_id)).size} color={G.blue}/>
+            <Kpi label={`${CW}s with Returns`} value={new Set(returns.map(r=>r.cust_id||r.store_id)).size} color={G.blue}/>
           </div>
         )}
 
@@ -2864,10 +2886,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <div style={{flex:1,minWidth:0}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                   <span style={{fontWeight:700,fontSize:12,color:G.ink}}>#{r.return_no||"—"}</span>
-                  <span style={{fontWeight:600,fontSize:12,color:G.dark}}>{r.stores?.name||"Unknown store"}</span>
+                  <span style={{fontWeight:600,fontSize:12,color:G.dark}}>{r.cust_name||"Unknown"}</span>
                   {r.profiles?.full_name&&<span style={{fontSize:11,color:G.muted}}>· {r.profiles.full_name}</span>}
                 </div>
-                <div style={{fontSize:10,color:G.muted,marginTop:2}}>{(r.created_at||"").slice(0,10)} {r.reason?`· ${r.reason}`:""}</div>
+                <div style={{fontSize:10,color:G.muted,marginTop:2}}>{r.date||(r.created_at||"").slice(0,10)} {r.reason?`· ${r.reason}`:""}{r.counted?(r.restocked?" · back in stock":" · not back in stock"):""}</div>
               </div>
               <div style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
                 <span style={{fontWeight:800,fontSize:14,color:G.red}}>{fmt(r.total)}</span>
@@ -2901,6 +2923,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                   />
                 </div>
 
+                {r.counted&&<div style={{display:"flex",gap:8,justifyContent:"flex-end",marginBottom:10}}><Btn sm v="secondary" disabled={!expandedItems[r.id]} onClick={()=>printCredit(r)}>🖨 Credit note</Btn><Btn sm v="danger" onClick={()=>removeReturn(r)}>Delete</Btn></div>}
                 {/* Items */}
                 {!expandedItems[r.id]&&<div style={{fontSize:11,color:G.muted,padding:"4px 0"}}>⏳ Loading items…</div>}
                 {expandedItems[r.id]&&(
@@ -2925,14 +2948,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <Modal title="Log New Return" onClose={()=>setShowNew(false)} wide>
             <form onSubmit={submitReturn} style={{display:"flex",flexDirection:"column",gap:14}}>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-                <Sel label="Store *" value={form.store_id} onChange={e=>setForm(f=>({...f,store_id:e.target.value,gas_invoice_id:""}))}>
-                  <option value="">Select store…</option>
-                  {sbData.stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+                <Sel label={`${CW} *`} value={form.cust_id} onChange={e=>setForm(f=>({...f,cust_id:e.target.value,gas_invoice_id:""}))}>
+                  <option value="">— Select —</option>
+                  {customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
                 </Sel>
-                <Sel label="Linked Invoice (optional)" value={form.gas_invoice_id} onChange={e=>setForm(f=>({...f,gas_invoice_id:e.target.value}))}>
+                <Sel label="From Invoice (optional)" value={form.gas_invoice_id} onChange={e=>pickInvoice(e.target.value)}>
                   <option value="">No specific invoice</option>
-                  {storeInvoices.map(inv=><option key={inv.id} value={inv.id}>{inv.id} — {inv.custName} — {fmt(inv.total)} ({inv.date})</option>)}
+                  {custInvoices.map(inv=><option key={inv.id} value={inv.id}>{inv.id} — {fmt(inv.total)} ({inv.date})</option>)}
                 </Sel>
+                <Inp label="Date" type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))}/>
+                <Sel label="Can the goods be sold again?" value={form.restocked?"yes":"no"} onChange={e=>setForm(f=>({...f,restocked:e.target.value==="yes"}))}><option value="yes">Yes, put them back in stock</option><option value="no">No, damaged or expired</option></Sel>
               </div>
               <Inp label="Reason" value={form.reason} onChange={e=>setForm(f=>({...f,reason:e.target.value}))} placeholder="e.g. Damaged goods, expired stock…"/>
 
@@ -2943,14 +2968,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                   <div key={idx} style={{display:"grid",gridTemplateColumns:"2fr 80px 100px 32px",gap:8,marginBottom:8,alignItems:"end"}}>
                     <Sel label={idx===0?"Product":""} value={it.product_id} onChange={e=>pickProduct(idx,e.target.value)}>
                       <option value="">Select product…</option>
-                      {sbData.products.filter(p=>p.active!==false).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                      {products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
                     </Sel>
-                    <Inp label={idx===0?"Qty":""} type="number" min={1} value={it.qty} onChange={e=>updateItem(idx,"qty",Math.max(1,+e.target.value))}/>
-                    <Inp label={idx===0?"Trade Price":""} type="number" min={0} value={it.trade_price} onChange={e=>updateItem(idx,"trade_price",+e.target.value)}/>
+                    <Inp label={idx===0?"Qty":""} type="number" min={0} step="any" value={it.qty} onChange={e=>updateItem(idx,"qty",e.target.value)}/>
+                    <Inp label={idx===0?"Price":""} type="number" min={0} step="any" value={it.trade_price} onChange={e=>updateItem(idx,"trade_price",e.target.value)}/>
                     <button type="button" onClick={()=>setFormItems(prev=>prev.filter((_,i)=>i!==idx))} style={{background:G.pink,border:"none",borderRadius:7,padding:"6px 10px",color:G.red,cursor:"pointer",fontWeight:700,alignSelf:"flex-end"}}>✕</button>
                   </div>
                 ))}
-                <Btn type="button" sm v="secondary" onClick={()=>setFormItems(prev=>[...prev,{product_id:"",product_name:"",qty:1,trade_price:0}])}>+ Add Item</Btn>
+                <Btn type="button" sm v="secondary" onClick={()=>setFormItems(prev=>[...prev,blankItem])}>+ Add Item</Btn>
               </div>
 
               <div style={{display:"flex",justifyContent:"flex-end",gap:8,paddingTop:4}}>

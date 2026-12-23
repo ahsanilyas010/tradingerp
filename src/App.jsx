@@ -48,7 +48,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
   const [merged, setMerged] = useState(0);         // counts how often entries from a phone were taken in
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null);
-  const t = ws.tenant, prefs = readPrefs(ws.settings, t.edition);
+  const t = ws.tenant, prefs = useMemo(() => readPrefs(ws.settings, t.edition), [ws.settings, t.edition]);
   setRuntime({ backend, ws, onProfileSaved });            // before the screens below read it
   useMemo(() => applyTheme(prefs.theme), [prefs.theme]);  // the palette is read while rendering, so it is set first
   useEffect(() => {
@@ -73,7 +73,11 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
     return () => { dead = true; persist.current?.stop(); persist.current = null; };
   }, [backend, t.id]); // eslint-disable-line
   useEffect(() => { if (screen === "quick" && save.s === "saved") onSaved(); }, [save, screen]); // eslint-disable-line
-  const out = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
+  const out = useRef(null);
+  out.current = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
+  // The screens are not drawn again when only the "saving" note changes: that would empty a form someone is filling in.
+  const { email, name } = ws.user;
+  const app = useMemo(() => state.vertical && <CrmApp key={t.id} user={{ email, displayName: name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged} onLogout={() => out.current()} />, [t.id, email, name, state.vertical, screen, prefs, merged]);
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
@@ -90,20 +94,21 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
         <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
-    <CrmApp key={t.id} user={{ email: ws.user.email, displayName: ws.user.name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged} onLogout={out} />
+    {app}
     <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
 
-// Shown until the person opens the link we emailed. It never blocks their work.
+// Shown until the person opens the link we emailed. It never blocks their work, and "Later" hides it until the tab is closed.
 function VerifyReminder({ backend, email }) {
-  const [s, setS] = useState(""); const [hide, setHide] = useState(false);
+  const [s, setS] = useState(""); const [hide, setHide] = useState(() => { try { return sessionStorage.getItem("td-verify-later") === email; } catch { return false; } });
   if (hide) return null;
+  const later = () => { setHide(true); try { sessionStorage.setItem("td-verify-later", email); } catch { /* private window: ask again on the next page load */ } };
   const send = async () => { setS("Sending…"); try { await backend.sendVerifyEmail(); setS("Sent. Check your inbox and spam folder."); } catch (e) { setS(e.message); } };
   const b = { background: "none", border: "none", padding: 0, color: "#4F46E5", fontWeight: 800, fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
   return <div role="status" style={{ position: "fixed", right: 14, bottom: 46, zIndex: 900, maxWidth: 330, background: "#fff", border: "1.5px solid #C7D2FE", borderRadius: 12, padding: "10px 13px", fontSize: 12, lineHeight: 1.5, color: "#0F172A", boxShadow: "0 6px 24px rgba(15,23,42,0.18)", fontFamily: "'DM Sans',system-ui,sans-serif" }}>
     <b>Please confirm your email.</b> Use the link we email to {email}.
-    <div style={{ display: "flex", gap: 14, marginTop: 5, alignItems: "baseline", flexWrap: "wrap" }}>{s ? <span style={{ color: "#475569" }}>{s}</span> : <button type="button" style={b} onClick={send}>Send the link</button>}<button type="button" style={{ ...b, color: "#64748B" }} onClick={() => setHide(true)}>Later</button></div>
+    <div style={{ display: "flex", gap: 14, marginTop: 5, alignItems: "baseline", flexWrap: "wrap" }}>{s ? <span style={{ color: "#475569" }}>{s}</span> : <button type="button" style={b} onClick={send}>Send the link</button>}<button type="button" style={{ ...b, color: "#64748B" }} onClick={later}>Later</button></div>
   </div>;
 }
 

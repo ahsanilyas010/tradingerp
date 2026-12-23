@@ -1,6 +1,6 @@
 -- TradeDesk ERP: limits for emailing invites. Run after 003_roles.sql.
 --
--- The email itself is sent by the send-invite edge function (supabase/functions/send-invite), which holds
+-- The email itself is sent by the tradedesk-invite edge function (supabase/functions/tradedesk-invite), which holds
 -- the email-provider key. Before it sends, it "claims" a slot here, so a runaway or malicious admin cannot
 -- use the app to spam people: at most 1 email per address per minute, 3 per address per day, 20 per
 -- workspace per hour. If sending fails the slot is released.

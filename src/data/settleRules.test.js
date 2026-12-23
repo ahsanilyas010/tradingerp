@@ -79,7 +79,7 @@ test("the balance sheet balances with opening balances and part payments", async
   await sbPost("upsert_vendor", { vendor: { id: "V1", name: "Supplier", open_bal: 200 } });
   await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 700);
   const j = buildJournal({ invoices: await sbPost("invoices"), purchases: await sbPost("purchases"), payments: await sbPost("payments"), expenses: [], customers: (await sbPost("customers")).map(c => ({ ...c, openBal: c.open_bal })), vendors: (await sbPost("vendors")).map(v => ({ ...v, openBal: v.open_bal })) });
-  const bs = balanceSheet({ tb: trialBalance(j), stock: await sbPost("stock_summary"), opening: 0 });
+  const bs = balanceSheet({ tb: trialBalance(j), stock: await sbPost("stock_summary") });
   assert.deepEqual([bs.ar, bs.ap, bs.cash], [800, 200, 700]);
   assert.equal(bs.assets, bs.liabilitiesAndEquity);
 });
