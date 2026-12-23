@@ -120,6 +120,10 @@ test("given a buyer abroad, the phone bills them and takes their payment in doll
   await context.setOffline(true);
   await page.getByRole("button", { name: /^Payment/ }).click(); await page.getByLabel("Buyer").fill("Dubai"); await page.locator(".qk-list button").first().click();
   await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("USD"); await expect(page.getByLabel("Exchange rate")).toHaveValue("280.00");
+  // The wrong buyer by mistake: neither their currency nor the amount stays for the next one.
+  await page.getByLabel("Amount (USD)").fill("5000"); await page.getByRole("button", { name: /^Buyer: Dubai/ }).click(); await page.getByLabel("Buyer").fill("Local Shop"); await page.locator(".qk-new").click();
+  await expect(page.getByLabel("Amount (PKR)")).toHaveValue(""); await page.getByRole("button", { name: /^Buyer: Local/ }).click(); await page.getByLabel("Buyer").fill("Dubai"); await page.locator(".qk-list button").first().click();
+  await expect(page.getByLabel("Exchange rate")).toHaveValue("280.00");
   await page.getByLabel("Exchange rate").fill("28"); await expect(page.getByText("Very different from the last rate")).toBeVisible();
   await page.getByLabel("Exchange rate").fill("285"); await page.getByLabel("Amount (USD)").fill("1050"); await shot("phone-payment");
   await page.getByRole("button", { name: "Save payment" }).click(); await expect(status(page)).toHaveText("1 waiting to send");

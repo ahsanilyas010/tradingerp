@@ -4,7 +4,6 @@ import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from "reac
 import { FileSignature, FileText, HandCoins, Package, Receipt, ChevronLeft, Plus, X, Check, Clock, TriangleAlert, Share2, LayoutDashboard, LogOut, Download, WifiOff } from "lucide-react";
 import { CONFIG, fmtCur, setConfig } from "../lib/config.js";
 import { rateNumber, rateText, rateUnit } from "../lib/currency.js";
-import { suggestPrice } from "../lib/exportCalc.js";
 import { applyTheme } from "../lib/theme.js";
 import { readPrefs } from "../lib/prefs.js";
 import { canDo, isReadOnly } from "../lib/access.js";
@@ -12,7 +11,7 @@ import { getVertical } from "../verticals/index.js";
 import { AllCurrencies } from "../verticals/shared.jsx";
 import { linkTo } from "../lib/router.js";
 import { G } from "../apt/AptCrm.jsx";
-import { KINDS, abroad, amountOf, blankEntry, bookedAmount, currencyOf, problemWith, shareText, totalsOf, withSeenTaxes } from "./entries.js";
+import { FOREIGN, KINDS, abroad, amountOf, blankEntry, bookedAmount, currencyOf, freshRate, inCurrency, listPrice, problemWith, shareText, totalsOf, withSeenTaxes } from "./entries.js";
 import { addEntry, removeEntry, startSync } from "./sync.js";
 import { readBook, readDraft, readOutbox, writeDraft } from "./store.js";
 import { install, installWay, onInstallChange } from "./install.js";
@@ -44,9 +43,8 @@ export default function QuickApp({ backend, ws, onSignOut }) {
   // The phone's Back button closes the form instead of leaving the app.
   useEffect(() => { const back = () => setOpen(null); window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back); }, []);
   const openForm = (kind, data, replaces, was) => {
-    // The rate was for the currency the books had then.
-    if (data?.currency && was && was !== book?.currency) data = { ...data, fx_rate: book?.rates?.[data.currency] || "" };
-    window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, currency: book?.currency, data: data || readDraft(ws, kind) || blankEntry(kind) });
+    const draft = data || readDraft(ws, kind) || blankEntry(kind);
+    window.history.pushState({ quick: kind }, ""); setNote(""); window.scrollTo(0, 0); setOpen({ kind, replaces, currency: book?.currency, data: book ? freshRate(draft, book, was || draft.base) : draft });
   };
   const closeForm = () => window.history.back();
 
@@ -111,35 +109,29 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
   const set = patch => { setErr(""); setD(p => ({ ...p, ...patch })); };
   // Kept on the phone while typing, so a call or a closed app does not lose it.
   const touched = useRef(false);
-  useEffect(() => { if (touched.current && !replaces) writeDraft(ws, kind, d); touched.current = true; }, [d]); // eslint-disable-line
+  useEffect(() => { if (touched.current && !replaces) writeDraft(ws, kind, { ...d, base: currency }); touched.current = true; }, [d]); // eslint-disable-line
   const Icon = ICONS[kind], lines = kind === "quote" || kind === "invoice", full = lines ? withSeenTaxes(d, book) : d, w = word.toLowerCase();
   const submit = ev => { ev.preventDefault(); const p = problemWith(kind, d) || onSave(full); if (p) setErr(p); };
   // Money paid to suppliers abroad is settled in their currency on the vendor screens, not here.
   const canPay = kind === "payment" && canDo(ws.role, "finance") && ws.tenant.edition !== "exporter";
   const product = book.products.find(p => p.id === d.product_id);
-  const base = currency || CONFIG.currency, fx = abroad(d, base), shown = fx.currency || base, sold = lines || (kind === "payment" && d.type !== "Made");
-  const listPrice = (p, code, rate) => (!p?.price ? 0 : code === base ? p.price : rate > 0 ? suggestPrice(p.price / rate, code) : 0);
-  // Prices follow the currency. Without a rate they start empty, because 2,800 rupees are not 2,800 dollars.
-  const inCurrency = to => {
-    if (to === shown) return {};
-    const rate = to === base ? 1 : book.rates?.[to] || 0, from = fx.currency ? fx.rate : 1;
-    const price = i => { const p = book.products.find(x => x.id === i.product_id), now = Number(i.rate); return !now ? i.rate : p && now === listPrice(p, shown, from) ? listPrice(p, to, rate) || "" : (from > 0 && rate > 0 && suggestPrice(now * from / rate, to)) || ""; };
-    return { currency: to === base ? undefined : to, fx_rate: to === base ? undefined : rate || "", ...(lines ? { items: d.items.map(i => ({ ...i, rate: String(price(i)) })) } : {}) };
-  };
+  const base = currency || CONFIG.currency, fx = abroad(d, base), shown = fx.currency || base, sold = FOREIGN.includes(kind) && d.type !== "Made";
+  // Until the person chooses a currency themselves, it is the customer's own. An amount typed before is not carried over.
+  const forCustomer = (party, own) => { setErr(""); setD(p => { const next = { ...p, party }; if (!sold || p.picked) return next; const moved = inCurrency(next, own || base, book, base); return moved === next || p.amount === undefined ? moved : { ...moved, amount: "" }; }); };
   return (
     <form className="qk qk-form" onSubmit={submit} noValidate>
       <header className="qk-top"><button type="button" onClick={onClose} aria-label="Back"><ChevronLeft size={24} /></button><h1><Icon size={20} />{KINDS[kind].label}</h1></header>
       <main>
-        {canPay && <Choice value={d.type} options={[["Received", "Money received"], ["Made", "Money paid"]]} onChange={type => set({ type, party: null, currency: undefined, fx_rate: undefined })} />}
+        {canPay && <Choice value={d.type} options={[["Received", "Money received"], ["Made", "Money paid"]]} onChange={type => set({ type, party: null, currency: undefined, fx_rate: undefined, picked: undefined })} />}
         {(lines || kind === "payment") && (d.type === "Made"
           ? <Picker label="Vendor" value={d.party?.name} list={book.vendors} onPick={v => set({ party: { id: v.id, name: v.name } })} onClear={() => set({ party: null })} />
-          : <Picker label={word} value={d.party?.name} list={book.customers} onPick={c => set({ party: { id: c.id, name: c.name }, ...(c.currency ? inCurrency(c.currency) : {}) })} onClear={() => set({ party: null })} addLabel={n => `Add “${n}” as a new ${w}`} onAdd={name => set({ party: { name, mobile: "" } })} />)}
+          : <Picker label={word} value={d.party?.name} list={book.customers} onPick={c => forCustomer({ id: c.id, name: c.name }, kind === "payment" ? c.pays : c.currency)} onClear={() => set({ party: null })} addLabel={n => `Add “${n}” as a new ${w}`} onAdd={name => forCustomer({ name, mobile: "" })} />)}
         {d.party && !d.party.id && <label>Mobile number of the new {w} (optional)<input type="tel" value={d.party.mobile || ""} onChange={e => set({ party: { ...d.party, mobile: e.target.value } })} /></label>}
         {sold && <div className={!fx.currency || book.rates?.[fx.currency] ? "qk-two" : "qk-stack"}>
-          <label>Currency<select aria-label="Currency" value={shown} onChange={e => set(inCurrency(e.target.value))}>{[...new Set([base, ...(book.currencies || []), shown])].map(c => <option key={c}>{c}</option>)}<optgroup label="Other currencies"><AllCurrencies not={[base, ...(book.currencies || []), shown]} /></optgroup></select></label>
-          {fx.currency && <Rate key={fx.currency} code={fx.currency} base={base} rate={fx.rate} last={book.rates?.[fx.currency]} onChange={fx_rate => set({ fx_rate })} />}
+          <label>Currency<select aria-label="Currency" value={shown} onChange={e => { const to = e.target.value; setErr(""); setD(p => ({ ...inCurrency(p, to, book, base), picked: true })); }}>{[...new Set([base, ...(book.currencies || []), shown])].map(c => <option key={c}>{c}</option>)}<optgroup label="Other currencies"><AllCurrencies not={[base, ...(book.currencies || []), shown]} /></optgroup></select></label>
+          {fx.currency && <Rate key={fx.currency} code={fx.currency} base={base} rate={fx.rate} last={book.rates?.[fx.currency]} typed={d.rate_typed} onChange={fx_rate => set({ fx_rate, rate_typed: true })} />}
         </div>}
-        {lines && <Lines items={d.items} products={book.products} price={p => listPrice(p, shown, fx.rate)} money={n => fmtCur(n, shown)} free={!(kind === "quote" && ws.tenant.edition === "wholesale")} onChange={items => set({ items })} />}
+        {lines && <Lines items={d.items} products={book.products} price={p => listPrice(p, shown, fx.rate, base)} money={n => fmtCur(n, shown)} free={!(kind === "quote" && ws.tenant.edition === "wholesale")} onChange={items => set({ items })} />}
         {kind === "stock" && <>
           <Choice value={d.direction} options={[["in", "Goods in"], ["out", "Goods out"]]} onChange={direction => set({ direction })} />
           <Picker label="Product" value={d.name} list={book.products.filter(p => p.stock != null)} detail={p => `${p.stock.toLocaleString()} ${p.unit}`} onPick={p => set({ product_id: p.id, name: p.name })} onClear={() => set({ product_id: "", name: "" })} />
@@ -151,7 +143,7 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
         {kind === "expense" && <label>What was it for?<select value={d.category} onChange={e => set({ category: e.target.value })}><option value="">Choose…</option>{(book.categories.length ? book.categories : ["Misc"]).map(c => <option key={c}>{c}</option>)}</select></label>}
         {(kind === "payment" || kind === "expense") && <label>Amount ({shown})<input className="qk-big" inputMode="decimal" type="number" step="any" min="0" value={d.amount} onChange={e => set({ amount: e.target.value })} placeholder="0" /></label>}
         {kind === "payment" && <Choice label="How was it paid?" value={d.method} options={(book.methods || ["Cash"]).map(m => [m, m])} onChange={method => set({ method })} />}
-        {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => set({ date: e.target.value })} /></label>
+        {kind !== "stock" && <div className="qk-two"><label>Date<input type="date" value={d.date} onChange={e => { const date = e.target.value; setErr(""); setD(p => freshRate({ ...p, date }, book)); }} /></label>
           {kind === "quote" && <label>Valid until<input type="date" value={d.valid_until} onChange={e => set({ valid_until: e.target.value })} /></label>}</div>}
         {kind !== "stock" && <label>Note (optional)<input value={d.notes} onChange={e => set({ notes: e.target.value })} /></label>}
       </main>
@@ -163,9 +155,9 @@ function Form({ kind, data, replaces, currency, book, ws, word, onSave, onClose 
 const Choice = ({ label, value, options, onChange }) => <fieldset className="qk-choice">{label && <legend>{label}</legend>}{options.map(([v, l]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{l}</button>)}</fieldset>;
 
 // The rate of the day it is recorded, written the way people quote it: a weak currency per 1,000.
-function Rate({ code, base, rate, last, onChange }) {
-  const [unit, setUnit] = useState(rateUnit(rate)), [text, setText] = useState(rate ? rateNumber(rate, rateUnit(rate)) : "");
-  const type = (t, u) => { setText(t); setUnit(u); onChange(Number(t) / u || ""); };
+function Rate({ code, base, rate, last, typed, onChange }) {
+  const [mine, setMine] = useState(null), now = rateUnit(rate), written = { unit: now, text: rate ? rateNumber(rate, now) : "" }, { unit, text } = (typed && mine) || written;
+  const type = (t, u) => { setMine({ text: t, unit: u }); onChange(Number(t) / u || ""); };
   return <label>{base} for {code} {last ? unit.toLocaleString() : ""}
     <span className="qk-rate">{!last && <select aria-label="Rate is for" value={unit} onChange={e => type(text, Number(e.target.value))}>{[1, 100, 1000, 1000000].map(u => <option key={u} value={u}>{u.toLocaleString()}</option>)}</select>}
       <input aria-label="Exchange rate" inputMode="decimal" type="number" step="any" min="0" value={text} onChange={e => type(e.target.value, unit)} placeholder="Rate" /></span>
@@ -177,8 +169,8 @@ function Lines({ items, products, price, money, free, onChange }) {
   const set = (i, patch) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return <>
     {items.map((it, i) => <div className="qk-line" key={i}>
-      <Picker label={items.length > 1 ? `Item ${i + 1}` : "Item"} value={it.name} list={products} detail={p => (price(p) || !p.price ? money(price(p)) : "")} onPick={p => set(i, { product_id: p.id, name: p.name, rate: it.rate || (price(p) ? String(price(p)) : "") })} onClear={() => set(i, { product_id: "", name: "", rate: "" })} addLabel={free ? n => `Use “${n}” (not a stock product)` : null} onAdd={name => set(i, { product_id: "", name })} />
-      <div className="qk-two"><label>Quantity<input inputMode="decimal" type="number" step="any" min="0" value={it.qty} onChange={e => set(i, { qty: e.target.value })} /></label><label>Price of one<input inputMode="decimal" type="number" step="any" min="0" value={it.rate} onChange={e => set(i, { rate: e.target.value })} placeholder="0" /></label></div>
+      <Picker label={items.length > 1 ? `Item ${i + 1}` : "Item"} value={it.name} list={products} detail={p => (price(p) || !p.price ? money(price(p)) : "")} onPick={p => set(i, { product_id: p.id, name: p.name, rate: it.rate || (price(p) ? String(price(p)) : "") })} onClear={() => set(i, { product_id: "", name: "", rate: "", own: undefined })} addLabel={free ? n => `Use “${n}” (not a stock product)` : null} onAdd={name => set(i, { product_id: "", name })} />
+      <div className="qk-two"><label>Quantity<input inputMode="decimal" type="number" step="any" min="0" value={it.qty} onChange={e => set(i, { qty: e.target.value })} /></label><label>Price of one<input inputMode="decimal" type="number" step="any" min="0" value={it.rate} onChange={e => set(i, { rate: e.target.value, own: undefined })} placeholder="0" /></label></div>
       {items.length > 1 && <button type="button" className="qk-remove" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label={`Remove item ${i + 1}`}><X size={18} /></button>}
     </div>)}
     <button type="button" className="qk-add" onClick={() => onChange([...items, { product_id: "", name: "", qty: "1", rate: "" }])}><Plus size={18} />Add another item</button>

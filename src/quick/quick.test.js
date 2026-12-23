@@ -14,7 +14,7 @@ const { setConfig } = await import("../lib/config.js");
 const { openWorkspace } = await import("../lib/workspace.js");
 const { addEntry, sendWaiting } = await import("./sync.js");
 const { readBook, readOutbox, makeBook } = await import("./store.js");
-const { amountOf, bookedAmount, problemWith, blankEntry, shareText, withSeenTaxes } = await import("./entries.js");
+const { amountOf, bookedAmount, problemWith, blankEntry, freshRate, inCurrency, shareText, withSeenTaxes } = await import("./entries.js");
 
 const ws = { user: { id: "u1", name: "Owner", email: "o@x.pk" }, role: "owner", settings: {}, tenant: { id: "t1", name: "Co", edition: "manufacturing", seed_mode: "blank", status: "active", open: true } };
 let saved, backend, fail;
@@ -129,6 +129,21 @@ test("a foreign quotation is saved like a foreign invoice, with the taxes the pe
   const e = addEntry(ws, "quote", d, undefined, "PKR"); assert.equal(amountOf(e), 111); assert.equal(amountOf({ ...e, data: { ...d, fx_rate: "" } }), 110, "no rate yet");
   await sendWaiting(backend, ws); const q = online().quotes[0];
   assert.deepEqual([q.currency, q.fx_rate, q.total_fc, q.total, q.tax_total, q.fc.tax_total, q.items[0].rate_fc], ["USD", 280, 111, 31080, 3080, 11, 10]);
+});
+test("prices follow the currency and come back unchanged", () => {
+  const book = { currency: "PKR", rates: { USD: 285 }, history: { USD: [{ date: "2026-12-01", rate: 270 }, { date: "2026-12-20", rate: 285 }] }, products: [{ id: "P1", price: 2850 }] };
+  const d = { date: "2026-12-23", items: [{ product_id: "P1", name: "Bolt", rate: "2850" }, { product_id: "", name: "Gate", rate: "123456" }] };
+  const usd = inCurrency(d, "USD", book); assert.deepEqual([usd.currency, usd.fx_rate, usd.items.map(i => i.rate)], ["USD", 285, ["10", "433.2"]]);
+  const eur = inCurrency(usd, "EUR", book); assert.deepEqual([eur.fx_rate, eur.items.map(i => i.rate)], ["", ["", ""]], "no rate, no price");
+  const back = inCurrency(eur, "PKR", book); assert.deepEqual([back.currency, back.items.map(i => i.rate)], [undefined, ["2850", "123456"]]);
+  assert.equal(freshRate({ ...usd, date: "2026-12-05" }, book).fx_rate, 270, "the rate of the day"); assert.equal(freshRate({ ...usd, rate_typed: true, fx_rate: 300 }, book).fx_rate, 300);
+  assert.equal(freshRate({ ...usd, rate_typed: true, fx_rate: 300 }, { ...book, currency: "AED", rates: {}, history: {} }, "PKR").fx_rate, "", "a rate against other books");
+});
+test("a payment starts in the currency that is owed, an invoice in the last one billed", async () => {
+  saved.snapshot.db.invoices = [{ id: "I2", date: "2026-12-10", cust_id: "C1", status: "Paid", currency: "USD", total: 28000, total_fc: 100, fx_rate: 280 }, { id: "I1", date: "2026-12-01", cust_id: "C1", status: "Unpaid", total: 50000 }];
+  await sendWaiting(backend, ws); let c = readBook(ws).customers[0]; assert.deepEqual([c.currency, c.pays], ["USD", "PKR"]);
+  saved.snapshot.db.invoices[0].status = "Partial"; saved.snapshot.db.invoices[1].status = "Paid"; await sendWaiting(backend, ws); c = readBook(ws).customers[0]; assert.equal(c.pays, "USD");
+  saved.snapshot.db.customers[0].open_bal = 900; await sendWaiting(backend, ws); assert.equal(readBook(ws).customers[0].pays, "PKR");
 });
 test("a foreign entry needs a rate, and small amounts count", () => {
   const p = { ...blankEntry("payment"), party: { id: "C1", name: "Ali Traders" }, amount: "0.40", currency: "USD" };

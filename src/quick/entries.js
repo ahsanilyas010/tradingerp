@@ -7,7 +7,7 @@ import { bookedAt, withTaxes } from "../data/taxDocs.js";
 import { taxDocument, taxesOn, totalLines } from "../lib/taxes.js";
 import { CONFIG, todayStr, dayStr, roundMoney } from "../lib/config.js";
 import { currencyName } from "../lib/currency.js";
-import { historyId } from "../lib/exportCalc.js";
+import { historyId, rateOn, suggestPrice } from "../lib/exportCalc.js";
 import { nextInvoiceId, startWith } from "../lib/settings.js";
 
 export const KINDS = {
@@ -28,6 +28,30 @@ const lineTotal = (i, currency) => roundMoney(num(i.qty) * num(i.rate), currency
  * paid to a vendor, expenses and stock are always in the books' currency.
  */
 export const abroad = (d, base = CONFIG.currency) => (d.currency && d.currency !== base && d.type !== "Made" ? { currency: d.currency, rate: num(d.fx_rate) } : {});
+/** The currencies an entry can be in. Quotations follow once the quotation screen shows and converts them. */
+export const FOREIGN = ["invoice", "payment"];
+/** The rate on a day, from what the phone keeps; 0 when the client never set one. */
+export const rateAt = (book, code, day) => rateOn(book.history?.[code], day, book.rates?.[code] || 0);
+/** The entry's rate for its date, unless the person typed one. A rate against another books' currency (`was`) never stays. */
+export const freshRate = (d, book, was) => (!d.currency || (d.rate_typed && (!was || was === book.currency)) ? d : { ...d, fx_rate: rateAt(book, d.currency, d.date) || "", rate_typed: false });
+/**
+ * The same entry in another currency. A price that was typed comes back when its currency does, a product's own price
+ * is taken from the product, and without a rate prices start empty, because 2,800 rupees are not 2,800 dollars.
+ */
+export function inCurrency(d, to, book, base = book.currency) {
+  const from = abroad(d, base), now = from.currency || base; if (to === now) return d;
+  const rate = to === base ? 1 : rateAt(book, to, d.date), was = from.currency ? from.rate : 1;
+  const item = i => {
+    const own = i.own || { currency: now, rate: i.rate }, p = book.products.find(x => x.id === i.product_id);
+    if (!Number(i.rate) && !i.own) return i;
+    if (own.currency === to) return { ...i, rate: own.rate, own: undefined };
+    if (p && Number(own.rate) === listPrice(p, own.currency, own.currency === now ? was : rateAt(book, own.currency, d.date), base)) return { ...i, rate: String(listPrice(p, to, rate, base) || ""), own };
+    return { ...i, rate: String((was > 0 && rate > 0 && suggestPrice(Number(i.rate) * was / rate, to)) || ""), own };
+  };
+  return { ...d, currency: to === base ? undefined : to, fx_rate: to === base ? undefined : rate || "", rate_typed: false, ...(d.items ? { items: d.items.map(item) } : {}) };
+}
+/** What a product costs in a currency at a rate; 0 when it has no price or there is no rate. */
+export const listPrice = (p, code, rate, base) => (!p?.price ? 0 : code === base ? p.price : rate > 0 ? suggestPrice(p.price / rate, code) : 0);
 export const currencyOf = e => abroad(e.data, e.currency).currency || e.currency;
 /**
  * Fixes the taxes the person sees on the form in the entry: `tax` is { taxes, included }, or null when the client has
