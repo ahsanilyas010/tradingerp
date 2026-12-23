@@ -453,7 +453,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+(Number(e.amount)||0),0),[expenses]);
   // Only what was sold counts as cost. Goods still in stock are an asset until then (src/data/stockRules.js).
   const { fx, book }    = useMoneyAbroad({ payments, expenses, dataVersion });
-  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses,payments,returns:data?.returns,rateGain:book.rateGain()}),[invoices,purchases,expenses,payments,data?.returns,book]);
+  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses,payments,returns:data?.returns,variances:data?.stock?.variances,rateGain:book.rateGain()}),[invoices,purchases,expenses,payments,data?.returns,data?.stock,book]);
   const { costOfSales, gross: grossProfit, net: netProfit } = profit;
   // Sales after returns. "Total invoiced" (totalRevenue) stays what the invoices say.
   const netSales        = profit.revenue;
@@ -1204,7 +1204,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     // The same figures as above, for the chosen period only.
     const choices=periods(todayStr()), period=choices.find(p=>p.key===pnlPeriod)||choices[0], inPeriod=within(period);
     const sold=invoices.filter(inPeriod), spent=expenses.filter(inPeriod);
-    const profit=profitFigures({invoices:sold,purchases:purchases.filter(inPeriod),expenses:spent,payments:payments.filter(inPeriod),returns:(data?.returns||[]).filter(inPeriod),rateGain:book.rateGain(period.from,period.to)});
+    const profit=profitFigures({invoices:sold,purchases:purchases.filter(inPeriod),expenses:spent,payments:payments.filter(inPeriod),returns:(data?.returns||[]).filter(inPeriod),variances:(data?.stock?.variances||[]).filter(inPeriod),rateGain:book.rateGain(period.from,period.to)});
     const {costOfSales,gross:grossProfit,net:netProfit,revenue:netSales,expenses:totalExpenses}=profit, totalRevenue=netSales+profit.returned;
     const gpMargin=netSales?((grossProfit/netSales)*100).toFixed(1):0, npMargin=netSales?((netProfit/netSales)*100).toFixed(1):0;
     return (
@@ -1226,7 +1226,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement{period.from?` · ${period.label}`:""}</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},...(profit.returned?[{l:"Customer returns",v:-profit.returned,indent:true}]:[]),{l:"Total Revenue",v:netSales,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>=0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>=0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},...(profit.returned?[{l:"Customer returns",v:-profit.returned,indent:true}]:[]),{l:"Total Revenue",v:netSales,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Other purchases and cost differences",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>=0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>=0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;

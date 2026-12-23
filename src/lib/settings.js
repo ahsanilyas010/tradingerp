@@ -74,7 +74,7 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
 
 // A phone can still run the version from before taxes for one last save. That version drops settings it does not know,
 // but passes on every table, so these also travel as a table of their own (`tax_settings`), which wins when reading.
-const WITH_DATA = ["taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", ...Object.keys(TAX_NUMBERS)];
+const WITH_DATA = ["taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", "costing", "flows", ...Object.keys(TAX_NUMBERS)];
 export const settingsTable = s => [Object.fromEntries(WITH_DATA.filter(k => s?.[k] !== undefined).map(k => [k, s[k]]))];
 export const settingsOf = (snap, edition) => cleanSettings({ ...snap?.config?.settings, ...snap?.db?.tax_settings?.[0] }, edition);
 

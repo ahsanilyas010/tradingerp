@@ -42,7 +42,10 @@ export function stepsOf(flow) {
   const own = CONFIG.settings?.flows?.[flow]; if (!own) return usual(flow);
   return own.map(o => ({ ...FLOWS[flow].steps.find(s => s.id === o.id), id: o.id, name: o.name || o.id }));
 }
-export const stepName = (flow, id) => stepsOf(flow).find(s => s.id === id)?.name || id;
+/** What a step is called. An order at a step the client has removed since then still knows its name (`step_name`). */
+export const stepName = (flow, id, row) => stepsOf(flow).find(s => s.id === id)?.name || row?.step_name || id;
+/** The steps to filter a list by: the client's own, and removed ones that some orders are still at. */
+export const stepFilters = (flow, rows) => { const steps = stepsOf(flow), gone = new Map(rows.filter(r => !steps.some(s => s.id === r.status)).map(r => [r.status, { id: r.status, name: stepName(flow, r.status, r) }])); return [...steps, ...gone.values()]; };
 /** Whether a step's work was done for this order. Orders from before this was recorded went through the usual steps. */
 export function isDone(flow, row, does) {
   if (row.did) return row.did.includes(does);
@@ -50,12 +53,18 @@ export function isDone(flow, row, does) {
   return now >= 0 && now >= steps.findIndex(s => s.does === does);
 }
 const doneList = (flow, row) => FLOWS[flow].steps.filter(s => s.does && isDone(flow, row, s.does)).map(s => s.does);
+// An order that reached the end stays finished, whatever steps are added or moved later.
+const ended = (flow, row) => (row.finished ?? (!row.did && row.status === FLOWS[flow].steps.at(-1).id)) && FLOWS[flow].steps.every(s => !s.does || isDone(flow, row, s.does));
 /** The step after this one, or null at the end. Work the client moved to an earlier step is caught up first. */
 export function nextStep(flow, row) {
+  if (ended(flow, row)) return null;
   const steps = stepsOf(flow), open = s => !(s.does && isDone(flow, row, s.does)); let now = steps.findIndex(s => s.id === row.status);
   if (now < 0) now = steps.findLastIndex(s => s.does && !open(s));         // its step was removed: go on after the last work done
   return steps.find((s, i) => i <= now && s.does && open(s)) || steps.slice(now + 1).find(open) || null;
 }
 /** What to save on the order when it takes a step. */
-export const taken = (flow, row, step) => ({ status: step.id, did: [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])] });
+export function taken(flow, row, step) {
+  const now = { status: step.id, did: [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])], step_name: FLOWS[flow].steps.some(s => s.id === step.id) ? null : step.name };
+  return { ...now, finished: !nextStep(flow, { ...row, ...now, finished: false }) };
+}
 export const isFinished = (flow, row) => !nextStep(flow, row);

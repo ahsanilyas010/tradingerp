@@ -46,7 +46,7 @@ export function saveReturn(db, ret, items) {
     return { return_id: ret.id, product_id: p.id, product_name: p.name, qty, trade_price: price, unit_cost };
   });
   if (!(total > 0)) throw new Error("The return has no value. Enter a price");
-  if (ret.restocked) rows.forEach(r => { const p = db.products.find(x => x.id === r.product_id); if (isStocked(p)) moveStock(p, r.qty, r.unit_cost, { back: true }); });
+  if (ret.restocked) rows.forEach(r => { const p = db.products.find(x => x.id === r.product_id); if (!isStocked(p)) return; const at = moveStock(p, r.qty, r.unit_cost, { back: true }); cost += r.qty * (at - r.unit_cost); r.unit_cost = at; });   // with standard costs, what they are worth now
   // The customer gets back what they paid, tax included, so the tax on the sale is taken back with it: at the rates of
   // the invoice, or at today's when the return names none.
   if (inv ? inv.taxes : taxesOn()) {

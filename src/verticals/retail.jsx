@@ -37,7 +37,7 @@ const PosPage = ({ ctx }) => {
       const sums = withTaxes("sales", items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.price, notes: "" })), { included: true, discount: Math.min(sub, +disc || 0) });
       const sale = { id, branch_id: branch, date, cashier: ctx.user.displayName, customer_id: cust || null, subtotal: sub, discount: +disc || 0, tax: sums.tax_total || 0, ...(sums.taxes ? { taxes: sums.taxes } : {}), total, method, status: "Completed", items_count: cart.length };
       await sbPost("upsert", { table: "pos_sales", label: "POS sale", row: sale });
-      for (const it of items) { await sbPost("upsert", { table: "pos_sale_items", label: "POS item", row: { ...it, id: `${id}-${it.product_id}` } }); it.unit_cost = (await sbPost("adjust_stock", { pid: it.product_id, delta: -it.qty })).unit_cost; }
+      for (const it of items) { await sbPost("upsert", { table: "pos_sale_items", label: "POS item", row: { ...it, id: `${id}-${it.product_id}` } }); it.unit_cost = (await sbPost("adjust_stock", { pid: it.product_id, delta: -it.qty, sale: true })).unit_cost; }
       // Post to the finance core as a paid invoice so P&L, ledger and tax see it.
       const c = ctx.customers.find(x => x.id === cust);
       await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", status: "Paid", pay_terms: method, created_by: ctx.user.email, moves_stock: false /* taken out above */, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, ...sums, items: sums.items.map((i, k) => ({ ...i, unit_cost: items[k].unit_cost })), total } });

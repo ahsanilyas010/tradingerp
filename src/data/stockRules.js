@@ -5,7 +5,7 @@
 // Documents saved before these rules existed have no `moves_stock` flag, and they are never applied to stock later.
 // Screens that already move stock themselves (point of sale, order dispatch, consignments) save with moves_stock: false.
 
-import { CONFIG } from "../lib/config.js";
+import { CONFIG, todayStr } from "../lib/config.js";
 import { isDone, nextStep, stepsOf, taken } from "../lib/flows.js";
 import { BANK_PURPOSES, SALES_TAX, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
 
@@ -41,7 +41,10 @@ function layersOf(p) {
   const have = num(p.current_stock), cost = costOf(p); if (have <= 0) return [];
   const kept = (p.layers || []).map(l => ({ ...l })), qty = roundQty(sum(kept, l => l.qty)), value = sum(kept, l => l.qty * l.cost);
   if (!kept.length || Math.abs(value / qty - cost) > Math.max(1e-4, cost * 1e-6)) return [{ qty: have, cost }];
-  if (qty < have) kept.unshift({ qty: roundQty(have - qty), cost }); else if (qty > have) take(kept, qty - have);
+  if (qty < have) kept.unshift({ qty: roundQty(have - qty), cost });
+  else if (qty > have) {                                                // counted fewer: what is left is worth the cost shown on the product
+    take(kept, qty - have); const left = sum(kept, l => l.qty * l.cost); if (left > 0) kept.forEach(l => { l.cost = roundCost(l.cost * have * cost / left); });
+  }
   return kept;
 }
 // Takes goods out of `layers`, oldest first, and returns what they cost together.
@@ -59,7 +62,8 @@ export function costOut(p, qty) {
 
 // Moves stock. With a unit cost, the stock value changes by exactly qty × unit cost (except with standard costs).
 // Without one, goods come at the current cost and go at costOut. `back` puts goods from a sale in front: they left first.
-export function moveStock(p, qty, unitCost, { back = false } = {}) {
+// `undo` takes back a purchase, so its own goods leave and not the oldest. Returns what each unit was worth in stock.
+export function moveStock(p, qty, unitCost, { back = false, undo = false } = {}) {
   const how = costing(), before = num(p.current_stock), after = roundQty(before + num(qty)), cost = costOf(p), at = num(unitCost);
   if (how !== "fifo") delete p.layers;
   if (how === "standard") { if (at > 0 && !cost) setCost(p, at); }
@@ -67,7 +71,7 @@ export function moveStock(p, qty, unitCost, { back = false } = {}) {
     const layers = layersOf(p), value = sum(layers, l => l.qty * l.cost);
     if (qty > 0) { const l = { qty: before < 0 ? Math.max(0, after) : num(qty), cost: at > 0 ? at : cost }; if (l.qty > 0) { if (back) layers.unshift(l); else layers.push(l); } }
     else if (qty < 0) {
-      const same = at > 0 && !back ? layers.findLastIndex(l => Math.abs(l.cost - at) < 1e-6 && l.qty >= -qty) : -1;
+      const same = at > 0 && undo ? layers.findLastIndex(l => Math.abs(l.cost - at) < 1e-6 && l.qty >= -qty) : -1;
       if (same >= 0) { layers[same].qty = roundQty(layers[same].qty + num(qty)); if (layers[same].qty <= 0) layers.splice(same, 1); }
       else {
         take(layers, -qty);
@@ -78,12 +82,13 @@ export function moveStock(p, qty, unitCost, { back = false } = {}) {
     }
     p.current_stock = after;
     if (after > 0 && layers.length) setCost(p, sum(layers, l => l.qty * l.cost) / sum(layers, l => l.qty)); else if (at > 0 && !cost) setCost(p, at);
-    p.layers = layers; return;
+    p.layers = layers; return at || cost;
   } else if (at > 0) {
     if (qty > 0 && (before <= 0 || !cost)) setCost(p, at);
     else if (after > 0) { const value = before * cost + qty * at; if (value > 0) setCost(p, value / after); }
   }
   p.current_stock = after;
+  return how === "standard" ? costOf(p) : at || cost;
 }
 // Goods bought at another price than their standard cost: what was paid more (or less).
 const priceGap = (p, qty, unitCost) => (costing() === "standard" && costOf(p) > 0 && num(unitCost) > 0 ? num(qty) * (num(unitCost) - costOf(p)) : 0);
@@ -105,22 +110,25 @@ function perProduct(product, items) {
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// Goods of a purchase leave again at what they came in at (`at`, when that was not the price paid).
+const takeBack = (p, e) => moveStock(p, -e.qty, e.at ?? e.cost, { undo: true });
 export function syncPurchase(db, pur) {
   if (!pur.moves_stock) return;
   // What already came in by consignment is not received again here.
   const want = pur.status !== "Received" ? [] : perProduct(id => productIn(db, id), purchaseLines(db, pur.id))
     .map(e => ({ pid: e.pid, qty: roundQty(e.qty - num(pur.received?.[e.pid])), cost: roundCost(e.value / e.qty) })).filter(e => e.qty > 0);
   const had = pur.stock_in || [];
-  if (same(want, had)) return;
-  had.forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
-  let gap = 0;
-  want.forEach(e => { const p = productIn(db, e.pid); gap += priceGap(p, e.qty, e.cost); moveStock(p, e.qty, e.cost); });
-  pur.stock_in = want; setGap(pur, "bought", gap);
+  if (same(want, had.map(({ at, ...e }) => e))) return; // eslint-disable-line no-unused-vars
+  // The gap is what was paid less what stock really gained, also when the costing method changed in between.
+  let gap = num(pur.price_gap?.bought);
+  had.forEach(e => { const p = productIn(db, e.pid); if (!p) return; const at = takeBack(p, e); if (e.cost > 0) gap -= e.qty * (e.cost - at); });
+  want.forEach(e => { const at = moveStock(productIn(db, e.pid), e.qty, e.cost); if (e.cost > 0 && at !== e.cost) { gap += e.qty * (e.cost - at); e.at = at; } });
+  pur.stock_in = want; setGap(pur, "bought", Math.abs(gap) < 0.005 ? 0 : gap);
 }
 // Kept apart for goods received with the purchase and goods that arrived later by consignment.
 function setGap(pur, how, gap) { const g = { ...pur.price_gap, [how]: roundCost(gap) }; if (g.bought || g.arrived) pur.price_gap = g; else delete pur.price_gap; }
 export function undoPurchase(db, pur) {
-  (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, -e.qty, e.cost); });
+  (pur.stock_in || []).forEach(e => { const p = productIn(db, e.pid); if (p) takeBack(p, e); });
   pur.stock_in = [];
 }
 
@@ -158,13 +166,15 @@ export function purchaseFigures(pur, look) {
 // ── Invoices ──
 const invoiceLines = (db, id) => db.invoice_items.filter(i => i.invoice_id === id);
 
-// Fixes the cost of each line at the time of sale. When the lines are replaced by an edit, a product keeps its cost.
+// Fixes the cost of each line at the time of sale. When the lines are replaced by an edit, a product keeps its cost, and
+// only units added to it cost what they cost now.
 // A screen that took the goods out itself says what they cost then (`unit_cost`).
 export function costInvoiceLines(db, items, previous = []) {
   const sold = id => sum(items.filter(i => i.product_id === id), i => i.qty);
   items.forEach(i => {
     const p = productIn(db, i.product_id); if (!p) return;
-    const cost = num(previous.find(o => o.product_id === i.product_id)?.unit_cost) || num(i.unit_cost) || costOut(p, sold(p.id));
+    const before = previous.filter(o => o.product_id === p.id), old = num(before[0]?.unit_cost), had = sum(before, o => o.qty), more = sold(p.id) - had, extra = old && more > 0 ? costOut(p, more) || old : 0;
+    const cost = extra ? roundCost((old * had + extra * more) / (had + more)) : old || num(i.unit_cost) || costOut(p, sold(p.id));
     if (cost > 0) i.unit_cost = cost; else delete i.unit_cost;
   });
 }
@@ -217,8 +227,10 @@ export function completeProduction(db, mo, scrap) {
   // Runs started before costs were tracked have no recorded value: use what the materials cost today.
   const bom = db.boms.find(b => b.id === mo.bom_id);
   const value = mo.material_value ?? sum(bom?.components || [], c => num(c.qty) * num(mo.qty) * costOf(productIn(db, c.product_id)));
-  if (good > 0) moveStock(p, good, value / good);
-  Object.assign(mo, taken("production", mo, stepsOf("production").find(s => s.does === "finish")), { produced: good, scrap: bad });
+  // With a standard cost the goods are worth that, whatever the run cost. The difference, or a run that gave nothing, is a cost.
+  const gap = value - (good > 0 ? good * moveStock(p, good, value / good) : 0);
+  if (value > 0 && (costing() === "standard" || !good) && Math.abs(gap) >= 0.005) mo.cost_gap = roundCost(gap);
+  Object.assign(mo, taken("production", mo, stepsOf("production").find(s => s.does === "finish")), { produced: good, scrap: bad, finished_on: todayStr() });
 }
 
 // ── Totals ──
@@ -240,6 +252,7 @@ export function stockSummary(db) {
     in_transit: sum(db.vendors_purchases, p => purchaseFigures(p, look).in_transit),
     in_production: sum((db.production_orders || []).filter(m => isDone("production", m, "materials") && !isDone("production", m, "finish")), m => m.material_value),
     moved,
+    variances: (db.production_orders || []).filter(m => m.cost_gap).map(m => ({ id: m.id, date: m.finished_on, product: m.product_name, amount: m.cost_gap })),
   };
 }
 
@@ -250,15 +263,15 @@ const beforeTax = d => num(d.total) - num(d.tax_total);
 // A return's credit used on an invoice with another rate takes more (or less) off the debt than the return was worth.
 const creditLoss = r => num(r.credit ?? r.total) - num(r.total);
 
-export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [], rateGain = 0 }) {
+export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [], variances = [], rateGain = 0 }) {
   const live = invoices.filter(i => i.status !== VOID);
   const back = returns.filter(r => r.counted), returned = sum(back, beforeTax);
-  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss) + sum(back, creditLoss) - rateGain;
+  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value) + sum(variances, v => v.amount), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss) + sum(back, creditLoss) - rateGain;
   return { revenue, returned, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, exchange, net: revenue - cogs - direct - spent - exchange, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
 }
 
 // The journal behind the ledger. It uses the same figures as the profit report, so the two always agree.
-export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], accounts = [], bank = [], returns = [], partyName = id => id }) {
+export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], accounts = [], bank = [], returns = [], variances = [], partyName = id => id }) {
   const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
   accounts.forEach(a => post("", a.id, `Opening balance of ${a.name}`, "Cash & Bank", "Opening Capital", a.opening_balance));
   accounts.forEach(a => (a.gain > 0 ? post("", a.id, `Value of ${a.name} at the latest rate`, "Cash & Bank", "Exchange Gain or Loss", a.gain) : post("", a.id, `Value of ${a.name} at the latest rate`, "Exchange Gain or Loss", "Cash & Bank", -num(a.gain))));
@@ -286,6 +299,7 @@ export function buildJournal({ invoices, purchases, payments, expenses, customer
     post(p.date, p.id, `Other purchase from ${p.vendor}`, "Direct Costs", "Accounts Payable", p.other_value);
     post(p.date, p.id, `Tax to claim back, ${p.vendor}`, SALES_TAX, "Accounts Payable", p.tax_claimed);
   });
+  variances.forEach(v => { const desc = `Cost difference of making ${v.product}`; if (v.amount > 0) post(v.date, v.id, desc, "Direct Costs", "Inventory", v.amount); else post(v.date, v.id, desc, "Inventory", "Direct Costs", -v.amount); });
   expenses.forEach(e => post(e.date, e.id, `${e.category} expense`, `Expense — ${e.category}`, "Cash & Bank", e.amount));
   // `bank` holds deposits and withdrawals typed on the Bank & Cash page, without transfers between own accounts.
   bank.forEach(t => (t.type === "Deposit"

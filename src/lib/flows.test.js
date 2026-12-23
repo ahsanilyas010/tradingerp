@@ -1,8 +1,8 @@
 // Each client's own order steps: work happens once, whatever they change. Run with "npm run test:rules".
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { cleanFlows, cleanSteps, isDone, nextStep, stepName, stepsOf, taken } from "./flows.js";
-import { cleanSettings } from "./settings.js";
+import { cleanFlows, cleanSteps, isDone, nextStep, stepFilters, stepName, stepsOf, taken } from "./flows.js";
+import { cleanSettings, settingsOf, settingsTable } from "./settings.js";
 import { setConfig } from "./config.js";
 import { getDb, initDb, sbPost } from "../data/mockApi.js";
 
@@ -47,4 +47,17 @@ test("production moves stock once with a client's own steps", async () => {
   await step(); assert.equal(db.products[1].current_stock, 80); assert.equal((await sbPost("stock_summary")).in_production, 100); await assert.rejects(sbPost("issue_materials", { id: "MO" }), /already started/);
   await step(); await step(); assert.deepEqual([mo().status, db.products[0].current_stock, db.products[1].current_stock, nextStep("production", mo())], ["p", 9, 80, null]); await assert.rejects(sbPost("complete_production", { id: "MO" }), /already completed/);
   assert.equal((await sbPost("stock_summary")).in_production, 0); assert.equal(stepsOf("production").length, 5);
+});
+test("finished orders stay finished when steps are added or moved", () => {
+  const end = walk("sales_order", { status: "Confirmed" }).row;
+  for (const flow of [S("Confirmed", "Dispatched", "Invoiced", ["z", "Archived"]), S("Confirmed", "Invoiced", "Dispatched", "Delivered")]) { use({ sales_order: flow }); assert.equal(nextStep("sales_order", end), null); assert.equal(nextStep("sales_order", { status: "Invoiced" }), null); }
+});
+test("an order at a removed step keeps the name of that step", () => {
+  use({ sales_order: S("Confirmed", ["step-1", "Cutting"], "Dispatched", "Invoiced") }); let row = { status: "Confirmed" }; row = { ...row, ...taken("sales_order", row, nextStep("sales_order", row)) };
+  use(undefined); assert.equal(stepName("sales_order", row.status, row), "Cutting"); assert.deepEqual(stepFilters("sales_order", [row]).at(-1), { id: "step-1", name: "Cutting" });
+  row = { ...row, ...taken("sales_order", row, nextStep("sales_order", row)) }; assert.equal(row.step_name, null);
+});
+test("a version that does not know costing and steps cannot lose them", () => {
+  const own = cleanSettings({ costing: "fifo", flows: { sales_order: S("Confirmed", "Dispatched", "Invoiced") } }, "wholesale");
+  assert.deepEqual(settingsOf({ config: { settings: {} }, db: { tax_settings: settingsTable(own) } }, "wholesale"), own);
 });

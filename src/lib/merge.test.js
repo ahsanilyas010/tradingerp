@@ -340,3 +340,16 @@ test("a foreign invoice that both marked paid is paid once", async () => {
   const land = await colleague(() => pay("PAY-7")); start(); land(); await pay("PAY-8"); await settle();
   assert.deepEqual([online().payments.map(x => x.id), get("invoices", "INV-2000").status], [["PAY-7"], "Paid"]); assert.match(notes[0].text, /was not added/);
 });
+test("goods sold at the till keep the cost on the bill when a colleague's purchase changes the average", async () => {
+  const buy = () => sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V", total: 2400, items: [{ product_id: "P-001", product_name: "Bolt", qty: 100, rate: 24, total: 2400 }] } });
+  const value = () => { const x = get("products", "P-001"); return x.current_stock * x.cost_price; }, before = value(), land = await colleague(buy); start({ quiet: 60 }); land(); click();
+  const { unit_cost } = await sbPost("adjust_stock", { pid: "P-001", delta: -10, sale: true });
+  await sbPost("upsert_invoice", { invoice: { id: "POS-1", date: "2026-12-23", cust_id: "C1", total: 200, status: "Paid", moves_stock: false, items: [{ product_id: "P-001", product_name: "Bolt", qty: 10, rate: 20, total: 200, unit_cost }] } }); await settle(400);
+  assert.equal(online().invoice_items.find(i => i.invoice_id === "POS-1").unit_cost, 12); assert.ok(Math.abs(value() - (before + 2400 - 120)) < 0.01, `${value()}`);
+});
+test("what was done after switching to first in, first out is done that way again", async () => {
+  const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start({ quiet: 60 }); land();
+  setConfig({ settings: { ...CONFIG.settings, costing: "fifo" } }); await settle(5); click();
+  await sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V", total: 2400, items: [{ product_id: "P-001", product_name: "Bolt", qty: 100, rate: 24, total: 2400 }] } }); await settle(400);
+  assert.deepEqual(get("products", "P-001").layers.map(l => l.cost), [12, 24]); assert.equal(saved.snapshot.config.settings.costing, "fifo"); assert.equal(CONFIG.settings.costing, "fifo"); assert.ok(online().customers.some(c => c.id === "C2")); assert.deepEqual(notes, []);
+});

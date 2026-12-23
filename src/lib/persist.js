@@ -38,6 +38,7 @@ function putSettings(changes) {
   }
   setCompany(company); setConfig({ ...top, settings: s });
 }
+const DECIDING = ["settings/costing", "settings/flows"];
 const differing = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(k => json(a.get(k)) !== json(b.get(k)));
 
 const browser = typeof window !== "undefined" && typeof document !== "undefined" && !!document.querySelector;
@@ -94,7 +95,11 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       const taken = currencyUse(getDb()).locked, holds = moves && !taken && change(switched[0])[1] === base, groups = switched.map(e => e.group);
       if (moves && !holds) { log = log.filter(e => !groups.includes(e.group)); skip(`${taken ? `A colleague recorded an entry in ${base}` : `A colleague changed the currency of your books to ${base}`} at the same time, so the currency of your books was not changed to ${ours}. The other settings you saved with it were not kept either.`); }
       const clean = exportDb(), amounts = db => currencyUse(db).documents.reduce((n, x) => n + x.count, 0), isRate = e => ["fx_rates", "fx_history"].includes(e.params?.table);
-      result = replay(log.filter(e => !e.settings));
+      // How stock is costed and which steps orders take decide what an action does, so our own change of them counts from
+      // when it was made. It is put back after that: whether it stays is settled below, with the other settings.
+      const before = DECIDING.map(path => [path, settingsNow().get(path)]);
+      result = replay(log, changes => putSettings(changes.filter(([path, was]) => DECIDING.includes(path) && json(settingsNow().get(path)) === json(was)).map(([path, , v]) => [path, v])));
+      putSettings(before);
       if (ours !== base && !holds && (amounts(getDb()) > amounts(clean) || log.some(isRate))) {
         loadDb(clean, edition); result = { entries: [], notes: [] };
         skip(moves ? `What you had just entered in ${ours} was not saved, because your books are in ${base}. Please enter it again in ${base}.` : `A colleague changed the currency of your books from ${ours} to ${base} at the same time, so what you had just entered was not saved. Please enter it again in ${base}.`);

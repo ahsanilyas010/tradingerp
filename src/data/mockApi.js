@@ -159,8 +159,10 @@ function perform(action, params) {
     // Counts and corrections, and screens that move stock themselves. `ordered: true` means goods bought earlier have arrived.
     case "adjust_stock": {
       const p = byId("products", params.pid); if (!p) throw new Error("Product not found");
-      const delta = Number(params.delta), unit_cost = delta < 0 ? costOut(p, -delta) : undefined;
-      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost, { back: !!params.back });
+      const delta = Number(params.delta), billed = params.invoice_id && db.invoice_items.find(i => i.invoice_id === params.invoice_id && i.product_id === p.id)?.unit_cost;
+      // Goods that were invoiced before they left go at the cost on the invoice.
+      const unit_cost = delta < 0 ? Number(params.unit_cost) || billed || costOut(p, -delta) : undefined;
+      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost ?? billed, { back: !!params.back });
       log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock, unit_cost };
     }
     case "stock_summary": out = stockSummary(db); break;

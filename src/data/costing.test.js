@@ -25,8 +25,8 @@ const sell = (id, items, more = {}) => sbPost("upsert_invoice", { invoice: { id,
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.05, `${msg || "value"}: ${a} should be ${b}`);
 async function books() {
   const [invoices, purchases, expenses, returns, stock] = await Promise.all(["invoices", "purchases", "expenses", "returns", "stock_summary"].map(a => sbPost(a)));
-  const profit = profitFigures({ invoices, purchases, expenses, returns });
-  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments: [], expenses, returns, accounts: [] })), stock });
+  const profit = profitFigures({ invoices, purchases, expenses, returns, variances: stock.variances });
+  const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments: [], expenses, returns, variances: stock.variances, accounts: [] })), stock });
   near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit");
   return { profit, bs };
 }
@@ -90,4 +90,47 @@ test("whatever people do, the books balance and nothing gets lost", async () => 
 });
 test("only the known methods are kept", () => {
   assert.equal(cleanSettings({ costing: "fifo" }).costing, "fifo"); assert.equal(cleanSettings({ costing: "lifo" }).costing, undefined); assert.equal(cleanSettings({ costing: "average" }).costing, undefined);
+});
+test("goods bought again at the same price do not jump the queue", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await buy("PO3", [line("W", 10, 100)]);
+  await sell("I1", [line("W", 10, 200)]); await sell("I2", [line("W", 10, 200)]); const { profit, bs } = await books(); near(profit.cogs, 1000 + 1600); near(bs.inventory, 1000);
+});
+test("units added to an invoice cost what they cost now", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await sell("I1", [line("W", 5, 200)]); await sell("I1", [line("W", 15, 200)]);
+  const { profit, bs } = await books(); near(profit.cogs, 1800); near(bs.inventory, 800); near(P("W").cost_price, 160); near(bs.adjustments, 0);
+});
+test("a purchase taken back after the method changed leaves the other goods at their cost", async () => {
+  use("standard"); Object.assign(P("W"), { cost_price: 120, current_stock: 10 }); await buy("PO1", [line("W", 10, 160)]); near((await books()).profit.direct, 400);
+  use("average"); await sbPost("delete_purchase", { id: "PO1" }); near(P("W").cost_price, 120); near((await books()).bs.inventory, 1200);
+});
+test("a purchase corrected after the method changed still adds up", async () => {
+  for (const [from, to] of [["average", "standard"], ["standard", "average"], ["fifo", "standard"], ["standard", "fifo"]]) {
+    use(from); for (const t of ["invoices", "invoice_items", "vendors_purchases", "purchase_items"]) db[t] = []; Object.assign(P("W"), { current_stock: 0, cost_price: from === "standard" ? 120 : 0 }); delete P("W").layers;
+    await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); near((await books()).bs.adjustments, 0, `${from} ${to} before`);
+    use(to); await buy("PO2", [line("W", 8, 150)]); near((await books()).bs.adjustments, 0, `${from} ${to}`);
+  }
+});
+test("with standard costs, a run that cost more or less than that changes profit, not the balance", async () => {
+  use("standard"); P("W").cost_price = 150; await buy("PO1", [line("R", 100, 10)]);
+  db.boms = [{ id: "B", product_id: "W", components: [{ product_id: "R", qty: 10 }] }]; db.production_orders = [{ id: "MO", bom_id: "B", product_id: "W", product_name: "Widget", qty: 10, status: "Planned" }];
+  await sbPost("issue_materials", { id: "MO" }); await sbPost("upsert", { table: "production_orders", row: { id: "MO", status: "QC" } }); await sbPost("complete_production", { id: "MO", scrap: 0 });
+  const { profit, bs } = await books(); near(profit.direct, -500); near(bs.inventory, 1500); near(bs.adjustments, 0);
+});
+test("a run that gave nothing is a cost", async () => {
+  await buy("PO1", [line("R", 10, 5)]); db.boms = [{ id: "B", product_id: "W", components: [{ product_id: "R", qty: 1 }] }]; db.production_orders = [{ id: "MO", bom_id: "B", product_id: "W", product_name: "Widget", qty: 10, status: "Planned" }];
+  await sbPost("issue_materials", { id: "MO" }); await sbPost("upsert", { table: "production_orders", row: { id: "MO", status: "QC" } }); await sbPost("complete_production", { id: "MO", scrap: 10 });
+  const { profit, bs } = await books(); near(profit.direct, 50); near(bs.inventory, 0); near(bs.adjustments, 0);
+});
+test("goods that come back after the standard cost changed", async () => {
+  db.customers = [{ id: "C", name: "Ali" }]; await buy("PO1", [line("W", 10, 100)]); await sell("I1", [line("W", 10, 200)]); use("standard"); P("W").cost_price = 120;
+  await sbPost("admin_create_return", { cust_id: "C", gas_invoice_id: "I1", reason: "x", items: [{ product_id: "W", product_name: "Widget", qty: 10, trade_price: 200 }] });
+  const { profit, bs } = await books(); near(bs.inventory, 1200); near(profit.cogs, -200); near(bs.adjustments, 0);
+});
+test("goods invoiced before they leave go at the cost on the invoice", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await sell("I1", [line("W", 10, 200)], { moves_stock: false }); await sell("I2", [line("W", 10, 200)]);
+  await sbPost("adjust_stock", { pid: "W", delta: -10, invoice_id: "I1", sale: true }); const { profit, bs } = await books(); near(bs.inventory, 0); near(profit.cogs, 2000);
+});
+test("a lower count keeps the cost shown on the product", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 100)]); await buy("PO2", [line("W", 10, 160)]); await sbPost("update_product", { id: "W", current_stock: 10 });
+  near((await books()).bs.inventory, 1300); const { unit_cost } = await sbPost("adjust_stock", { pid: "W", delta: -1 }); near(unit_cost, 130); near((await books()).bs.inventory, 1170);
 });
