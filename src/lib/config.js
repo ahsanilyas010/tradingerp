@@ -27,4 +27,7 @@ export const setCompany = (patch) => { Object.assign(CONFIG.company, patch); fir
 export const fmt = (n) => `${CONFIG.currency} ${Math.round(n || 0).toLocaleString(CONFIG.locale)}`;
 export const fmtNum = (n, d = 0) => Number(n || 0).toLocaleString(CONFIG.locale, { minimumFractionDigits: d, maximumFractionDigits: d });
 export const fmtCur = (n, cur) => `${cur || CONFIG.currency} ${Number(n || 0).toLocaleString(CONFIG.locale, { maximumFractionDigits: 2 })}`;
-export const todayStr = () => new Date().toISOString().split("T")[0];
+// The calendar day where the person is. toISOString() alone gives the day in London, which in Pakistan is still
+// yesterday until 5 AM.
+export const dayStr = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+export const todayStr = () => dayStr(Date.now());

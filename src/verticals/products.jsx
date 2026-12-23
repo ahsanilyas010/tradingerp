@@ -60,7 +60,7 @@ export const ProductsPage = ({ ctx }) => {
       {f && <Modal title={f.id ? `Edit ${f.name}` : "Add Product"} onClose={() => setF(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <Inp label="Product name" value={f.name} onChange={e => set("name", e.target.value)} />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <Sel label="Category" value={f.category} onChange={e => set("category", e.target.value)}><option value="">— Select —</option>{[...new Set([...cats, f.category].filter(Boolean))].map(c => <option key={c}>{c}</option>)}</Sel>
+          <Sel label="Category" value={f.category} onChange={e => { if (e.target.value !== "+") return set("category", e.target.value); const c = prompt("Name of the new category")?.trim(); if (c) set("category", c); }}><option value="">— Select —</option>{[...new Set([...cats, f.category].filter(Boolean))].map(c => <option key={c}>{c}</option>)}{!isExporter && <option value="+">+ New category…</option>}</Sel>
           <Sel label="Unit" value={f.unit} onChange={e => set("unit", e.target.value)}>{[...new Set([...UNITS, f.unit])].filter(Boolean).map(u => <option key={u}>{u}</option>)}</Sel>
           <Inp label={isRaw ? "Cost per unit" : "Selling price"} type="number" value={f.trade_price} onChange={e => set("trade_price", e.target.value)} />
           {!isRaw && <Inp label="Cost price (optional)" type="number" value={f.cost_price} onChange={e => set("cost_price", e.target.value)} />}
