@@ -5,7 +5,7 @@
 // Documents saved before these rules existed have no `moves_stock` flag, and they are never applied to stock later.
 // Screens that already move stock themselves (point of sale, order dispatch, consignments) save with moves_stock: false.
 
-import { BANK_PURPOSES, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
+import { BANK_PURPOSES, SALES_TAX, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
 
 const num = x => Number(x) || 0;
 export const roundQty = x => Math.round((num(x) + Number.EPSILON) * 1000) / 1000;
@@ -38,7 +38,8 @@ export function moveStock(p, qty, unitCost) {
 
 // ── Purchases ──
 const purchaseLines = (db, id) => db.purchase_items.filter(i => i.purchase_id === id);
-const lineTotal = i => (i.total != null ? num(i.total) : num(i.qty) * num(i.rate));
+// What the goods on a line cost: before any tax the client can claim back (lib/taxes.js).
+const lineTotal = i => (i.cost_total != null ? num(i.cost_total) : i.total != null ? num(i.total) : num(i.qty) * num(i.rate));
 
 // One entry per product, because a document may list the same product twice.
 function perProduct(product, items) {
@@ -90,7 +91,7 @@ export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
 // What a purchase was for: goods we keep in stock, or something else (a service, packing, a purchase with no products),
 // which is a cost straight away. `in_transit` is the part of the goods that is ordered but not here yet.
 export function purchaseFigures(pur, look) {
-  const items = look.lines(pur.id), lines = perProduct(look.product, items), total = num(pur.total);
+  const items = look.lines(pur.id), lines = perProduct(look.product, items), total = num(pur.total) - num(pur.tax_claimed);
   let goods = sum(lines, e => e.value);
   if (Math.abs(total - goods) <= items.length) goods = lines.length ? total : 0; // rupee rounding
   const waiting = pur.status === "Ordered" ? sum(lines, e => e.value * Math.max(0, 1 - num(pur.received?.[e.pid]) / e.qty)) : 0;
@@ -181,11 +182,13 @@ export function stockSummary(db) {
   };
 }
 
-// Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet.
+// Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet. Tax on a sale is owed to the
+// government and tax on a purchase is claimed back, so where it is recorded it is neither income nor cost.
+const beforeTax = d => num(d.total) - num(d.tax_total);
 export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [] }) {
   const live = invoices.filter(i => i.status !== VOID);
-  const back = returns.filter(r => r.counted), returned = sum(back, r => r.total);
-  const revenue = sum(live, i => i.total) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss);
+  const back = returns.filter(r => r.counted), returned = sum(back, beforeTax);
+  const revenue = sum(live, beforeTax) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss);
   return { revenue, returned, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, exchange, net: revenue - cogs - direct - spent - exchange, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
 }
 
@@ -196,11 +199,13 @@ export function buildJournal({ invoices, purchases, payments, expenses, customer
   customers.forEach(c => post("", c.id, `Opening balance of ${c.name}`, "Accounts Receivable", "Opening Balances", c.openBal));
   vendors.forEach(v => post("", v.id, `Opening balance of ${v.name}`, "Opening Balances", "Accounts Payable", v.openBal));
   invoices.filter(i => i.status !== VOID).forEach(i => {
-    post(i.date, i.id, `Sale to ${i.custName}`, "Accounts Receivable", "Sales Revenue", i.total);
+    post(i.date, i.id, `Sale to ${i.custName}`, "Accounts Receivable", "Sales Revenue", beforeTax(i));
+    post(i.date, i.id, `Tax on sale to ${i.custName}`, "Accounts Receivable", SALES_TAX, i.tax_total);
     post(i.date, i.id, `Cost of goods sold to ${i.custName}`, "Cost of Goods Sold", "Inventory", i.cogs);
   });
   returns.filter(r => r.counted).forEach(r => {
-    post(r.date, `RET-${r.return_no}`, `Return from ${partyName(r.cust_id)}`, "Sales Revenue", "Accounts Receivable", r.total);
+    post(r.date, `RET-${r.return_no}`, `Return from ${partyName(r.cust_id)}`, "Sales Revenue", "Accounts Receivable", beforeTax(r));
+    post(r.date, `RET-${r.return_no}`, `Tax on return from ${partyName(r.cust_id)}`, SALES_TAX, "Accounts Receivable", r.tax_total);
     post(r.date, `RET-${r.return_no}`, `Returned goods from ${partyName(r.cust_id)}, back in stock`, "Inventory", "Cost of Goods Sold", r.cost);
   });
   payments.forEach(p => (p.type === "Received"
@@ -214,6 +219,7 @@ export function buildJournal({ invoices, purchases, payments, expenses, customer
   purchases.forEach(p => {
     post(p.date, p.id, `Goods from ${p.vendor}`, "Inventory", "Accounts Payable", p.goods_value);
     post(p.date, p.id, `Other purchase from ${p.vendor}`, "Direct Costs", "Accounts Payable", p.other_value);
+    post(p.date, p.id, `Tax to claim back, ${p.vendor}`, SALES_TAX, "Accounts Payable", p.tax_claimed);
   });
   expenses.forEach(e => post(e.date, e.id, `${e.category} expense`, `Expense — ${e.category}`, "Cash & Bank", e.amount));
   // `bank` holds deposits and withdrawals typed on the Bank & Cash page, without transfers between own accounts.
@@ -235,6 +241,6 @@ export function balanceSheet({ tb, stock }) {
   const inventory = num(stock.on_hand) + num(stock.in_transit) + num(stock.in_production);
   const profit = -get("Sales Revenue") - get("Cost of Goods Sold") - get("Direct Costs") - get("Exchange Gain or Loss") - sum(tb.filter(r => r.acc.startsWith("Expense")), r => r.bal);
   const adjustments = inventory - get("Inventory");
-  const brought = -get("Opening Balances"), funding = -sum(Object.values(BANK_PURPOSES), get);
-  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, brought, funding, adjustments, profit, liabilitiesAndEquity: ap + opening + brought + funding + adjustments + profit };
+  const brought = -get("Opening Balances"), tax = -get(SALES_TAX), funding = -sum(Object.values(BANK_PURPOSES).filter(a => a !== SALES_TAX), get);
+  return { cash, ar, inventory, assets: cash + ar + inventory, ap, tax, opening, brought, funding, adjustments, profit, liabilitiesAndEquity: ap + tax + opening + brought + funding + adjustments + profit };
 }

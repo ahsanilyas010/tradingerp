@@ -85,3 +85,20 @@ test("given the office changed currency while an expense waited on the phone, th
   await page.getByRole("button", { name: "Correct it" }).click(); await expect(page.getByLabel("Amount (USD)")).toHaveValue("500"); await record("1.80");
   await expect(page.locator(".qk-entry.saved")).toContainText("USD 1.80"); expect((await db(a)).expenses.map(e => e.amount)).toEqual([1.8]);
 });
+
+test("given the client's own taxes, the phone shows them before saving, also with no connection, and the invoice carries them", async ({ page, context, otherPage }) => {
+  test.setTimeout(90_000);
+  const a = await start(page);
+  await otherPage.setViewportSize({ width: 1280, height: 900 }); await signIn(otherPage, a.email); await expectSaved(otherPage); await otherPage.goto("/app/settings");
+  await otherPage.getByRole("button", { name: "Set up my taxes" }).click(); await otherPage.getByLabel("Name of tax 1").fill("VAT"); await otherPage.getByLabel("Rate of tax 1").fill("10");
+  await otherPage.getByRole("button", { name: "Save Settings" }).first().click(); await expect.poll(async () => (await a.api.from("tenant_data").select("snapshot").single()).data.snapshot.config.settings?.taxes?.length).toBe(1);
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; }); await page.reload(); await expect(status(page)).toHaveText("All saved");
+  await context.setOffline(true); await page.reload();
+  await page.getByRole("button", { name: /^Invoice/ }).click();
+  await page.getByLabel("Customer").fill("Taxed Shop"); await page.locator(".qk-list button").first().click();
+  await page.getByLabel("Item", { exact: true }).fill("Bracket"); await page.locator(".qk-list button").first().click(); await page.getByLabel("Price of one").fill("200");
+  await expect(page.locator("footer")).toContainText("VAT 10%PKR 20"); await expect(page.locator("footer")).toContainText("TotalPKR 220");
+  await page.getByRole("button", { name: "Save invoice" }).click(); await expect(page.locator(".qk-entry.waiting")).toContainText("PKR 220");
+  await context.setOffline(false); await expect(page.locator(".qk-entry.saved")).toContainText("PKR 220");
+  expect((await db(a)).invoices[0]).toMatchObject({ total: 220, tax_total: 20, net_total: 200 });
+});

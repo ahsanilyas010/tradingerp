@@ -8,11 +8,11 @@
 // for the person, usually none) | conflict (combining failed, reload) | dropped (an edit was made after that).
 import { exportDb, getDb, lastAction, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
 import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
-import { cleanSettings } from "./settings.js";
+import { settingsOf, settingsTable } from "./settings.js";
 import { currencyUse } from "./currency.js";
 import { record, recordIn, replay } from "./merge.js";
 
-export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
+export const makeSnapshot = () => ({ v: 1, db: { ...exportDb(), tax_settings: settingsTable(CONFIG.settings) }, company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
 export const PERMANENT = /not authorized|read-only|not open for writing|permission denied|row-level security/i;
 
@@ -85,7 +85,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     try {
       loadDb({ ...old, ...theirs.db }, old._profile);
       const edition = old._profile, c = theirs.config || {};
-      putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: cleanSettings(c.settings, edition) });
+      putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: settingsOf(theirs, edition) });
       // The books change currency only while nothing is recorded in them. When two people do both at once, an amount
       // could silently count in the wrong currency. So a change that cannot hold is left out with its whole click, and
       // so is what was typed in a currency the books do not have in the end. Exchange rates belong to one currency too.
@@ -119,7 +119,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     return log.length > 0;
   };
   const putAll = ({ company, ...config }) => { if (company) setCompany(company); setConfig(config); };
-  const text = v => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? "(empty)" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  const text = v => (Array.isArray(v) ? v.map(x => (x?.name ? `${x.name} ${x.rate}` : x)).join(", ") : v == null || v === "" ? "(empty)" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
   // Retry temporary failures (network, server) after 5s, 10s, 20s, 40s, then stop. Do not retry a refusal: the person
   // was removed, became a Viewer, or the workspace is closed, and asking again every few seconds cannot help.

@@ -280,3 +280,18 @@ test("a customer added while a colleague changes the currency is kept", async ()
 });
 
 after(() => p?.stop());
+test("two people changing the lines of one taxed document: lines, taxes and total come from one of them", async () => {
+  const doc = (qty, rate, tax) => { const net = qty * rate, t = net * tax / 100; return { items: [{ product_id: "P1", product_name: "Bolt", qty, rate, total: net, net }], total: net + t, tax_total: t, net_total: net, taxes: [{ id: "v", name: "VAT", rate: tax, amount: t }] }; };
+  for (const [table, save] of [["quotes", d => sbPost("upsert", { table: "quotes", label: "Quotation", row: { id: "QT-1", date: "2026-12-23", cust_id: "C1", ...d } })], ["invoices", d => sbPost("upsert_invoice", { invoice: { id: "INV-1000", ...d } })]]) {
+    await save({ ...doc(2, 100, 10), notes: "" }); saved.snapshot.db = { ...saved.snapshot.db, ...exportDb() };
+    // Theirs: another tax and price with the same total as before. Ours: another quantity.
+    const theirs = { ...doc(2, 100, 10), items: doc(1, 200, 10).items, notes: "" };
+    const land = await colleague(() => save(theirs)); seen = []; notes = []; start(); land();
+    await save({ ...doc(3, 100, 10), notes: "mine" }); await settle();
+    const now = online()[table].find(r => /QT-1$|INV-1000$/.test(r.id));
+    assert.deepEqual([now.total, now.tax_total, now.net_total, now.notes], [220, 20, 200, "mine"], table); assert.equal(notes.length, 1, table);
+    assert.deepEqual(notes[0].fields.map(f => f.field).sort(), ["items", "total"], table);
+    p.useMine(notes[0]); await settle(); const mine = online()[table].find(r => r.id === now.id); assert.deepEqual([mine.total, mine.tax_total, mine.net_total], [330, 30, 300], table);
+    p.stop();
+  }
+});

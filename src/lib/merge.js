@@ -34,7 +34,10 @@ function targetOf(action, p) {
   if (DELETES[action]) return { table: DELETES[action], key: "id", id: p.id, gone: true };
   return EDITS[action] || null;
 }
-const NOT_TYPED = new Set(["id", "invoice_id", "purchase_id", "cost", "unit_cost"]);
+const NOT_TYPED = new Set(["id", "invoice_id", "purchase_id", "cost", "unit_cost", "net", "gross", "cost_total"]);
+// Lines, their total and the taxes worked out from them belong together: they come from one person, never mixed.
+const linesEq = (a, b) => same((a || []).map(lineOf), (b || []).map(lineOf));
+const TOGETHER = ["items", "total", "taxes", "tax_total", "tax_claimed", "net_total", "exempt_total", "tax_included"];
 const lineOf = l => Object.entries(l).filter(([k, v]) => !NOT_TYPED.has(k) && v != null && v !== "").map(([k, v]) => `${k}=${v}`).sort();
 /** The record an action is about, as it stands in `db`, with its lines; null when it does not exist. */
 export function recordIn(db, action, params) {
@@ -117,17 +120,17 @@ export function rebase(action, params, was, names, { group = false } = {}) {
   const keep = { [t.key]: id }, clash = [];
   for (const [f, v] of Object.entries(mine)) {
     if (f === t.key) continue;
-    const lines = f === "items" && t.lines, eq = lines ? (a, b) => same((a || []).map(lineOf), (b || []).map(lineOf)) : same;
+    const lines = f === "items" && Array.isArray(v), eq = lines ? linesEq : same;
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
     if (COUNTERS[t.table]?.includes(f)) { keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0); continue; }
     if (STEPS.has(f) && (group || !eq(v, now[f]))) throw new AlreadyChanged(`A colleague already changed ${label(now, id)} to "${now[f]}", so your change to "${v}" was not made.`);
     if (!eq(v, now[f])) clash.push(f);
   }
-  // Lines and their total belong together.
-  if (t.lines && clash.some(f => f === "items" || f === "total")) for (const f of ["items", "total"]) if (f in keep) { delete keep[f]; clash.push(f); }
+  const moved = TOGETHER.filter(f => !(f === "items" ? linesEq : same)(was[f], now[f]));
+  if ((t.lines || Array.isArray(mine.items)) && moved.some(f => !(f in mine) || !(f === "items" ? linesEq : same)(mine[f], now[f]))) for (const f of TOGETHER) if (f in keep) { delete keep[f]; clash.push(f); }
   if (group && clash.length) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so what you did there was not saved. Please check it and do it again if it is still needed.`);
-  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
+  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => (f === "items" || f === "total" || !TOGETHER.includes(f) || !(clash.includes("items") || clash.includes("total"))) && !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
   return { params: t.wrap(keep), now, notes, skip: Object.keys(keep).length === 1 && action !== "insert_product" };
 }
 function shown(f, v) {

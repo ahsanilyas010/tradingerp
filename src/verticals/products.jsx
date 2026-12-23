@@ -8,6 +8,8 @@ import { fmt } from "../lib/config.js";
 import { PROFILES } from "../data/profiles.js";
 import { nextId } from "./exporter/common.jsx";
 import { listOf, options, startWith } from "../lib/settings.js";
+import { taxesOn } from "../lib/taxes.js";
+import { ProductTaxes } from "../apt/TaxFields.jsx";
 
 const RAW = "Raw Material";
 const NEW = { name: "", category: "", trade_price: "", cost_price: "", retail_price: "", current_stock: 0, min_stock: 0, barcode: "", weight_kg: "", per_carton: "", active: true };
@@ -38,7 +40,7 @@ export const ProductsPage = ({ ctx }) => {
     if (isExporter && !(nums.weight_kg > 0)) return ctx.notify("Enter the weight of one piece: freight is charged per kg", "err");
     setBusy(true);
     try {
-      const row = { name, category: f.category, unit: f.unit, barcode: f.barcode, active: f.active, type: isRaw ? "raw" : key === "services" ? "service" : "finished", trade_price: 0, cost_price: 0, retail_price: nums.trade_price || 0, ...(isExporter ? { per_carton: 1 } : {}), ...nums };
+      const row = { name, category: f.category, unit: f.unit, barcode: f.barcode, active: f.active, type: isRaw ? "raw" : key === "services" ? "service" : "finished", trade_price: 0, cost_price: 0, retail_price: nums.trade_price || 0, ...(isExporter ? { per_carton: 1 } : {}), ...(taxesOn() ? { tax_ids: f.tax_ids ?? null } : {}), ...nums };
       if (f.id) await sbPost("update_product", { id: f.id, ...row });
       else await sbPost("insert_product", { product: { id: nextId(rows, "P"), ...row } });
       ctx.notify(f.id ? "✅ Product updated" : "✅ Product added"); setF(null); reload(); await ctx.loadData(true);
@@ -70,6 +72,7 @@ export const ProductsPage = ({ ctx }) => {
           {isExporter && <Inp label="Weight per piece (kg)" type="number" value={f.weight_kg} onChange={e => set("weight_kg", e.target.value)} />}
           {isExporter && <Inp label="Pieces per carton" type="number" value={f.per_carton} onChange={e => set("per_carton", e.target.value)} />}
         </div>
+        <ProductTaxes value={f.tax_ids} onChange={v => set("tax_ids", v)} />
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 600, color: G.ink, cursor: "pointer" }}><input type="checkbox" checked={f.active !== false} onChange={e => set("active", e.target.checked)} /> Active</label>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setF(null)}>Cancel</Btn><Btn disabled={busy} onClick={save}>{busy ? "Saving…" : "💾 Save"}</Btn></div>
       </div></Modal>}

@@ -18,6 +18,8 @@ import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
 import { esc, invoicePost, openPrintable } from "../lib/invoiceDoc.js";
 import { balances } from "../data/settleRules.js";
 import { AccountSel } from "./AccountSel.jsx";
+import { ProductTaxes, TaxPick, TaxTotals, linesTaxed } from "./TaxFields.jsx";
+import { priceWithTax, withTaxes } from "../data/taxDocs.js";
 import { CONFIG, fmt, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
@@ -241,7 +243,7 @@ export const PdfBtn = ({ invId, pdfUrl, onGenerate, sm }) => {
 };
 
 // ── Invoice Line Items (fetched on demand) ───────────────────
-export const InvoiceItems = ({ invId }) => {
+export const InvoiceItems = ({ invId, inv }) => {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState("");
 
@@ -270,7 +272,7 @@ export const InvoiceItems = ({ invId }) => {
           <span style={{fontWeight:700,fontSize:11}}>{fmt(it.total || it.qty*it.rate)}</span>,
         ])}
       />
-      <div style={{textAlign:"right",fontWeight:800,fontSize:12,color:G.ink,padding:"8px 4px 0"}}>Items Total: {fmt(total)}</div>
+      {inv?.taxes?.length&&inv.status!=="VOIDED"?<div style={{display:"flex",justifyContent:"flex-end",padding:"8px 4px 0"}}><TaxTotals doc={inv} items={items}/></div>:<div style={{textAlign:"right",fontWeight:800,fontSize:12,color:G.ink,padding:"8px 4px 0"}}>Items Total: {fmt(total)}</div>}
     </div>
   );
 };
@@ -554,24 +556,23 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         product_name: pr ? pr.name : (item.pname || item.product_name || ""),
         qty: Number(item.qty) || 0,
         rate: Number(item.rate) || 0,
-        total: (Number(item.qty) || 0) * (Number(item.rate) || 0),
+        tax_ids: item.tax_ids,
         notes: item.notes || "",
       };
     });
     const invId = formData.invId || formData.id || nextInvoiceId();
-    const invTotal = enrichedItems.reduce((s,i)=>s+i.total,0);
+    const sums = withTaxes("sales", enrichedItems), invTotal = sums.total;
     await sbPost("upsert_invoice", {
       invoice: {
         id: invId,
         date: formData.date,
         cust_id: formData.custId,
         cust_name: custName,
-        total: invTotal,
         status: formData.status || "Unpaid",
         pay_terms: formData.payTerms,
         created_by: user.email, created_by_name: user.displayName,
         notes: formData.notes,
-        items: enrichedItems,
+        ...sums,
       }
     });
     let pdfUrl = null;
@@ -596,11 +597,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           product_name: pr ? pr.name : (item.pname || item.product_name || ""),
           qty: Number(item.qty) || 0,
           rate: Number(item.rate) || 0,
-          total: (Number(item.qty) || 0) * (Number(item.rate) || 0),
+          tax_ids: item.tax_ids,
           notes: item.notes || "",
         };
       });
-      const invTotal = enrichedItems.reduce((s,i)=>s+i.total,0);
+      const sums = withTaxes("sales", enrichedItems, { before: formData.before }), invTotal = sums.total;
       const invId = formData.invId || formData.id;
       await sbPost("upsert_invoice", {
         invoice: {
@@ -608,11 +609,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           date: formData.date,
           cust_id: formData.custId,
           cust_name: custName,
-          total: invTotal,
           status: formData.status,
           pay_terms: formData.payTerms,
           notes: formData.notes,
-          items: enrichedItems,
+          ...sums,
         }
       });
       let editPdfUrl = null;
@@ -675,8 +675,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const savePurchase = async (d) => {
     try {
       const poId = d.id || `PO-${Date.now()}`;
-      const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, total: (Number(it.qty) || 0) * (Number(it.rate) || 0), notes: it.notes || "" }));
-      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), items } });
+      const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, tax_ids: it.tax_ids, notes: it.notes || "" }));
+      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), ...withTaxes("purchases", items, { before: d.before }) } });
       if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}`, account_id: d.account_id } });
       notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
@@ -748,7 +748,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       {id:"cheques",   label:"Cheques"},
       {id:"cashflow",  label:"Cash Flow"},
       {id:"ledger",    label:"General Ledger"},
-      {id:"tax",       label:"Sales Tax"},
+      {id:"tax",       label:"Taxes"},
     ]},
     ...(vertical.riderHub?[{group:"Rider Hub",items:[
       {id:"rider-orders",   label:"Rider Orders",  badge:pendingRiderOrders||null},
@@ -1417,7 +1417,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||startWith("payTerms","COD"),notes:editing?.notes||prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
         const [loading, setLoading] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(!!editing);
-        const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const doc=withTaxes("sales",f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing});
         const short=products.filter(p=>p.stocked&&f.items.reduce((s,i)=>s+(i.pid===p.id?+i.qty||0:0),0)>p.currentStock);
 
         useEffect(()=>{
@@ -1426,7 +1426,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           sbPost("invoice_items",{invoice_id:editing.id})
             .then(d=>{
               if(!on) return;
-              const items=(Array.isArray(d)&&d.length)?d.map(it=>({pid:it.product_id||it.pid,pname:it.product_name||it.pname,qty:it.qty,rate:it.rate})):[{pid:"",qty:1,rate:0}];
+              const items=(Array.isArray(d)&&d.length)?d.map(it=>({pid:it.product_id||it.pid,pname:it.product_name||it.pname,qty:it.qty,rate:it.rate,tax_ids:it.tax_ids})):[{pid:"",qty:1,rate:0}];
               setF(p=>({...p,items}));
               setItemsLoading(false);
             })
@@ -1439,7 +1439,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           if (f.items.some(item => !item.pid)) { notify("Please select a product for all lines", "err"); return; }
           setLoading(true);
           try {
-            if (editing) await editInvoice({...f, invId: editing.id});
+            if (editing) await editInvoice({...f, invId: editing.id, before: editing});
             else await saveInvoice(f);
           } catch(e) {
             // Error is handled inside saveInvoice/editInvoice
@@ -1455,6 +1455,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             if(pr){
               it[i].rate=pr.tradePrice;
               it[i].pname=pr.name;
+              delete it[i].tax_ids;   // a different product can carry different taxes
             }
           }
           return{...p,items:it};
@@ -1488,12 +1489,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 <Inp type="number" value={item.rate} onChange={e=>setLine(idx,"rate",e.target.value)} placeholder="Rate"/>
                 <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark,display:"flex",alignItems:"center"}}>{fmt((+item.qty||0)*(+item.rate||0))}</div>
                 <button onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==idx)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
+                {linesTaxed(editing)&&<TaxPick side="sales" productId={item.pid} value={item.tax_ids} before={editing} onChange={v=>setLine(idx,"tax_ids",v)}/>}
               </div>
             ))}
             {!editing&&short.length>0&&<div style={{fontSize:11,fontWeight:700,color:G.amber}}>⚠ More than you have in stock: {short.map(p=>`${p.name} (${p.currentStock} left)`).join(", ")}. You can still save; stock will go below zero.</div>}
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:4}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginTop:4}}>
               <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,{pid:"",qty:1,rate:0}]}))}>+ Line</Btn>
-              <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
+              <TaxTotals doc={doc}/>
             </div>
             <div style={{background:"#E8F0FE",borderRadius:8,padding:"9px 12px",fontSize:11,color:G.blue,fontWeight:600}}>
               🖨 Invoice document is generated in your browser and opens in a new tab (Print → Save as PDF)
@@ -1524,7 +1526,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             ))}
           </div>
           {/* Line items detail */}
-          <InvoiceItems invId={inv.id}/>
+          <InvoiceItems invId={inv.id} inv={inv}/>
           {/* PDF Button — prominently placed */}
           <div style={{background:"#E3F2FD",borderRadius:10,padding:"12px 14px",marginBottom:14,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
             <div>
@@ -1756,14 +1758,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             if(!on) return;
             // A purchase from before stock was tracked: its goods are already in the stock count, so leave stock alone.
             setOld(!editing.moves_stock&&editing.status!=="Ordered"&&d.some(i=>i.product_id));
-            setF(p=>({...p,items:d.length?d.map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:editing.total}]}));
+            setF(p=>({...p,items:d.length?d.map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate,tax_ids:i.tax_ids})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:editing.total}]}));
             setReady(true);
           }).catch(e=>{ if(on) notify("❌ Could not load items: "+e.message,"err"); });
           return ()=>{on=false;};
         },[]);
-        const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const doc=withTaxes("purchases",f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing}), total=doc.total;
         const setLine=(i,patch)=>setF(p=>({...p,items:p.items.map((x,j)=>j===i?{...x,...patch}:x)}));
-        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,pr?{pid:v,pname:pr.name,rate:pr.cost||""}:{pid:v,pname:"",rate:""});};
+        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,{tax_ids:undefined,...(pr?{pid:v,pname:pr.name,rate:pr.cost||""}:{pid:v,pname:"",rate:""})});};
         const save=async()=>{
           if(!f.vendorId){notify("Select a vendor","err");return;}
           if(!f.items.length||f.items.some(i=>!i.pid)){notify("Select a product on every line","err");return;}
@@ -1773,7 +1775,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           if(f.paid!==""&&(!validNum(f.paid)||+f.paid<0)){notify("Paid amount is invalid","err");return;}
           if(+f.paid>total){notify("Paid cannot exceed total","err");return;}
           setBusy(true);
-          await savePurchase({...f,id:editing?.id,total,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
+          await savePurchase({...f,id:editing?.id,before:editing,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
           setBusy(false);
         };
         return(
@@ -1805,11 +1807,12 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 <Inp type="number" value={it.rate} onChange={e=>setLine(i,{rate:e.target.value})} placeholder="Cost each"/>
                 <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark}}>{fmt((+it.qty||0)*(+it.rate||0))}</div>
                 <button aria-label="Remove line" onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==i)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
+                {linesTaxed(editing)&&<TaxPick side="purchases" productId={it.pid} value={it.tax_ids} before={editing} onChange={v=>setLine(i,{tax_ids:v})}/>}
               </div>
             ))}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
               <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,blank]}))}>+ Line</Btn>
-              <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
+              <TaxTotals doc={doc}/>
             </div>
             {old?<div style={{fontSize:11,color:G.muted}}>This purchase is from before stock was tracked, so changing it does not change stock.</div>
               :<label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
@@ -2453,7 +2456,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       setBusy(true);
       try {
         // Whitelist real product columns (the products table has no sale_price or unit column).
-        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),cost_price:Number(form.cost_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
+        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),cost_price:Number(form.cost_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active,...(linesTaxed()?{tax_ids:form.tax_ids??null}:{})};
         if(pModal==="add"){await sbPost("insert_product",{product:prod});notify("✅ Product added");}
         else{await sbPost("update_product",{id:form.id,...prod});notify("✅ Product updated");}
         setPModal(null); await loadSupabase(true);
@@ -2497,6 +2500,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 <Inp label="Current Stock" type="number" value={form.current_stock||0} onChange={e=>setForm(f=>({...f,current_stock:e.target.value}))}/>
                 <Inp label="Min Stock" type="number" value={form.min_stock||0} onChange={e=>setForm(f=>({...f,min_stock:e.target.value}))}/>
               </div>
+              <ProductTaxes value={form.tax_ids} onChange={v=>setForm(f=>({...f,tax_ids:v}))}/>
               <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
                 <input type="checkbox" checked={!!form.active} onChange={e=>setForm(f=>({...f,active:e.target.checked}))}/> Active (visible to riders)
               </label>
@@ -2832,7 +2836,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       setForm(f => ({ ...f, gas_invoice_id: id }));
       if (!id) return;
       const lines = (await sbPost("invoice_items", { invoice_id: id })).filter(l => l.product_id);
-      if (lines.length) setFormItems(lines.map(l => ({ product_id: l.product_id, qty: Number(l.qty), trade_price: Number(l.qty) ? Number(l.total ?? l.qty*l.rate)/Number(l.qty) : 0 })));
+      if (lines.length) setFormItems(lines.map(l => ({ product_id: l.product_id, qty: Number(l.qty), trade_price: Number(l.qty) ? Math.round(Number(l.gross ?? l.total ?? l.qty*l.rate)/Number(l.qty)*1e4)/1e4 : 0 })));
     }
     async function removeReturn(r) {
       if (!confirm(`Delete return #${r.return_no}, ${fmt(r.total)}? This cannot be undone.`)) return;
@@ -2851,7 +2855,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     function pickProduct(idx, pid) {
       const p = products.find(x => x.id === pid);
       if (!p) return;
-      setFormItems(prev => prev.map((it,i) => i===idx ? { ...it, product_id: p.id, trade_price: p.tradePrice } : it));
+      setFormItems(prev => prev.map((it,i) => i===idx ? { ...it, product_id: p.id, trade_price: priceWithTax(p.id, p.tradePrice) } : it));
     }
 
     const filtered = (returns||[]).filter(r => {
@@ -2982,7 +2986,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                       {products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
                     </Sel>
                     <Inp label={idx===0?"Qty":""} type="number" min={0} step="any" value={it.qty} onChange={e=>updateItem(idx,"qty",e.target.value)}/>
-                    <Inp label={idx===0?"Price":""} type="number" min={0} step="any" value={it.trade_price} onChange={e=>updateItem(idx,"trade_price",e.target.value)}/>
+                    <Inp label={idx===0?(linesTaxed()?"Price with tax":"Price"):""} type="number" min={0} step="any" value={it.trade_price} onChange={e=>updateItem(idx,"trade_price",e.target.value)}/>
                     <button type="button" onClick={()=>setFormItems(prev=>prev.filter((_,i)=>i!==idx))} style={{background:G.pink,border:"none",borderRadius:7,padding:"6px 10px",color:G.red,cursor:"pointer",fontWeight:700,alignSelf:"flex-end"}}>✕</button>
                   </div>
                 ))}

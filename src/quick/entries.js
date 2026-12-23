@@ -3,6 +3,8 @@
 // stock and payment rules hold. The same entry can be applied to any newer copy of the workspace, and only counts once.
 // A later assistant can create the same entries: check them with `problemWith`, show them to the person, then add them.
 import { getDb, sbPost } from "../data/mockApi.js";
+import { withTaxes } from "../data/taxDocs.js";
+import { taxDocument, taxesOn, totalLines } from "../lib/taxes.js";
 import { CONFIG, todayStr, dayStr, roundMoney } from "../lib/config.js";
 import { nextInvoiceId, startWith } from "../lib/settings.js";
 
@@ -19,8 +21,23 @@ const num = v => Number(v) || 0;
 const norm = s => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
 const lineTotal = i => roundMoney(num(i.qty) * num(i.rate));
-export const linesTotal = items => roundMoney(items.reduce((s, i) => s + lineTotal(i), 0));
-export const amountOf = e => (e.kind === "quote" || e.kind === "invoice" ? linesTotal(e.data.items) : e.kind === "stock" ? null : num(e.data.amount));
+/**
+ * Fixes the taxes the person sees on the form in the entry: `tax` is { taxes, included }, or null when the client has
+ * not set taxes up. A rate that changes while the entry waits to be sent then cannot change what was agreed.
+ */
+export const withSeenTaxes = (d, book) => (book.tax === undefined ? d : { ...d, tax: book.tax, items: d.items.map(({ tax_ids, ...i }) => (book.tax ? { ...i, tax_ids: seenIds(i, book) } : i)) }); // eslint-disable-line no-unused-vars
+const seenIds = (i, book) => { const own = book.products.find(p => p.id === i.product_id)?.tax_ids; return book.tax.taxes.filter(t => (own ? own.includes(t.id) : t.auto)).map(t => t.id); };
+// The client's own taxes are part of the total, as on the full screens. An entry without `tax` takes the current ones.
+const priced = (items, tax) => {
+  const lines = items.map(i => ({ ...i, qty: num(i.qty), rate: num(i.rate) }));
+  if (tax === undefined) return withTaxes("sales", lines);
+  const totals = lines.map(i => ({ ...i, total: lineTotal(i) })), seen = tax || (taxesOn() && { taxes: [] });     // set up since: this one stays without
+  return seen ? taxDocument(totals, seen) : { items: totals, total: roundMoney(totals.reduce((s, i) => s + i.total, 0)) };
+};
+export const linesTotal = d => priced(d.items, d.tax).total;
+/** The lines under a form or a message: subtotal, each tax, total. */
+export const totalsOf = d => { const doc = priced(d.items, d.tax); return doc.taxes?.length ? totalLines(doc, doc.items.reduce((s, i) => s + i.total, 0)) : [{ label: "Total", value: doc.total, strong: true }]; };
+export const amountOf = e => (e.kind === "quote" || e.kind === "invoice" ? linesTotal(e.data) : e.kind === "stock" ? null : num(e.data.amount));
 
 export function blankEntry(kind) {
   const date = todayStr();
@@ -63,14 +80,14 @@ async function customerFor(party, entry) {
 const APPLY = {
   async quote(e, d, ref) {
     const c = await customerFor(d.party, e);
-    const items = d.items.map(i => ({ product_id: i.product_id, product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate) }));
-    const row = await sbPost("upsert", { table: "quotes", prefix: "QT", label: "Quotation", row: { ...(ref ? { id: ref } : {}), entry_id: e.id, date: d.date, valid_until: d.valid_until, cust_id: c.id, cust_name: c.name, items, total: linesTotal(items), notes: d.notes, status: "Draft", created_by: e.by } });
+    const items = d.items.map(i => ({ product_id: i.product_id, product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), tax_ids: i.tax_ids }));
+    const row = await sbPost("upsert", { table: "quotes", prefix: "QT", label: "Quotation", row: { ...(ref ? { id: ref } : {}), entry_id: e.id, date: d.date, valid_until: d.valid_until, cust_id: c.id, cust_name: c.name, ...priced(items, d.tax), notes: d.notes, status: "Draft", created_by: e.by } });
     return row.id;
   },
   async invoice(e, d, ref) {
     const c = await customerFor(d.party, e), db = getDb(), id = ref || nextInvoiceId(db.invoices);
-    const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), total: lineTotal(i), notes: "" }));
-    await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, total: linesTotal(items), status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: e.by, notes: d.notes, items } });
+    const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), total: lineTotal(i), notes: "", tax_ids: i.tax_ids }));
+    await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: e.by, notes: d.notes, ...priced(items, d.tax) } });
     return id;
   },
   async payment(e, d) {
@@ -118,5 +135,5 @@ export async function applyEntry(entry, version, ref) {
 /** A short message to send to the customer. */
 export function shareText(e, ref, company, money) {
   const d = e.data, head = `${KINDS[e.kind].label} ${ref} from ${company}`;
-  return [head, `For: ${d.party.name}`, `Date: ${d.date}`, "", ...d.items.map(i => `${i.name}: ${i.qty} x ${money(i.rate)} = ${money(lineTotal(i))}`), "", `Total: ${money(linesTotal(d.items))}`, d.valid_until && `Valid until: ${d.valid_until}`, d.notes].filter(x => x != null && x !== false).join("\n").trim();
+  return [head, `For: ${d.party.name}`, `Date: ${d.date}`, "", ...d.items.map(i => `${i.name}: ${i.qty} x ${money(i.rate)} = ${money(lineTotal(i))}`), "", ...totalsOf(d).map(l => `${l.label}: ${money(l.value)}`), d.valid_until && `Valid until: ${d.valid_until}`, d.notes].filter(x => x != null && x !== false).join("\n").trim();
 }

@@ -7,6 +7,7 @@ import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, is
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
+import { taxesOn } from "../lib/taxes.js";
 import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices, useCredit } from "./settleRules.js";
 
 let DB = null;
@@ -54,6 +55,8 @@ function nextNumber(rows, prefix) {
 function removeRow(table, id, key = "id") { const db = getDb(); db[table] = db[table].filter(r => r[key] !== id); }
 
 // An edit leaves out (undefined) what it does not change.
+// Once a client has set taxes up, a new document without any says so. One from before that says nothing at all.
+const noTaxes = () => (taxesOn() ? { taxes: [] } : {});
 const given = row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined));
 
 // Small artificial latency so loading states still render like the real system.
@@ -133,7 +136,7 @@ function perform(action, params) {
       const { items, ...rest } = params.invoice, header = given(rest);
       const existing = byId("invoices", header.id);
       if (existing) guardReturned(db, header.id, { header, items });
-      if (existing) Object.assign(existing, header); else db.invoices.unshift({ pdf_url: "", notes: "", moves_stock: true, ...header });
+      if (existing) Object.assign(existing, header); else db.invoices.unshift({ pdf_url: "", notes: "", moves_stock: true, ...noTaxes(), ...header });
       if (items?.length) {
         const previous = db.invoice_items.filter(i => i.invoice_id === header.id);
         const lines = items.map(it => ({ id: uuid(), ...it, invoice_id: header.id }));
@@ -165,7 +168,7 @@ function perform(action, params) {
     case "upsert_purchase": {
       const { items, ...header } = params.purchase;
       const isNew = !byId("vendors_purchases", header.id);
-      const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...header } : header);
+      const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...noTaxes(), ...header } : header);
       if (items?.length) { db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== header.id); items.forEach(it => db.purchase_items.push({ id: uuid(), ...it, purchase_id: header.id })); }
       syncPurchase(db, byId("vendors_purchases", header.id));
       useCredit(db, "Made", byId("vendors_purchases", header.id).vendor_id);
