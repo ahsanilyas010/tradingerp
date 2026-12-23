@@ -46,7 +46,7 @@ Set up Supabase:
 The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run `supabase/standalone` (001 to 007) there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role, so it stops with an error if it finds other apps. Use these instead:
 
 - `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
-- `supabase/migrations/008_auth_mail_and_copies.sql` and `009_my_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
+- `supabase/migrations/008_auth_mail_and_copies.sql`, `009_my_settings.sql` and `010_site_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
 
 Do not use `supabase db push`, `db pull`, `migration repair` or `migration fetch` with that project. Its migration history belongs to all of its apps, so the CLI reports versions that are missing here; that is expected. `repair` would erase the other apps' history, and `pull` and `fetch` would copy their database design into this public repository. Run each new TradeDesk file on its own instead.
@@ -77,7 +77,7 @@ A new account works straight away; until the emailed link is opened, the workspa
 
 Daily copies: `copy_tenant_data()` runs every night at 20:15 UTC through `pg_cron` and stores each workspace that changed in `tenant_data_copies`, kept for 30 days. `008_auth_mail_and_copies.sql` shows how to restore one. **They sit in the same database, so they do not replace real database backups** (a paid Supabase plan).
 
-The terms of service and privacy policy are in `src/legal/Legal.jsx`. Update them when hosting, the email provider or the trial changes.
+Site settings: the founder changes the WhatsApp number, contact email, plans and prices, trial length, people per workspace, and all text of the terms, the privacy policy and the home page on the founder dashboard (`/founder/settings`), without a new version of the site. They are stored in `tradedesk_site_settings` (`010_site_settings.sql`); until something is saved, the values in `src/lib/site.js` and `src/lib/siteText.js` are used. Visitors can read everything there except the plans and prices. Update the terms and the privacy policy when hosting or the email provider changes.
 
 Roles decide which screens a person can open (defined in `src/lib/access.js`, shown as a table on the Team screen):
 
@@ -94,7 +94,7 @@ Menu items, quick actions, search results, alerts and the dashboard's financial 
 
 Several people can use one workspace, but the data is a single snapshot, so every save carries the version it started from. If a colleague saved first, the database refuses the late save and the app shows a blocking "Your last change was not saved" dialog with a Reload button instead of silently overwriting; an idle tab is told when a colleague has saved newer data, and an edit made after that warning raises the same dialog. Two people editing at the same moment will therefore sometimes have to reload and redo an edit. True simultaneous editing needs per-record tables, which is the next architectural step.
 
-How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one workspace per login, concurrent edits are detected but not merged (see above), and the snapshot approach suits thousands of records per tenant, not millions. Plan prices used for the revenue estimate are placeholders in `src/founder/Founder.jsx`.
+How isolation works: every table has row-level security, so a login can only read its own tenant's rows; plan, status and founder rights cannot be changed from the browser. Each tenant's business data is stored as one JSON snapshot (`tenant_data`) that is saved a moment after every change. Known limits: one workspace per login, concurrent edits are detected but not merged (see above), and the snapshot approach suits thousands of records per tenant, not millions.
 
 ## Run locally
 
@@ -107,7 +107,7 @@ Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a stati
 
 ## Page addresses
 
-Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `/forgot`, `/founder`, `/terms`, `/privacy`, `/app/<screen>` for a customer's workspace and `/demo/<edition>/<screen>` for the public demo. A signed-out visitor who opens an `/app/…` or `/founder` address signs in first and then continues to it. Screens outside a person's role stay closed (`src/lib/access.js`). Join, reset and confirm links carry their one-use token after a `#` (`/reset#TOKEN`) on purpose: browsers never send that part to a server, so it cannot end up in access logs. Addresses from before December 2026 (`/#login`, `/#reset=TOKEN`) still work.
+Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `/forgot`, `/founder`, `/founder/settings`, `/terms`, `/privacy`, `/app/<screen>` for a customer's workspace and `/demo/<edition>/<screen>` for the public demo. A signed-out visitor who opens an `/app/…` or `/founder` address signs in first and then continues to it. Screens outside a person's role stay closed (`src/lib/access.js`). Join, reset and confirm links carry their one-use token after a `#` (`/reset#TOKEN`) on purpose: browsers never send that part to a server, so it cannot end up in access logs. Addresses from before December 2026 (`/#login`, `/#reset=TOKEN`) still work.
 
 ## Quick entry on phones
 
@@ -126,7 +126,7 @@ npx playwright test pages  # only tests/pages.spec.js, once the test copy is run
 npm run test:stop          # removes the test copy
 ```
 
-`npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, and one customer never reaching another's data.
+`npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, the founder's site settings, and one customer never reaching another's data.
 
 GitHub runs them on every pull request (`.github/workflows/tests.yml`). Pushes to working branches and `staging` are never held up; only a merge into `main` needs them to pass. The rules for stock and profit are in `src/data/stockRules.js`. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
 
@@ -143,12 +143,14 @@ src/
   lib/router.js           page addresses
   auth/AuthPage.jsx       sign in, register, reset password, confirm email
   settings/MySettings.jsx each person's own settings
+  founder/SiteSettings.jsx  what the founder changes without code
   legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
   quick/                  quick entry for phones
   lib/workspace.js        opens a tenant's workspace in memory
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
+  lib/site.js             site settings and their starting values
   lib/config.js           runtime settings (company, currency, tax)
   lib/invoiceDoc.js       in-browser invoice / printable documents
   lib/exportCalc.js       Exporter edition rules: FX, freight slabs, local delivery, landed cost

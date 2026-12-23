@@ -1,7 +1,9 @@
 // Local demo backend: accounts, tenants and data live in this browser's localStorage. It mirrors the
 // Supabase backend so the whole sign-up, workspace and founder flow can be tried with no setup.
 // NOT secure and NOT shared between devices. Production uses Supabase (see supabase.js).
-const K = { invites: "td.local.invites", users: "td.local.users", tenants: "td.local.tenants", members: "td.local.members", founders: "td.local.founders", session: "td.local.session", data: id => `td.local.data.${id}` };
+import { readSite } from "../lib/site.js";
+
+const K = { site: "td.local.site", invites: "td.local.invites", users: "td.local.users", tenants: "td.local.tenants", members: "td.local.members", founders: "td.local.founders", session: "td.local.session", data: id => `td.local.data.${id}` };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -50,6 +52,8 @@ export async function createLocalBackend() {
   const readData = id => { const d = read(K.data(id), null); return d ? (d.snapshot ? d : { snapshot: d, version: 1 }) : null; };   // older entries were a bare snapshot
   const tenantStatsFor = t => { const snap = readData(t.id)?.snapshot; if (!snap) return t.stats || { invoices: 0, customers: 0, data_kb: 0 }; return { invoices: snap.db?.invoices?.length || 0, customers: snap.db?.customers?.length || 0, data_kb: Math.round(JSON.stringify(snap).length / 1024) }; };
   const myMembership = () => { const me = sessionUser(); const mem = me && read(K.members, []).find(m => m.user_id === me.id); if (!mem) throw new Error("not authorized"); return { me, mem }; };
+  const needFounder = () => { const u = sessionUser(); if (!u || !read(K.founders, []).includes(u.id)) throw new Error("not authorized"); };
+  const site = () => readSite(read(K.site, {}).public);
   const INVITE_BAD = "This invitation is invalid, has expired, or was sent to a different email address.";
   const findInvite = (token, email) => read(K.invites, []).find(i => i.token === token && !i.accepted_at && new Date(i.expires_at) > new Date() && norm(i.email) === norm(email));
   const isOpen = t => t.status === "active" || (t.status === "trial" && new Date(t.trial_ends_at) > new Date());
@@ -77,7 +81,7 @@ export async function createLocalBackend() {
       }
       const salt = uid(), id = uid(), tid = uid(), now = new Date().toISOString();
       write(K.users, [...users, { id, email, name: fullName, salt, hash: await hash(password, salt) }]);
-      write(K.tenants, [...read(K.tenants, []), { id: tid, name: company, edition, seed_mode: seedMode || "sample", plan: "trial", status: "trial", trial_ends_at: new Date(Date.now() + 14 * DAY).toISOString(), created_at: now, country: country || "", phone: phone || "", notes: "" }]);
+      write(K.tenants, [...read(K.tenants, []), { id: tid, name: company, edition, seed_mode: seedMode || "sample", plan: "trial", status: "trial", trial_ends_at: new Date(Date.now() + site().trialDays * DAY).toISOString(), created_at: now, country: country || "", phone: phone || "", notes: "" }]);
       write(K.members, [...read(K.members, []), { tenant_id: tid, user_id: id, email, full_name: fullName, role: "owner", created_at: now, last_seen_at: now }]);
       localStorage.setItem(K.session, id); emit("SIGNED_IN");
       return { needsConfirm: false };
@@ -130,7 +134,7 @@ export async function createLocalBackend() {
       const open = read(K.invites, []).filter(i => i.tenant_id === mem.tenant_id && !i.accepted_at && new Date(i.expires_at) > new Date());
       // The same address again keeps its link (it may already be in an email); only the role and the 7 days change.
       const live = open.find(i => norm(i.email) === em);
-      if (!live && read(K.members, []).filter(m => m.tenant_id === mem.tenant_id).length + open.length >= 25) throw new Error("Team size limit reached.");   // only a NEW invitation counts against the limit, as in the database
+      if (!live && read(K.members, []).filter(m => m.tenant_id === mem.tenant_id).length + open.length >= site().teamLimit) throw new Error("Team size limit reached.");   // only a NEW invitation counts against the limit, as in the database
       if (live && mem.role !== "owner" && (live.role === "admin" || role === "admin")) throw new Error("Only the owner can change an admin invitation.");
       const inv = live ? { ...live, role, expires_at: new Date(Date.now() + 7 * DAY).toISOString() }
         : { id: uid(), tenant_id: mem.tenant_id, email: em, role, token: (uid() + uid()).replace(/-/g, ""), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * DAY).toISOString(), accepted_at: null };
@@ -161,8 +165,15 @@ export async function createLocalBackend() {
       write(K.members, read(K.members, []).map(m => (m.tenant_id === mem.tenant_id && m.user_id === userId ? { ...m, role } : m)));
     },
     async touch() { const u = sessionUser(); if (!u) return; write(K.members, read(K.members, []).map(m => (m.user_id === u.id ? { ...m, last_seen_at: new Date().toISOString() } : m))); },
+    async siteSettings() { return read(K.site, {}).public || {}; },
+    async founderSiteSettings() { needFounder(); return { public: {}, private: {}, updated_at: null, ...read(K.site, {}) }; },
+    async founderSaveSiteSettings(pub, priv) {
+      needFounder(); const kept = priv.plans.map(p => p.id), t = read(K.tenants, []).find(x => x.plan !== "trial" && !kept.includes(x.plan));
+      if (t) throw new Error(`${t.name} is on a plan you removed. Move them to another plan first.`);
+      write(K.site, { public: pub, private: priv, updated_at: new Date().toISOString() });
+    },
     async founderOverview() {
-      const u = sessionUser(); if (!u || !read(K.founders, []).includes(u.id)) throw new Error("not authorized");
+      needFounder();
       const members = read(K.members, []);
       const tenants = read(K.tenants, []).map(t => {
         const ms = members.filter(m => m.tenant_id === t.id), owner = ms.find(m => m.role === "owner") || ms[0], st = tenantStatsFor(t);
@@ -172,7 +183,7 @@ export async function createLocalBackend() {
       return { tenants, members: members.map(({ user_id, ...m }) => m) };
     },
     async founderSetTenant(id, p) {
-      const u = sessionUser(); if (!u || !read(K.founders, []).includes(u.id)) throw new Error("not authorized");
+      needFounder();
       write(K.tenants, read(K.tenants, []).map(t => (t.id === id ? { ...t, ...Object.fromEntries(Object.entries({ status: p.status, plan: p.plan, trial_ends_at: p.trial_ends_at, notes: p.notes }).filter(([, v]) => v != null)) } : t)));
     },
   };

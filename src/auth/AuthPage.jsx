@@ -4,6 +4,7 @@ import { ArrowLeft, Eye, EyeOff, Mail, ShieldCheck, Boxes, AlertTriangle, CheckC
 import { VERTICAL_LIST } from "../verticals/index.js";
 import { THEMES } from "../lib/theme.js";
 import { LOCAL_FOUNDER } from "../backend/local.js";
+import { useSite } from "../lib/site.js";
 
 export const wrap = { minHeight: "100vh", background: "radial-gradient(1200px 600px at 20% -10%, #1E1B4B 0%, #0B1020 55%, #060912 100%)", color: "#fff", fontFamily: "'DM Sans',system-ui,sans-serif", display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 16px 48px", position: "relative", overflow: "hidden" };
 export const card = { width: "100%", maxWidth: 520, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 20, padding: 26, backdropFilter: "blur(10px)", position: "relative" };
@@ -39,6 +40,7 @@ export const Shell = ({ backend, onHome, children }) => (
 );
 
 export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) {
+  const { trialDays } = useSite();
   const [f, setF] = useState({ fullName: "", company: "", email: "", phone: "", password: "", edition: "distribution", seedMode: "sample", agree: false });
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
@@ -66,13 +68,13 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
     } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
 
-  if (done === "confirm") return <Shell backend={backend} onHome={onHome}><div style={card}><div style={{ textAlign: "center" }}><Mail size={40} color="#67E8F9" /><h2 style={{ fontSize: 24, margin: "12px 0 6px" }}>Check your email</h2><p style={{ opacity: 0.8, lineHeight: 1.6, fontSize: 14 }}>We sent a confirmation link to <b>{f.email}</b>. Open it, then sign in to start your 14-day trial.</p><button style={{ ...btn, marginTop: 14 }} onClick={() => go("login")}>Go to sign in</button></div></div></Shell>;
+  if (done === "confirm") return <Shell backend={backend} onHome={onHome}><div style={card}><div style={{ textAlign: "center" }}><Mail size={40} color="#67E8F9" /><h2 style={{ fontSize: 24, margin: "12px 0 6px" }}>Check your email</h2><p style={{ opacity: 0.8, lineHeight: 1.6, fontSize: 14 }}>We sent a confirmation link to <b>{f.email}</b>. Open it, then sign in to start your {trialDays}-day trial.</p><button style={{ ...btn, marginTop: 14 }} onClick={() => go("login")}>Go to sign in</button></div></div></Shell>;
 
   const ed = VERTICAL_LIST.find(v => v.key === f.edition);
   return (
     <Shell backend={backend} onHome={onHome}>
       <form onSubmit={submit} style={card} noValidate>
-        {mode === "register" && <><h1 style={{ fontSize: 26, margin: "0 0 4px", letterSpacing: "-0.02em" }}>Start your 14-day free trial</h1><p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>Your own private workspace. No card needed.</p></>}
+        {mode === "register" && <><h1 style={{ fontSize: 26, margin: "0 0 4px", letterSpacing: "-0.02em" }}>Start your {trialDays}-day free trial</h1><p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>Your own private workspace. No card needed.</p></>}
         {mode === "login" && <><h1 style={{ fontSize: 26, margin: "0 0 4px", letterSpacing: "-0.02em" }}>{forFounder ? "Founder sign in" : "Welcome back"}</h1><p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>{forFounder ? "Sign in with your founder account to open the dashboard." : "Sign in to your TradeDesk workspace."}</p></>}
         {mode === "forgot" && <><h1 style={{ fontSize: 26, margin: "0 0 4px" }}>Reset your password</h1><p style={{ opacity: 0.7, fontSize: 14, margin: "0 0 20px" }}>We will email you a link to choose a new one.</p></>}
         <Err>{err}</Err>

@@ -18,12 +18,14 @@
 //   snapshotVersion(tenantId) · touch()
 //   inviteInfo(token) · acceptInvite(token) · listTeam() · inviteAndSend(email, role) · resendInvite(id)
 //   createInvite(email, role) · revokeInvite(id) · removeMember(userId) · setMemberRole(userId, role)
+//   siteSettings() -> what the founder changed (lib/site.js); works signed out
+//   founderSiteSettings() -> { public, private, updated_at } · founderSaveSiteSettings(public, private)
 //   founderOverview() -> { tenants, members } · founderSetTenant(id, { status, plan, trial_ends_at, notes })
 export const NOT_SET_UP = "Accounts are not set up on this site yet. The site owner needs to connect the database (see the README).";
 
 function createUnconfiguredBackend() {
   const no = async () => { throw new Error(NOT_SET_UP); };
-  return { mode: "unconfigured", getWorkspace: async () => null, onChange: () => () => {}, inviteInfo: async () => ({ valid: false }),
+  return { mode: "unconfigured", siteSettings: async () => ({}), getWorkspace: async () => null, onChange: () => () => {}, inviteInfo: async () => ({ valid: false }),
     signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, openResetLink: no, updatePassword: no, sendVerifyEmail: no, confirmEmail: no, acceptInvite: no };
 }
 
