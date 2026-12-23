@@ -115,6 +115,14 @@ test("an older app on the phone does not erase what a newer one saved", async ()
   inv(); await sendWaiting(backend, ws);
   assert.deepEqual([saved.snapshot.later, saved.snapshot.config.fromLater, online().later_table, online().invoices.length], [1, { a: 1 }, [{ id: 1 }], 1]);
 });
+test("taxes survive one last save by the version from before taxes", async () => {
+  const taxes = [{ id: "v", name: "VAT", rate: 10 }]; saved.snapshot.config.settings = { taxes, salesPricesIncludeTax: true }; inv(); await sendWaiting(backend, ws);
+  saved.snapshot.config.settings = { lists: {} };                                // what that version leaves of the settings
+  inv(); await sendWaiting(backend, ws);
+  assert.deepEqual([online().invoices[0].total, online().invoices[0].tax_total, saved.snapshot.config.settings.taxes[0].name], [100, 9, "VAT"]);
+  openWorkspace(ws, copy(saved.snapshot)); setConfig({ settings: { lists: {} } }); inv(); saved.snapshot.db.tax_settings = [{}]; saved.snapshot.config.settings = { lists: {} };
+  await sendWaiting(backend, ws); assert.equal(online().invoices[0].taxes, undefined, "a client can still be without taxes");
+});
 test("a login being renewed is not taken for an empty workspace", async () => {
   inv(); fail.empty = 1; await sendWaiting(backend, ws); assert.equal(readOutbox(ws)[0].state, "saved"); assert.equal(online().customers.length, 1);
   inv(); fail.empty = 9; fail.who = { ...ws, tenant: { ...ws.tenant, open: false } }; await assert.rejects(sendWaiting(backend, ws), /not open for writing/); assert.equal(readOutbox(ws)[0].state, "waiting");
