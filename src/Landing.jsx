@@ -6,7 +6,7 @@ import { VERTICAL_LIST } from "./verticals/index.js";
 import { THEMES } from "./lib/theme.js";
 
 // ── Edit these two lines to route the "Book a demo" buttons to your own contact details ──
-export const CONTACT = { whatsapp: "923000000000", email: "hello@assorted.group" };
+export const CONTACT = { whatsapp: "923422221633", email: "hello@assorted.group" };
 const waLink = msg => `https://wa.me/${CONTACT.whatsapp}?text=${encodeURIComponent(msg)}`;
 
 const FEATURES = {
