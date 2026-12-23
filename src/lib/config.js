@@ -15,10 +15,14 @@ export const CONFIG = {
   taxRate: 18,
   invoicePrefix: "INV",
   vertical: null,
+  tenant: null, // set when a signed-in customer workspace is open (hides demo-only controls)
 };
 
-export const setConfig = (patch) => { Object.assign(CONFIG, patch); };
-export const setCompany = (patch) => { Object.assign(CONFIG.company, patch); };
+const listeners = new Set();
+export const onConfigChange = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+const fire = () => listeners.forEach(fn => { try { fn(); } catch { /* ignore */ } });
+export const setConfig = (patch) => { Object.assign(CONFIG, patch); fire(); };
+export const setCompany = (patch) => { Object.assign(CONFIG.company, patch); fire(); };
 
 export const fmt = (n) => `${CONFIG.currency} ${Math.round(n || 0).toLocaleString(CONFIG.locale)}`;
 export const fmtNum = (n, d = 0) => Number(n || 0).toLocaleString(CONFIG.locale, { minimumFractionDigits: d, maximumFractionDigits: d });

@@ -6,6 +6,7 @@ import { sbPost } from "../data/mockApi.js";
 import { CONFIG, fmt, setCompany, setConfig } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
+import { canOpen } from "../lib/access.js";
 import { Landmark, AlertTriangle, Bell, Wallet } from "lucide-react";
 
 export const Card = ({ title, color = G.dark, right, children, style }) => (
@@ -228,6 +229,7 @@ export const AlertsPage = ({ ctx }) => {
   const sevC = { high: [G.red, G.pink], med: [G.amber, "#FFF4E5"], low: [G.blue, G.sky] };
   const order = { high: 0, med: 1, low: 2 };
   alerts.sort((a, b) => order[a.sev] - order[b.sev]);
+  for (let i = alerts.length - 1; i >= 0; i--) if (!canOpen(CONFIG.tenant?.role || null, alerts[i].tab)) alerts.splice(i, 1);   // only alerts for screens this role can open
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <Grid cols={3} mb={0}><Stat l="Critical" v={alerts.filter(a => a.sev === "high").length} c={G.red} /><Stat l="Warnings" v={alerts.filter(a => a.sev === "med").length} c={G.amber} /><Stat l="Info" v={alerts.filter(a => a.sev === "low").length} c={G.blue} /></Grid>
@@ -248,9 +250,10 @@ export const UsersPage = ({ ctx }) => {
   const allowed = (role, p) => role.startsWith("Owner") ? true : role.startsWith("Accounts") ? !["Settings"].includes(p) : role.startsWith("Sales") ? ["Dashboard", "Customers", "Invoices", "Payments", "Reports"].includes(p) : role.startsWith("Store") ? ["Dashboard", "Inventory", "Purchases"].includes(p) : ["Dashboard", "Reports"].includes(p);
   const save = async () => { if (!f.name || !f.email.includes("@")) return ctx.notify("Enter name and a valid email", "err"); await sbPost("upsert", { table: "users", prefix: "U", label: "User", row: { ...f, status: "Invited", last_login: "", modules: "per role" } }); ctx.notify("✅ Invitation sent (demo)"); setModal(false); reload(); };
   const toggle = async u => { await sbPost("upsert", { table: "users", label: "User", row: { ...u, status: u.status === "Active" ? "Disabled" : "Active" } }); reload(); };
+  if (CONFIG.tenant) return <Card title="Users & Roles"><div style={{ padding: 20, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted, maxWidth: 520, lineHeight: 1.6 }}>Real logins, invitations and roles (Staff, Accounts, Sales, Store keeper, Viewer, Admin) are managed under <b>Team</b>, together with a table of what each role can open.</div><Btn onClick={() => ctx.setTab("team")}>Open Team →</Btn></div></Card>;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal(true)}>+ Invite User</Btn></Toolbar>
+      <Toolbar><div style={{ flex: 1 }} />{CONFIG.tenant ? <Btn sm onClick={() => ctx.setTab("team")}>Invite real logins in Team →</Btn> : <Btn sm onClick={() => setModal(true)}>+ Invite User</Btn>}</Toolbar>
       <Card title="Team Members"><TblWrap compact heads={["Name", "Email", "Role", "Status", "Last Login", "Action"]} rows={users.map(u => [<b style={{ fontSize: 11 }}>{u.name}</b>, <span style={{ fontSize: 10, color: G.muted }}>{u.email}</span>, <Pill text={u.role} />, <Pill text={u.status} color={u.status === "Active" ? G.mid : G.amber} bg={u.status === "Active" ? G.pale : "#FFF4E5"} />, <span style={{ fontSize: 10, color: G.muted }}>{u.last_login ? new Date(u.last_login).toLocaleString() : "—"}</span>, <Btn sm v={u.status === "Active" ? "danger" : "success"} onClick={() => toggle(u)}>{u.status === "Active" ? "Disable" : "Enable"}</Btn>])} /></Card>
       <Card title="Role Permission Matrix" color={G.blue}><TblWrap compact heads={["Role", ...PERMS]} rows={ROLES.map(([r, d]) => [<div><b style={{ fontSize: 11 }}>{r}</b><div style={{ fontSize: 9, color: G.muted }}>{d}</div></div>, ...PERMS.map(p => <span style={{ fontSize: 13, color: allowed(r, p) ? G.mid : "#ccc" }}>{allowed(r, p) ? "✓" : "—"}</span>)])} /></Card>
       {modal && <Modal title="👤 Invite User" onClose={() => setModal(false)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}><Inp label="Full Name" value={f.name} onChange={e => setF(p => ({ ...p, name: e.target.value }))} /><Inp label="Email" value={f.email} onChange={e => setF(p => ({ ...p, email: e.target.value }))} /><Sel label="Role" value={f.role} onChange={e => setF(p => ({ ...p, role: e.target.value }))}>{ROLES.map(([r]) => <option key={r}>{r}</option>)}</Sel><div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(false)}>Cancel</Btn><Btn onClick={save}>Send Invite</Btn></div></div></Modal>}
@@ -288,7 +291,7 @@ export const SettingsPage = ({ ctx }) => {
         <Inp label="Sales Tax Rate (%)" type="number" value={tax} onChange={e => setTax(e.target.value)} />
         <Inp label="Invoice Prefix" value={CONFIG.invoicePrefix} readOnly /><Inp label="Fiscal Year Start" value="1 July" readOnly />
       </div></Card>
-      <Card title="Demo Data" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>All data in this demo is fictional and lives in your browser session. Nothing is sent to a server.</div><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn><Btn onClick={save}>💾 Save Settings</Btn></div></div></Card>
+      {CONFIG.tenant ? <Card title="Your workspace" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</div><Btn onClick={save}>💾 Save Settings</Btn></div></Card> : <Card title="Demo Data" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>All data in this demo is fictional and lives in your browser session. Nothing is sent to a server.</div><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn><Btn onClick={save}>💾 Save Settings</Btn></div></div></Card>}
       <Card title="Integrations (available in production)" color={G.muted}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 10 }}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>
     </div>
   );
