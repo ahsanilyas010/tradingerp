@@ -10,6 +10,7 @@ globalThis.document = { visibilityState: "visible", addEventListener: (e, f) => 
 
 const { getDb, sbPost, exportDb } = await import("../data/mockApi.js");
 const { startPersistence, hasUnsaved } = await import("../lib/persist.js");
+const { setConfig } = await import("../lib/config.js");
 const { openWorkspace } = await import("../lib/workspace.js");
 const { addEntry, sendWaiting } = await import("./sync.js");
 const { readOutbox, makeBook } = await import("./store.js");
@@ -144,4 +145,9 @@ test("a dropped connection while catching up is retried, not reported as a confl
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;
   await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle();
   assert.equal(seen.at(-1), "error"); fail.load = false; await p.save(); p.stop(); assert.equal(online().customers.length, 2);
+});
+test("a phone entry in the old currency never lands in books that are just changing currency", async () => {
+  const land = await phoneSaves(() => addEntry(ws, "expense", { ...blankEntry("expense"), category: "Misc", amount: "500" }, undefined, "PKR")); const { p, seen } = await computer();
+  land(); setConfig({ currency: "USD" }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([saved.snapshot.config.currency, online().expenses.length], ["PKR", 1]);
 });
