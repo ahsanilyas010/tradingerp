@@ -14,14 +14,16 @@ const BasisPill = ({ b }) => <Pill text={LOCAL_BASIS[b] || b} color={BASIS_C[b]?
 // ── Freight companies and per-kg rates ──
 export const FreightRatesPage = ({ ctx }) => {
   const fx = useFx(ctx); const [p] = usePrimary();
-  const [carriers] = useTable("freight_carriers", [ctx.dataVersion]);
+  const [carriers, reloadC, loadingC] = useTable("freight_carriers", [ctx.dataVersion]); const [addC, setAddC] = useState(false);
   const [rates, reload] = useTable("freight_rates", [ctx.dataVersion]);
   const [cons] = useTable("consignments", [ctx.dataVersion]); const [local] = useTable("local_rates", [ctx.dataVersion]);
   const [q, setQ] = useState({ goods: GOODS_TYPES[0], kg: 120, mode: "Air", city: "Lahore" });
   const [sel, setSel] = useState({ carrier: "", mode: "" });
   const [edit, setEdit] = useState(null); const [add, setAdd] = useState(false);
   const paid = useMemo(() => { let kg = 0, idr = 0; cons.forEach(c => { const t = costConsignment(c, { freightRates: rates, localRates: local }).totals; kg += t.kg; idr += t.freightIdr; }); return kg ? idr / kg : 0; }, [cons, rates, local]);
-  if (!fx.ready || !carriers.length) return <Loading />;
+  const carrierForm = addC && <CarrierForm ctx={ctx} carriers={carriers} onClose={() => setAddC(false)} onSaved={id => { setAddC(false); setSel({ carrier: id, mode: "" }); reloadC(); }} />;
+  if (!fx.ready || (loadingC && !carriers.length)) return <Loading />;
+  if (!carriers.length) return <Card title="Freight companies"><Empty><div style={{ marginBottom: 12 }}>No freight companies yet. Add the cargo companies you ship with, then enter their rates per kg.</div><Btn sm onClick={() => setAddC(true)}>+ Add freight company</Btn></Empty>{carrierForm}</Card>;
   const quotes = quoteFreight(rates, carriers, { ...q, kg: Number(q.kg) || 0 }, fx.rate);
   const carrier = carriers.find(c => c.id === sel.carrier) || carriers[0];
   const mode = carrier.modes.includes(sel.mode) ? sel.mode : carrier.modes[0];
@@ -68,10 +70,10 @@ export const FreightRatesPage = ({ ctx }) => {
           <div key={c.id} onClick={() => setSel({ carrier: c.id, mode: c.modes[0] })} className="td-card" style={{ background: G.card, borderRadius: 11, padding: 14, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.07)", borderTop: `3px solid ${on ? G.dark : G.border}` }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{c.name}</div><div style={{ display: "flex", gap: 4 }}>{c.modes.map(m => <ModePill key={m} mode={m} />)}</div></div>
             <div style={{ fontSize: 10, color: G.muted, margin: "3px 0 8px" }}>{c.hub} · {c.service}</div>
-            <div style={{ display: "flex", gap: 6 }}>{c.modes.map(m => <div key={m} style={{ flex: 1, background: G.pale, borderRadius: 6, padding: "6px 8px" }}><div style={{ fontSize: 8, color: G.muted, fontWeight: 700 }}>{m.toUpperCase()} FROM / KG</div><div style={{ fontSize: 11, fontWeight: 800 }}>{fmtIdr(low(m))}</div><div style={{ fontSize: 9, color: G.muted }}>{fmt(toPkr(low(m), fx.rate))}</div></div>)}</div>
+            <div style={{ display: "flex", gap: 6 }}>{c.modes.map(m => <div key={m} style={{ flex: 1, background: G.pale, borderRadius: 6, padding: "6px 8px" }}><div style={{ fontSize: 8, color: G.muted, fontWeight: 700 }}>{m.toUpperCase()} FROM / KG</div><div style={{ fontSize: 11, fontWeight: 800 }}>{Number.isFinite(low(m)) ? fmtIdr(low(m)) : "No rate yet"}</div><div style={{ fontSize: 9, color: G.muted }}>{Number.isFinite(low(m)) ? fmt(toPkr(low(m), fx.rate)) : "—"}</div></div>)}</div>
           </div>); })}
       </div>
-      <Card title={`Rate card — ${carrier.name}`} right={<div style={{ display: "flex", gap: 6, alignItems: "center" }}>{carrier.modes.map(m => <button key={m} onClick={() => setSel({ carrier: carrier.id, mode: m })} style={{ padding: "4px 10px", borderRadius: 16, border: "1.5px solid rgba(255,255,255,0.6)", background: m === mode ? G.white : "transparent", color: m === mode ? G.dark : G.white, fontSize: 10, fontWeight: 700, cursor: "pointer" }}>{m}</button>)}<Btn sm v="secondary" onClick={() => setAdd(true)}>+ Add rate</Btn></div>}>
+      <Card title={`Rate card — ${carrier.name}`} right={<div style={{ display: "flex", gap: 6, alignItems: "center" }}>{carrier.modes.map(m => <button key={m} onClick={() => setSel({ carrier: carrier.id, mode: m })} style={{ padding: "4px 10px", borderRadius: 16, border: "1.5px solid rgba(255,255,255,0.6)", background: m === mode ? G.white : "transparent", color: m === mode ? G.dark : G.white, fontSize: 10, fontWeight: 700, cursor: "pointer" }}>{m}</button>)}<Btn sm v="secondary" onClick={() => setAddC(true)}>+ Add company</Btn><Btn sm v="secondary" onClick={() => setAdd(true)}>+ Add rate</Btn></div>}>
         <TblWrap compact heads={["Arrival city", "Type of goods", ...slabs.map(slabLabel), "Transit"]} rows={cities.flatMap(city => goodsList.map(goods => {
           const cells = slabs.map(s => card.find(r => r.city === city && r.goods === goods && r.min_kg === s.min_kg && r.max_kg === s.max_kg));
           return [<b style={{ fontSize: 11 }}>{city}</b>, <span style={{ fontSize: 11 }}>{goods}</span>, ...cells.map(r => !r ? <span style={{ color: G.muted }}>—</span> : edit?.id === r.id
@@ -81,8 +83,34 @@ export const FreightRatesPage = ({ ctx }) => {
         }))} />
         <div style={{ padding: "8px 14px", fontSize: 10, color: G.muted }}>Rate per kg. Click any rate to change it. Goods types without their own row are charged at the General rate. A load lighter than the first slab is charged at that slab's minimum weight.</div>
       </Card>
+      {carrierForm}
       {add && <RateForm ctx={ctx} carriers={carriers} rates={rates} init={{ carrier_id: carrier.id, mode }} onClose={() => setAdd(false)} onSaved={() => { setAdd(false); reload(); }} />}
     </div>
+  );
+};
+
+const CarrierForm = ({ ctx, carriers, onClose, onSaved }) => {
+  const [f, setF] = useState({ name: "", modes: "Air and sea", hub: "Jakarta", service: "" });
+  const save = async () => {
+    const name = f.name.trim();
+    if (!name) return ctx.notify("Enter the company name", "err");
+    if (carriers.some(c => c.name.toLowerCase() === name.toLowerCase())) return ctx.notify(`${name} already exists`, "err");
+    const id = nextId(carriers, "FC", 2);
+    await sbPost("upsert", { table: "freight_carriers", label: "Freight company", row: { id, name, modes: f.modes === "Air and sea" ? ["Air", "Sea"] : [f.modes], hub: f.hub, service: f.service, vendor_id: null } });
+    ctx.notify("✅ Freight company added"); onSaved(id);
+  };
+  return (
+    <Modal title="Add freight company" onClose={onClose}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <Inp label="Company name" value={f.name} onChange={e => setF(s => ({ ...s, name: e.target.value }))} />
+          <Sel label="Ships by" value={f.modes} onChange={e => setF(s => ({ ...s, modes: e.target.value }))}>{["Air and sea", ...FREIGHT_MODES].map(m => <option key={m}>{m}</option>)}</Sel>
+          <Inp label="Based in" value={f.hub} onChange={e => setF(s => ({ ...s, hub: e.target.value }))} />
+          <Inp label="Service (optional)" value={f.service} onChange={e => setF(s => ({ ...s, service: e.target.value }))} placeholder="e.g. Door to door" />
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={onClose}>Cancel</Btn><Btn onClick={save}>💾 Save company</Btn></div>
+      </div>
+    </Modal>
   );
 };
 

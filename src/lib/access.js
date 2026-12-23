@@ -36,7 +36,7 @@ const SCREEN = {
   pos: "sales", "pos-sales": "sales", shifts: "sales", loyalty: "sales", branches: "sales", projects: "sales", timesheets: "sales", retainers: "sales", staff: "sales", oem: "sales", complaints: "sales",
   "rider-orders": "sales", "rider-stores": "sales", riders: "sales", locations: "sales", "rider-products": "sales", "store-assign": "sales", areas: "sales", "rider-reports": "sales",
   purchases: "purchasing", vendors: "purchasing", suppliers: "purchasing", shipments: "purchasing", consignments: "purchasing", "freight-rates": "purchasing", "local-delivery": "purchasing",
-  inventory: "stock", barcodes: "stock", boms: "stock", production: "stock", "raw-materials": "stock", "work-centers": "stock", batches: "stock", quality: "stock", tooling: "stock",
+  inventory: "stock", products: "stock", barcodes: "stock", boms: "stock", production: "stock", "raw-materials": "stock", "work-centers": "stock", batches: "stock", quality: "stock", tooling: "stock",
   "vendor-invoices": "finance", advances: "finance",   // record and settle payments to vendors
   expenses: "finance", pnl: "finance", arap: "finance", bank: "finance", cheques: "finance", cashflow: "finance", ledger: "finance", tax: "finance", currencies: "finance", "idr-pkr": "finance", landedcost: "finance", "landed-cost": "finance", lcs: "finance", "rider-commission": "finance",
   reports: "reports",
