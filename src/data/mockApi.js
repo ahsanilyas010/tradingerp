@@ -25,19 +25,16 @@ export function loadDb(db, profileKey) { DB = JSON.parse(JSON.stringify(db)); DB
 export function getDb() { if (!DB) initDb("distribution"); return DB; }
 export function setCurrentUser(u) { CURRENT_USER = u; }
 export function onDbChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-const emit = () => !again && listeners.forEach(fn => { try { fn(); } catch { /* ignore */ } });
+const emit = () => listeners.forEach(fn => { try { fn(); } catch { /* ignore */ } });
 
 const clone = x => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
-// While an action runs again on newer data (lib/merge.js) it keeps the time, person and record ids of the first run.
-let again = null, made = [];
-const newUuid = () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`);
-const uuid = () => { const id = again?.ids.shift() || newUuid(); made.push(id); return id; };
-const nowIso = () => again?.at || new Date().toISOString();
+const uuid = () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`);
+const nowIso = () => new Date().toISOString();
 const sinceDays = d => new Date(Date.now() - d * 86400000).toISOString();
 
 function log(action, detail) {
   const db = getDb();
-  db.audit_log.unshift({ id: auditSeq++, at: nowIso(), user: again?.by || CURRENT_USER.email, action, detail });
+  db.audit_log.unshift({ id: auditSeq++, at: nowIso(), user: CURRENT_USER.email, action, detail });
   if (db.audit_log.length > 400) db.audit_log.length = 400;
 }
 const byId = (table, id) => getDb()[table].find(r => r.id === id);
@@ -59,22 +56,8 @@ const given = row => Object.fromEntries(Object.entries(row).filter(([, v]) => v 
 // Small artificial latency so loading states still render like the real system.
 const wait = () => new Promise(r => setTimeout(r, 4 + Math.random() * 12));
 
-const READS = new Set(["orders", "order_items", "stores", "riders", "locations", "products", "areas", "store_assignments", "rider_areas", "report_orders", "report_items", "app_settings", "push_subscriptions_count", "returns", "return_items", "customers", "vendors", "invoices", "invoice_items", "purchases", "purchase_items", "payments", "expenses", "rider_permissions", "rider_payment_collections", "list", "audit_log", "stock_summary"]);
-
-// Every change to the records goes through here. A recorder (lib/merge.js) sees each one, and may adjust it first.
-let recorder = null;
-export function setRecorder(r, instead) { const had = recorder; if (instead === undefined || recorder === instead) recorder = r; return had; }
 export async function sbPost(action, params = {}) {
   await wait();
-  return recorder && !READS.has(action) ? recorder(action, params) : perform(action, params);
-}
-/** Runs an action at once and says which record ids it made. `replay` holds the time, person and ids of an earlier run. */
-export function performTracked(action, params, replay) {
-  made = []; again = replay ? { ...replay, ids: [...replay.ids] } : null;
-  try { return { out: perform(action, params), at: nowIso(), by: again?.by || CURRENT_USER.email, ids: made }; } finally { again = null; }
-}
-
-function perform(action, params) {
   const db = getDb();
   const storeMap = () => Object.fromEntries(db.stores.map(s => [s.id, { id: s.id, name: s.name, area: s.area, category: s.category }]));
   const profileMap = () => Object.fromEntries(db.profiles.map(p => [p.id, { id: p.id, full_name: p.full_name, mobile: p.mobile }]));
@@ -102,7 +85,7 @@ function perform(action, params) {
     case "add_store": db.stores.push({ id: uuid(), created_at: nowIso(), ...params.store }); log("Store added", params.store?.name); out = null; break;
     case "update_rider": { const { id, ...f } = params; const r = byId("profiles", id); if (r) Object.assign(r, f); log("Rider updated", r?.full_name); out = null; break; }
     case "update_product": { const { id, ...f } = params; const p = byId("products", id); if (p) Object.assign(p, f); log("Product updated", p?.name); out = null; break; }
-    case "insert_product": { const p = { id: params.product?.id || nextNumber(db.products, "P"), active: true, current_stock: 0, min_stock: 0, created_at: nowIso(), ...params.product }; db.products.push(p); log("Product added", p.name); out = p; break; }
+    case "insert_product": { const p = { id: params.product?.id || nextNumber(db.products, "P"), active: true, current_stock: 0, min_stock: 0, created_at: nowIso(), ...params.product }; db.products.push(p); log("Product added", p.name); out = null; break; }
     case "toggle_store_assignment": if (params.on) { if (!db.store_assignments.some(a => a.rider_id === params.rider_id && a.store_id === params.store_id)) db.store_assignments.push({ id: uuid(), rider_id: params.rider_id, store_id: params.store_id, created_at: nowIso() }); } else db.store_assignments = db.store_assignments.filter(a => !(a.rider_id === params.rider_id && a.store_id === params.store_id)); out = null; break;
     case "toggle_area_assignment": if (params.on) { if (!db.rider_areas.some(a => a.rider_id === params.rider_id && a.area_id === params.area_id)) db.rider_areas.push({ id: uuid(), rider_id: params.rider_id, area_id: params.area_id, created_at: nowIso() }); } else db.rider_areas = db.rider_areas.filter(a => !(a.rider_id === params.rider_id && a.area_id === params.area_id)); out = null; break;
     case "add_area": db.areas.push({ id: uuid(), created_at: nowIso(), ...params.area }); log("Area added", params.area?.name); out = null; break;
@@ -173,7 +156,7 @@ function perform(action, params) {
     case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; if (pay.account_id === undefined && !byId("payments", pay.id)) pay.account_id = pay.amount_fc == null ? usualAccount(db.bank_accounts, CONFIG.currency, pay.method) : ""; savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
     case "delete_payment": removePayment(db, params.id); log("Payment deleted", params.id); out = null; break;
     case "expenses": { let rows = sortDesc(db.expenses, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.category) rows = rows.filter(e => e.category === params.category); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_expense": upsertRow("expenses", { by: again?.by || CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
+    case "upsert_expense": upsertRow("expenses", { by: CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
     case "delete_expense": removeRow("expenses", params.id); log("Expense deleted", params.id); out = null; break;
     case "bulk_import_financial": { const counts = {}; ["customers", "vendors", "invoices", "payments", "expenses"].forEach(t => { (params[t] || []).forEach(r => upsertRow(t, r)); counts[t] = (params[t] || []).length; }); (params.purchases || []).forEach(r => upsertRow("vendors_purchases", r)); counts.purchases = (params.purchases || []).length; emit(); return { success: true, counts }; }
     case "merge_customers": {
@@ -216,6 +199,6 @@ function perform(action, params) {
     case "log": log(params.action, params.detail); out = null; break;
     default: throw new Error(`Unknown action: ${action}`);
   }
-  if (!READS.has(action)) emit();
+  if (!["orders", "order_items", "stores", "riders", "locations", "products", "areas", "store_assignments", "rider_areas", "report_orders", "report_items", "app_settings", "push_subscriptions_count", "returns", "return_items", "customers", "vendors", "invoices", "invoice_items", "purchases", "purchase_items", "payments", "expenses", "rider_permissions", "rider_payment_collections", "list", "audit_log", "stock_summary"].includes(action)) emit();
   return clone(out === null ? [] : out);
 }
