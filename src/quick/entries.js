@@ -115,15 +115,6 @@ export async function applyEntry(entry, version, ref) {
   return got;
 }
 
-/** The entries behind every version after `version`, oldest first; null if anything else was saved in between. */
-export function onlyEntriesSince(db, version, latest) {
-  const added = (db.quick_entries || []).filter(e => e.v > version && e.v <= latest).reverse(), by = new Set(added.map(e => e.v));
-  for (let v = version + 1; v <= latest; v++) if (!by.has(v)) return null;
-  return added;
-}
-/** Whether the open workspace already uses this entry's number for something else. */
-export const numberTaken = e => (e.kind === "invoice" ? getDb().invoices : e.kind === "quote" ? getDb().quotes : []).some(r => r.id === e.ref && r.entry_id !== e.id);
-
 /** A short message to send to the customer. */
 export function shareText(e, ref, company, money) {
   const d = e.data, head = `${KINDS[e.kind].label} ${ref} from ${company}`;

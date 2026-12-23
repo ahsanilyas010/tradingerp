@@ -71,7 +71,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   const claim = await rpc("claim_invite_email", { p_email: out.email });
   if (claim.error) return json(200, { invite: out, emailed: false, configured: true, error: claim.error.message });
   const logId = claim.data;
-  const release = () => rpc("release_invite_email", { p_log: logId }).catch(() => {});
+  // The database client's calls can be awaited but have no .catch(), so a plain try is needed here.
+  const release = async () => { try { await rpc("release_invite_email", { p_log: logId }); } catch { /* the slot frees itself later */ } };
 
   // 5. send
   const mail = buildEmail({ company, inviter, role: out.role, email: out.email, link: `${base}/join#${encodeURIComponent(out.token)}` });
