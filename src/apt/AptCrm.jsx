@@ -429,7 +429,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   useEffect(() => { loadData(); }, [loadData]);
   // A colleague's or a phone's changes came in. Undo and stored PDFs belong to the numbers and values from before.
-  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadData(true).then(() => setDataVersion(v=>v+1)); } }, [refresh, loadData]);
+  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); loadData(true).then(() => setDataVersion(v=>v+1)); } }, [refresh, loadData, loadSupabase]);
   useEffect(() => { if (tab === "customers" || tab === "payments" || RIDER_HUB_TABS.has(tab)) loadSupabase(true); }, [tab, loadSupabase]);
 
   // ── Maps ──────────────────────────────────────────────────

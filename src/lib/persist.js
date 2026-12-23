@@ -10,7 +10,7 @@ import { exportDb, getDb, lastAction, loadDb, onDbChange, sbPost, setRecorder } 
 import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
 import { settingsOf, settingsTable } from "./settings.js";
 import { currencyUse } from "./currency.js";
-import { record, recordIn, replay } from "./merge.js";
+import { canonical, record, recordIn, replay } from "./merge.js";
 
 export const makeSnapshot = () => ({ v: 1, db: { ...exportDb(), tax_settings: settingsTable(CONFIG.settings) }, company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
@@ -21,7 +21,7 @@ let current = () => false;
 export const hasUnsaved = () => current();
 
 // ── Company settings, one value at a time, so two people can change different ones ──
-const json = v => JSON.stringify(v ?? null);
+const json = canonical;
 function settingsNow() {
   const { lists = {}, ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
   for (const [k, v] of Object.entries(CONFIG.company)) m.set(`company/${k}`, v);
@@ -47,7 +47,7 @@ const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
 export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, quiet = 300, readOnly = false, saves: saves0 = [], formOpen = aFormIsOpen } = {}) {
   let tries = 0, clashes = 0, timer = null, dirty = false, busy = null, saving = false, stopped = false, blocked = false, merging = false, behind = false, forced = false, version = version0 || 0;
   let log = [], seq = 0, group = 0;             // changes that are not saved yet; one click's changes share a group
-  let saves = saves0, sent = [];                // marks of recent saves, to recognise our own when its answer was lost
+  const me = token(); let saves = saves0;         // the last change that each of the 200 latest open workspaces saved, to recognise our own when its answer was lost
   let settings = settingsNow();
   let adding = 0;                               // "Use mine" that is still running
   let clicked = 0, draft = null;                // the last click, and what someone is typing outside a dialog
@@ -78,8 +78,8 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
 
   // Loads what the colleague saved and puts our unsaved changes on top. True when there is something of ours to save.
   const merge = latest => {
-    const theirs = latest.snapshot, landed = sent.filter(s => (theirs.saves || []).includes(s.mark)).at(-1);
-    if (landed) log = log.filter(e => e.seq > landed.seq);
+    const theirs = latest.snapshot, landed = (theirs.saves || []).map(m => String(m).split(".")).find(([who]) => who === me);
+    if (landed) log = log.filter(e => e.seq > Number(landed[1]));
     const old = getDb(), oldSettings = settingsNow(); let result, notes;
     merging = true;
     try {
@@ -114,7 +114,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       log = [...result.entries, ...kept].sort((a, b) => a.seq - b.seq);
     } catch (e) { loadDb(old, old._profile); putAll({ settings: {} }); putSettings(oldSettings); throw e; } finally { merging = false; }
     settings = settingsNow();
-    version = latest.version; saves = theirs.saves || []; sent = [];
+    version = latest.version; saves = theirs.saves || [];
     onStatus("merged", notes);
     return log.length > 0;
   };
@@ -131,11 +131,10 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const attempt = async () => {
     if (behind) return catchUp();
     dirty = false; saving = true; onStatus("saving");
-    const mine = { mark: token(), seq }; sent.push(mine);
-    const marks = [...saves.slice(-29), mine.mark];
+    const upTo = seq, marks = [...saves.filter(m => !String(m).startsWith(`${me}.`)).slice(-199), `${me}.${upTo}`];
     try {
       version = await backend.saveSnapshot(tenantId, { ...makeSnapshot(), saves: marks }, version);
-      log = log.filter(e => e.seq > mine.seq); saves = marks; sent = []; tries = 0; clashes = 0; onStatus(dirty ? "pending" : "saved");
+      log = log.filter(e => e.seq > upTo); saves = marks; tries = 0; clashes = 0; onStatus(dirty ? "pending" : "saved");
       return false;
     } catch (e) {
       if (!e.conflict) { failed(e); return false; }
@@ -158,8 +157,9 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   };
   const later = () => { if (formOpen() || drafting()) onStatus("waiting"); clearTimeout(timer); timer = setTimeout(run, Math.max(quiet, 5)); return false; };
   const run = async () => {
-    if (stopped || blocked || !dirty) return;
-    if (busy) { await busy; return run(); }
+    if (stopped || blocked) return;
+    if (busy) { await busy; return run(); }     // a save on its way may still be refused, so wait for its answer
+    if (!dirty) return;
     let more; busy = attempt().then(m => { more = m; }).finally(() => { busy = null; saving = false; }); await busy;
     if (more) return run();
   };

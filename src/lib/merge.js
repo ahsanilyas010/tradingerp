@@ -1,8 +1,10 @@
 // Puts changes that are not saved yet into a newer copy of the workspace, so two people can work at the same time.
 // Every change runs through sbPost, so we remember those actions and run them again on what the colleague saved. Stock,
 // payments and invoice status are worked out again by the same rules. Only what the person really changed counts:
-//  - different records, or different fields of one record: both changes are kept;
-//  - the same field: the colleague's value stays, and a note offers "Use mine";
+//  - different records: both changes are kept;
+//  - one customer, vendor or product: different fields are both kept. For the same field the colleague's value stays, and
+//    a note offers "Use mine";
+//  - one document or order (everything else): ours is left out, and a note asks the person to check it and do it again;
 //  - the same number given to two new records: ours gets the next free number, and a note says so;
 //  - a click that changed several records counts as one: when one of them clashes, or its step was already done (an order
 //    dispatched twice), everything that click did is left out, and a note says so;
@@ -11,12 +13,17 @@ import { exportDb, getDb, loadDb, performTracked } from "../data/mockApi.js";
 import { dueOn, paidIndex } from "../data/settleRules.js";
 
 const clone = x => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
-const same = (a, b) => (a !== null && typeof a === "object") || (b !== null && typeof b === "object") ? JSON.stringify(a ?? "") === JSON.stringify(b ?? "") : String(a ?? "") === String(b ?? "");
+// The database gives the fields of a record back in another order, so the order never counts.
+const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => [k, sorted(v[k])])) : v);
+export const canonical = v => JSON.stringify(sorted(v ?? null));
+const same = (a, b) => (a !== null && typeof a === "object") || (b !== null && typeof b === "object") ? canonical(a ?? "") === canonical(b ?? "") : String(a ?? "") === String(b ?? "");
 const STEPS = new Set(["status", "stage"]);
 // Running totals: both people's additions count.
-const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["billed", "hours_logged"], tooling: ["shots", "life_shots"] };
+const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
-const DERIVED = new Set(["allocations", "updated_at", "created_at"]);
+const DERIVED = new Set(["allocations", "stock_out", "stock_in", "last_visit", "updated_at", "created_at"]);
+// Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.
+const CARDS = new Set(["customers", "vendors", "products", "stores", "profiles", "areas", "app_settings", "fx_rates"]);
 
 const inside = (table, field, more = {}) => ({ table, key: "id", row: p => p[field] || {}, wrap: row => ({ [field]: row }), ...more });
 const flat = (table, key = "id") => ({ table, key, row: p => p, wrap: row => row });
@@ -35,9 +42,7 @@ function targetOf(action, p) {
   return EDITS[action] || null;
 }
 const NOT_TYPED = new Set(["id", "invoice_id", "purchase_id", "cost", "unit_cost", "net", "gross", "cost_total"]);
-// Lines, their total and the taxes worked out from them belong together: they come from one person, never mixed.
 const linesEq = (a, b) => same((a || []).map(lineOf), (b || []).map(lineOf));
-const TOGETHER = ["items", "total", "taxes", "tax_total", "tax_claimed", "net_total", "exempt_total", "tax_included"];
 const lineOf = l => Object.entries(l).filter(([k, v]) => !NOT_TYPED.has(k) && v != null && v !== "").map(([k, v]) => `${k}=${v}`).sort();
 /** The record an action is about, as it stands in `db`, with its lines; null when it does not exist. */
 export function recordIn(db, action, params) {
@@ -53,19 +58,21 @@ function nextFree(rows, key, id) {
   const [, head, digits] = id.match(/^(.*?)(\d+)$/), used = new Set(rows.map(r => r[key]));
   for (let n = BigInt(digits) + 1n; ; n++) { const next = head + String(n).padStart(digits.length, "0"); if (!used.has(next)) return next; }
 }
-// Follows records that got another number, also where a text mentions them ("Payment for INV-1000").
-export function renamed(x, names) {
+const isLink = k => /_ids?$|Ids?$|^pid$|(^|_)ref$/.test(k);
+// Follows records that got another number: the record itself, links to it, and the notes the app writes ("Payment for
+// INV-1000"). What a person typed elsewhere, such as a vendor's own invoice number, stays as it is.
+const isNote = k => k === "notes" || k === "reason";
+export function renamed(x, names, key = "id") {
   if (!names.size) return x;
-  if (typeof x === "string") return names.get(x) ?? x.replace(/[A-Za-z][\w/-]*\d/g, w => names.get(w) ?? w);
-  if (Array.isArray(x)) return x.map(v => renamed(v, names));
-  return x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, renamed(v, names)])) : x;
+  if (typeof x === "string") return key === "id" || isLink(key) ? names.get(x) ?? x : isNote(key) ? x.replace(/[A-Za-z]+-[\w/-]*\d/g, w => names.get(w) ?? w) : x;
+  if (Array.isArray(x)) return x.map(v => renamed(v, names, key));
+  return x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, renamed(v, names, k)])) : x;
 }
 
 const numberNote = (what, id, next) => ({ kind: "number", what, text: `${id} is now ${next}, because a colleague used ${id} at the same time. If you already printed or sent it, please send it again.` });
 
 // ── Records that belong together ──
 const PARTIES = ["customers", "vendors", "products", "bank_accounts", "stores", "boms"], DOCUMENTS = ["invoices", "vendors_purchases"];
-const isLink = k => /_id$|Id$|^pid$|(^|_)ref$/.test(k);
 function links(x, out = new Set()) {
   if (Array.isArray(x)) x.forEach(v => links(v, out));
   else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (v && typeof v === "object") links(v, out); else if (v && isLink(k)) out.add(v); }
@@ -123,14 +130,18 @@ export function rebase(action, params, was, names, { group = false } = {}) {
     const lines = f === "items" && Array.isArray(v), eq = lines ? linesEq : same;
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
-    if (COUNTERS[t.table]?.includes(f)) { keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0); continue; }
+    if (COUNTERS[t.table]?.includes(f)) {
+      keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0);
+      if (t.table === "loyalty" && keep[f] < 0) throw new AlreadyChanged(`A colleague used points of ${label(now, id)} at the same time, and only ${now[f]} are left. What you did there was not saved.`);
+      continue;
+    }
     if (STEPS.has(f) && (group || !eq(v, now[f]))) throw new AlreadyChanged(`A colleague already changed ${label(now, id)} to "${now[f]}", so your change to "${v}" was not made.`);
     if (!eq(v, now[f])) clash.push(f);
   }
-  const moved = TOGETHER.filter(f => !(f === "items" ? linesEq : same)(was[f], now[f]));
-  if ((t.lines || Array.isArray(mine.items)) && moved.some(f => !(f in mine) || !(f === "items" ? linesEq : same)(mine[f], now[f]))) for (const f of TOGETHER) if (f in keep) { delete keep[f]; clash.push(f); }
+  // Compared without the running totals, which two people may both add to.
+  if (!CARDS.has(t.table) && Object.keys({ ...was, ...now }).some(f => !DERIVED.has(f) && !COUNTERS[t.table]?.includes(f) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so your change to it was not saved. Please check it and do it again if it is still needed.`);
   if (group && clash.length) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so what you did there was not saved. Please check it and do it again if it is still needed.`);
-  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => (f === "items" || f === "total" || !TOGETHER.includes(f) || !(clash.includes("items") || clash.includes("total"))) && !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
+  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
   return { params: t.wrap(keep), now, notes, skip: Object.keys(keep).length === 1 && action !== "insert_product" };
 }
 function shown(f, v) {
@@ -164,6 +175,7 @@ export function replay(entries) {
         // Nothing is done to a record of ours that was not saved: a colleague may have one with the same number.
         const own = targetOf(e.action, e.params), about = own ? (own.gone ? own.id : e.was && e.made) : e.params.id, lost = [about, ...links(e.params)].find(id => refused.has(id));
         if (lost) throw new AlreadyChanged(`What you did with ${lost} was not saved, because ${lost} itself was not saved.`);
+        if (e.action === "merge_customers" && (params.groups || []).some(x => [x.keepId, ...(x.mergeIds || [])].some(id => !getDb().customers.some(c => c.id === id)))) throw new AlreadyChanged("A colleague deleted or merged some of the same customers, so your merge was not made. Please look for duplicates again.");
         const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored).length > 1 });
         if (r.skip) { itsNotes.push(...r.notes); continue; }
         // What it belongs to was deleted: a customer or product comes back, but nothing is added to a deleted invoice.

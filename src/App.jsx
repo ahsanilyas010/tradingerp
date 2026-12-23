@@ -51,7 +51,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   const [merged, setMerged] = useState(0);         // counts how often a colleague's changes were taken in
   const [notes, setNotes] = useState([]);          // what happened to this person's own changes then
   const [save, setSave] = useState({ s: "saved" });
-  const persist = useRef(null);
+  const persist = useRef(null), arrived = useRef(0);
   const t = ws.tenant, prefs = useMemo(() => readPrefs(ws.settings, t.edition), [ws.settings, t.edition]);
   setRuntime({ backend, ws, onProfileSaved });            // before the screens below read it
   useMemo(() => applyTheme(prefs.theme), [prefs.theme]);  // the palette is read while rendering, so it is set first
@@ -64,7 +64,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
           const loaded = await backend.loadSnapshot(t.id);
           if (dead) return;
           openWorkspace(ws, loaded?.snapshot);
-          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => { if (s !== "merged") return setSave({ s, m }); setMerged(n => n + 1); if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });
+          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => { if (s !== "merged") return setSave({ s, m }); setMerged(n => n + 1); if (m?.length) arrived.current += m.length; if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });
           persist.current = p;
           if (!loaded?.snapshot) await p.save();           // first visit: store the starting workspace
         });
@@ -80,7 +80,13 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   useEffect(() => { unread.current = notes.length > 0; if (screen === "quick" && save.s === "saved" && !notes.length) onSaved(); }, [save, screen, notes]); // eslint-disable-line
   useEffect(() => () => { unread.current = false; }, []); // eslint-disable-line
   const out = useRef(null);
-  out.current = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
+  out.current = async () => {
+    const before = arrived.current;
+    try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ }
+    // Saving just now left something out: the person reads it first.
+    if (arrived.current > before) return setNotes(x => [...x, { kind: "skipped", text: "You are still signed in, so that you can read this. Choose Sign out again when you are done.", key: Math.random() }]);
+    await onSignOut();
+  };
   // The screens are not drawn again when only the "saving" note changes: that would empty a form someone is filling in.
   const { email, name } = ws.user;
   const app = useMemo(() => state.vertical && <CrmApp key={t.id} user={{ email, displayName: name }} vertical={state.vertical} base="/app" screen={screen} prefs={prefs} refresh={merged} onLogout={() => out.current()} />, [t.id, email, name, state.vertical, screen, prefs, merged]);

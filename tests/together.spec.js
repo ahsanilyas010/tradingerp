@@ -83,3 +83,16 @@ test("given a clash just before quick entry opens, the note is read first and it
   await notes(otherPage).getByRole("button", { name: "Use mine" }).click(); await expect(otherPage.getByText("Please read this first")).toHaveCount(0);
   await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03222222222");
 });
+
+test("given something is left out while signing out, the person stays signed in and reads why", async ({ page, otherPage }) => {
+  const a = await twoPeople(page, otherPage), phone = form => form.getByPlaceholder("+92...");
+  await page.goto("/app/customers"); await addCustomer(page, "Shared Shop"); await expectSaved(page);
+  await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Shared Shop").first()).toBeAttached(); await expectSaved(otherPage);
+  const release = await holdSaves(otherPage);
+  await editCustomer(otherPage, "Shared Shop", f => phone(f).fill("03222222222"));
+  await editCustomer(page, "Shared Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
+  await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03111111111");
+  await otherPage.getByRole("button", { name: "Sign out" }).click(); release();
+  await expect(notes(otherPage)).toContainText("You are still signed in"); await expect(notes(otherPage)).toContainText("03222222222");
+  await otherPage.getByRole("button", { name: "Sign out" }).click(); await expect(otherPage).toHaveURL("/");
+});

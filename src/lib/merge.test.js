@@ -161,10 +161,12 @@ test("'Use mine' does nothing to a record that was deleted meanwhile", async () 
   const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
   await sbPost("delete_customer", { id: "C1" }); p.useMine(notes[0]); await settle(); assert.equal(online().customers.length, 0); assert.match(notes.at(-1).text, /deleted or voided in the meantime/);
 });
-test("both change the lines of one invoice: theirs stays with its total", async () => {
-  const land = await colleague(() => invoice("INV-1000", 20)); start(); land(); await invoice("INV-1000", 1, { notes: "mine" }); await settle();
-  const i = get("invoices", "INV-1000"); assert.deepEqual([i.total, i.notes, stock()], [400, "mine", 80]); assert.equal(notes[0].fields.length, 2);
-  p.useMine(notes[0]); await settle(); assert.deepEqual([get("invoices", "INV-1000").total, stock()], [20, 99]);
+test("both change one invoice: theirs stays whole, and the person is asked to do theirs again", async () => {
+  for (const [ours, theirs] of [[{ notes: "mine" }, 20], [{ status: "VOIDED", total: 0 }, 20]]) {
+    const land = await colleague(() => invoice("INV-1000", theirs)); notes = []; start(); land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", ...ours } }); await settle(); p.stop();
+    const i = get("invoices", "INV-1000"); assert.deepEqual([i.total, i.status, i.notes, stock()], [400, "Unpaid", "", 80]); assert.match(notes[0].text, /do it again/);
+    await invoice("INV-1000", 10); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: saved.version + 1 };
+  }
 });
 test("different company settings are both kept, the same one keeps theirs", async () => {
   const land = await colleague(async () => {}, { taxRate: 5, settings: { lists: { units: ["kg", "box"] } } }); start(); land();
@@ -223,7 +225,7 @@ test("editing an invoice does not bring back a customer that a colleague replace
   await customer({ id: "C2", name: "Double" }); await invoice("INV-1000", 10, { cust_id: "C2" }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
   const land = await colleague(async () => { await invoice("INV-1000", 10, { cust_id: "C1" }); await sbPost("delete_customer", { id: "C2" }); }); start(); land();
   await invoice("INV-1000", 10, { cust_id: "C2", notes: "mine" }); await settle();
-  assert.deepEqual([online().customers.length, get("invoices", "INV-1000").cust_id, get("invoices", "INV-1000").notes], [1, "C1", "mine"]); assert.deepEqual(notes, []);
+  assert.deepEqual([online().customers.length, get("invoices", "INV-1000").cust_id, get("invoices", "INV-1000").notes], [1, "C1", ""]); assert.match(notes[0].text, /do it again/);
 });
 test("'Use mine' waits while a form is open", async () => {
   const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
@@ -280,18 +282,37 @@ test("a customer added while a colleague changes the currency is kept", async ()
 });
 
 after(() => p?.stop());
-test("two people changing the lines of one taxed document: lines, taxes and total come from one of them", async () => {
-  const doc = (qty, rate, tax) => { const net = qty * rate, t = net * tax / 100; return { items: [{ product_id: "P1", product_name: "Bolt", qty, rate, total: net, net }], total: net + t, tax_total: t, net_total: net, taxes: [{ id: "v", name: "VAT", rate: tax, amount: t }] }; };
-  for (const [table, save] of [["quotes", d => sbPost("upsert", { table: "quotes", label: "Quotation", row: { id: "QT-1", date: "2026-12-23", cust_id: "C1", ...d } })], ["invoices", d => sbPost("upsert_invoice", { invoice: { id: "INV-1000", ...d } })]]) {
-    await save({ ...doc(2, 100, 10), notes: "" }); saved.snapshot.db = { ...saved.snapshot.db, ...exportDb() };
-    // Theirs: another tax and price with the same total as before. Ours: another quantity.
-    const theirs = { ...doc(2, 100, 10), items: doc(1, 200, 10).items, notes: "" };
-    const land = await colleague(() => save(theirs)); seen = []; notes = []; start(); land();
-    await save({ ...doc(3, 100, 10), notes: "mine" }); await settle();
-    const now = online()[table].find(r => /QT-1$|INV-1000$/.test(r.id));
-    assert.deepEqual([now.total, now.tax_total, now.net_total, now.notes], [220, 20, 200, "mine"], table); assert.equal(notes.length, 1, table);
-    assert.deepEqual(notes[0].fields.map(f => f.field).sort(), ["items", "total"], table);
-    p.useMine(notes[0]); await settle(); const mine = online()[table].find(r => r.id === now.id); assert.deepEqual([mine.total, mine.tax_total, mine.net_total], [330, 30, 300], table);
-    p.stop();
-  }
+test("the database giving fields back in another order is not a change", async () => {
+  const turned = v => (Array.isArray(v) ? v.map(turned) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v);
+  await sbPost("upsert", { table: "boms", row: { id: "BOM-1", name: "Kit", components: [{ product_id: "P-001", qty: 1 }] } });
+  await sbPost("upsert_invoice", { invoice: { id: "INV-1000", taxes: [{ id: "v", name: "VAT", rate: 10, amount: 20 }], tax_total: 20, total: 220 } });
+  saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 }; const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start();
+  land(); saved.snapshot = turned(saved.snapshot);
+  await sbPost("upsert_invoice", { invoice: { id: "INV-1000", taxes: [{ id: "v", name: "VAT", rate: 20, amount: 40 }], tax_total: 40, total: 240 } }); click(); await sbPost("remove", { table: "boms", id: "BOM-1" }); await settle();
+  assert.deepEqual([get("invoices", "INV-1000").total, online().boms.length, notes], [240, 0, []]);
+});
+test("a save whose answer was lost is recognised after many other saves", async () => {
+  start(); fail.answer = true; await sbPost("adjust_stock", { pid: "P-001", delta: 10 }); await settle();
+  assert.equal(stock(), 100); const mark = saved.snapshot.saves.at(-1);
+  saved = { snapshot: { ...saved.snapshot, saves: [mark, ...Array.from({ length: 60 }, (_, i) => `other${i}.1`)] }, version: saved.version + 60 };
+  fail.answer = false; await p.save(); await settle(); assert.equal(stock(), 100);
+});
+test("two people doing the same monthly invoices or using the same points: the second is left out", async () => {
+  await sbPost("upsert", { table: "retainers", row: { id: "R-1", next_invoice: "2026-12-01" } }); await sbPost("upsert", { table: "loyalty", key: "customer_id", row: { customer_id: "C1", points: 600, visits: 1 } });
+  saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const bill = async () => { await invoice("INV-1001", 1); await sbPost("upsert", { table: "retainers", row: { id: "R-1", next_invoice: "2027-01-01" } }); };
+  const redeem = () => sbPost("upsert", { table: "loyalty", key: "customer_id", row: { customer_id: "C1", points: 100, visits: 1 } });
+  const land = await colleague(async () => { await bill(); await redeem(); }); start(); land(); click(); await bill(); click(); await redeem(); await settle();
+  assert.deepEqual([online().invoices.length, online().loyalty[0].points, notes.length], [2, 100, 2]);
+});
+test("two people merging the same customers never leave invoices without one", async () => {
+  await customer({ id: "C2", name: "Ali Traders" }); await invoice("INV-1001", 1, { cust_id: "C2" }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const merge = (keepId, gone) => sbPost("merge_customers", { groups: [{ keepId, mergeIds: [gone] }] });
+  const land = await colleague(() => merge("C2", "C1")); start(); land(); await merge("C1", "C2"); await settle();
+  assert.deepEqual(online().customers.map(c => c.id), ["C2"]); assert.ok(online().invoices.every(i => i.cust_id === "C2")); assert.match(notes[0].text, /merge was not made/);
+});
+test("a new number is followed in links and notes, not in what a person typed elsewhere", async () => {
+  const land = await colleague(() => invoice("INV-1001", 1)); start(); land(); await invoice("INV-1001", 2);
+  await sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V1", vendor_inv_no: "INV-1001", notes: "For INV-1001", total: 0 } }); await settle();
+  assert.deepEqual([get("vendors_purchases", "PO-1").vendor_inv_no, get("vendors_purchases", "PO-1").notes], ["INV-1001", "For INV-1002"]);
 });
