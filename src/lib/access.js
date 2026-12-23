@@ -31,7 +31,7 @@ export const ASSIGNABLE = ["admin", "member", "accounts", "sales", "storekeeper"
 export const MANAGERS = ["owner", "admin"];
 
 const SCREEN = {
-  dashboard: "overview", alerts: "overview", team: "overview", "my-settings": "overview",
+  dashboard: "overview", quick: "overview", alerts: "overview", team: "overview", "my-settings": "overview",
   customers: "sales", invoices: "sales", payments: "sales", returns: "sales", quotes: "sales", "sales-orders": "sales", "price-lists": "sales", credit: "sales",
   pos: "sales", "pos-sales": "sales", shifts: "sales", loyalty: "sales", branches: "sales", projects: "sales", timesheets: "sales", retainers: "sales", staff: "sales", oem: "sales", complaints: "sales",
   "rider-orders": "sales", "rider-stores": "sales", riders: "sales", locations: "sales", "rider-products": "sales", "store-assign": "sales", areas: "sales", "rider-reports": "sales",

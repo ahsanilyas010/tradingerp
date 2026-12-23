@@ -1,0 +1,16 @@
+{
+  "name": "TradeDesk",
+  "short_name": "TradeDesk",
+  "description": "Record quotations, invoices, payments, stock and expenses from your phone.",
+  "id": "/app/quick",
+  "start_url": "/app/quick",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0F2A44",
+  "theme_color": "#0F2A44",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -109,10 +109,18 @@ Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a stati
 
 Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `/forgot`, `/founder`, `/founder/settings`, `/terms`, `/privacy`, `/app/<screen>` for a customer's workspace and `/demo/<edition>/<screen>` for the public demo. A signed-out visitor who opens an `/app/…` or `/founder` address signs in first and then continues to it. Screens outside a person's role stay closed (`src/lib/access.js`). Join, reset and confirm links carry their one-use token after a `#` (`/reset#TOKEN`) on purpose: browsers never send that part to a server, so it cannot end up in access logs. Addresses from before December 2026 (`/#login`, `/#reset=TOKEN`) still work.
 
+## Quick entry on phones
+
+`/app/quick` records a quotation, invoice, payment, stock change or expense with one short form. It can be installed from the browser on Android and iPhone (`public/manifest.webmanifest`) and opens without a connection (`src/sw.js`, written to `/sw.js` by the build).
+
+An entry is stored on the phone first (`src/quick/store.js`). `src/quick/sync.js` then loads the newest workspace, applies what is waiting through the same actions as the full screens, and saves. If somebody saved in between, it starts again from their version. Each entry has an id and counts once. A computer that has the workspace open takes phone entries in by itself (`src/lib/persist.js`); any other change by a colleague still asks for a reload.
+
+Anything that records for the user later, such as an assistant, can create the same entries (`src/quick/entries.js`).
+
 ## Tests
 
 ```bash
-npm run test:rules         # stock, cost and profit rules only; takes seconds, no Docker
+npm run test:rules         # stock, cost, profit and quick-entry rules only; takes seconds, no Docker
 npm test                   # everything; needs Docker, and once: npx playwright install chromium
 npx playwright test pages  # only tests/pages.spec.js, once the test copy is running
 npm run test:stop          # removes the test copy
@@ -138,6 +146,8 @@ src/
   founder/SiteSettings.jsx  what the founder changes without code
   legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
+  quick/                  quick entry for phones
+  lib/workspace.js        opens a tenant's workspace in memory
   lib/persist.js          saves a tenant's workspace after each change
   data/mockApi.js         in-memory replacement for the Supabase API (same action names)
   lib/site.js             site settings and their starting values
