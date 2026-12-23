@@ -62,7 +62,11 @@ export function carryTaxes(doc, items, rate) {
   const taxed = l => (doc.taxes ? { tax_ids: l.tax_ids, net: l.net, gross: l.gross, cost_total: l.cost_total } : {});
   if (doc.total_fc != null) {
     const back = x => x / doc.fx_rate;
-    return bookedAt({ ...doc.fc, items: items.map((i, k) => { const l = doc.items[k], t = taxed(l); return { ...i, rate: l.rate_fc, total: l.total_fc, ...(doc.taxes ? { ...t, net: back(t.net), gross: back(t.gross), cost_total: back(t.cost_total) } : {}) }; }) }, doc.currency, rate || doc.fx_rate);
+    const out = bookedAt({ ...doc.fc, items: items.map((i, k) => { const l = doc.items[k], t = taxed(l); return { ...i, rate: l.rate_fc, total: l.total_fc, ...(doc.taxes ? { ...t, net: back(t.net), gross: back(t.gross), cost_total: back(t.cost_total) } : {}) }; }) }, doc.currency, rate || doc.fx_rate);
+    if (!doc.taxes?.some(t => t.kind === "unit")) return out;
+    // A fixed tax per unit is an amount in the client's own currency, so another rate does not change it.
+    const taxes = out.taxes.map((t, k) => (t.kind === "unit" ? { ...t, amount: doc.taxes[k].amount } : t)), sum = list => roundMoney(list.reduce((s, t) => s + t.amount, 0)), tax_total = sum(taxes);
+    return { ...out, taxes, tax_total, tax_claimed: sum(taxes.filter(t => t.claim)), net_total: roundMoney(out.total - tax_total) };
   }
   return doc.taxes
     ? { items: items.map((i, k) => ({ ...i, ...taxed(doc.items[k]) })), total: doc.total, taxes: doc.taxes, tax_total: doc.tax_total, tax_claimed: doc.tax_claimed, net_total: doc.net_total, exempt_total: doc.exempt_total, tax_included: doc.tax_included }

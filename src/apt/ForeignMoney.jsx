@@ -8,7 +8,7 @@ import { bankBook } from "../data/bankRules.js";
 import { onDbChange } from "../data/mockApi.js";
 import { CONFIG, fmt, fmtCur } from "../lib/config.js";
 import { rateText } from "../lib/currency.js";
-import { movePrice } from "../lib/exportCalc.js";
+import { moveLine, rateSince } from "../lib/exportCalc.js";
 
 /** Exchange rates and what money in foreign accounts gained, kept up to date with every change. */
 export function useMoneyAbroad({ payments, expenses, dataVersion }) {
@@ -46,13 +46,15 @@ export const CurrencyFields = ({ fx, currency, onCurrency, rate, disabled, amoun
  */
 export function useDocCurrency(ctx, { date, setItems }) {
   const fx = useFx(ctx), [currency, setCurrency] = useState(CONFIG.currency), rate = useRateField({ ...fx, rateOf: c => fx.rateAt(c, date) }, currency);
-  const price = (amount, from, to) => movePrice(amount, from, to, c => (c === currency ? rate.rate : fx.rateAt(c, date)));
-  const pick = to => { setItems(list => list.map(i => ({ ...i, rate: price(i.rate, currency, to) }))); setCurrency(to); };
+  const move = (line, from, to) => moveLine(line, from, to, c => (c === currency ? rate.rate : fx.rateAt(c, date)));
+  const pick = to => { setItems(list => list.map(i => move(i, currency, to))); setCurrency(to); };
   return {
     fx, currency, rate: rate.rate, pick,
     pickFor: custId => { const last = ctx.invoices.find(i => i.custId === custId), to = last?.total_fc != null ? last.currency : fx.base; if (last && to !== currency) pick(to); },
-    priceOf: product => price(product.tradePrice, fx.base, currency),
-    remember: () => rememberRate(fx, currency, rate.rate),
+    priced: (line, product) => move({ ...line, rate: product.tradePrice, typed: null }, fx.base, currency),
+    // The page then knows the new rate as well, or the next document would replace it.
+    remember: async () => { await rememberRate(fx, currency, rate.rate); ctx.bump(); },
+    rateToInvoice: doc => (doc.total_fc != null ? rateSince(fx.historyOf(doc.currency), doc) : 1),
     reset: () => { setCurrency(CONFIG.currency); rate.clear(); },
     fields: amount => <CurrencyFields fx={fx} currency={currency} onCurrency={pick} rate={rate} amount={amount} />,
   };

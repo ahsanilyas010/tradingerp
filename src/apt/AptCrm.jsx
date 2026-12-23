@@ -23,7 +23,7 @@ import { ProductTaxes, TaxPick, TaxTotals, linesTaxed } from "./TaxFields.jsx";
 import { asIssued, invoiceSums, lineAsIssued, priceWithTax, withTaxes } from "../data/taxDocs.js";
 import { CurrencyFields, InvMoney, OwedIn, invText, useMoneyAbroad } from "./ForeignMoney.jsx";
 import { rememberRate, useRateField } from "../verticals/money.jsx";
-import { movePrice } from "../lib/exportCalc.js";
+import { moveLine } from "../lib/exportCalc.js";
 import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
@@ -1424,8 +1424,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const [itemsLoading, setItemsLoading] = useState(!!editing);
         const sums=invoiceSums(f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing,currency:f.currency,rate:rate.rate||1}), doc={...asIssued({...sums,status:"Unpaid"}),items:sums.items.map(i=>lineAsIssued(sums,i))};
         // Prices follow the currency. Without a rate yet they start empty: rupees must not be read as dollars.
-        const price=(amount,from,to)=>movePrice(amount,from,to,c=>c===f.currency?rate.rate:onDay(c));
-        const pickCurrency=to=>setF(p=>({...p,currency:to,items:p.items.map(i=>({...i,rate:price(+i.rate||0,p.currency,to)}))}));
+        const move=(line,from,to)=>moveLine(line,from,to,c=>c===f.currency?rate.rate:onDay(c));
+        const pickCurrency=to=>setF(p=>({...p,currency:to,items:p.items.map(i=>move(i,p.currency,to))}));
         // A customer is usually billed in the same currency as last time.
         const pickCustomer=id=>{const last=invoices.find(i=>i.custId===id),to=last?.total_fc!=null?last.currency:fx.base;setF(p=>({...p,custId:id}));if(!editing&&last&&to!==f.currency)pickCurrency(to);};
         const short=products.filter(p=>p.stocked&&f.items.reduce((s,i)=>s+(i.pid===p.id?+i.qty||0:0),0)>p.currentStock);
@@ -1464,7 +1464,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           if(k==="pid"){
             const pr=prodMap[v];
             if(pr){
-              it[i].rate=price(pr.tradePrice,fx.base,p.currency);
+              it[i]=move({...it[i],rate:pr.tradePrice,typed:null},fx.base,p.currency);
               it[i].pname=pr.name;
               delete it[i].tax_ids;   // a different product can carry different taxes
             }

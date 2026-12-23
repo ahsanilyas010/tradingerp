@@ -10,7 +10,7 @@ import { balanceSheet, buildJournal, profitFigures, trialBalance } from "./stock
 import { asIssued, carryTaxes, docAsIssued, invoiceSums, lineAsIssued } from "./taxDocs.js";
 import { setConfig } from "../lib/config.js";
 import { totalLines } from "../lib/taxes.js";
-import { movePrice } from "../lib/exportCalc.js";
+import { moveLine, movePrice, rateSince } from "../lib/exportCalc.js";
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.01, `${msg || "value"}: ${a} should be ${b}`);
 const RATES = { USD: [["2026-01-01", 280], ["2026-02-01", 290]], EUR: [["2026-01-01", 300]] };
@@ -169,4 +169,18 @@ test("an accepted quotation keeps its dollars and is booked at the rate of the i
 test("prices move between currencies only when both rates are known", () => {
   const rateOf = c => ({ PKR: 1, USD: 280, EUR: 300 })[c] || 0;
   assert.deepEqual([movePrice(2800, "PKR", "USD", rateOf), movePrice(10, "USD", "PKR", rateOf), movePrice(30, "USD", "EUR", rateOf), movePrice(5, "USD", "USD", rateOf), movePrice(2800, "PKR", "GBP", rateOf)], [10, 2800, 28, 5, 0]);
+});
+test("changing the currency of a form and back gives the price that was entered", () => {
+  const rateOf = c => ({ PKR: 1, USD: 280 })[c] || 0, there = moveLine({ qty: 1, rate: "12345" }, "PKR", "USD", rateOf); assert.equal(there.rate, 44.09);
+  assert.equal(moveLine(there, "USD", "PKR", rateOf).rate, 12345); assert.equal(moveLine({ ...there, rate: "50" }, "USD", "PKR", rateOf).rate, 14000, "typed over: 50 dollars");
+  assert.equal(moveLine(moveLine({ rate: 12 }, "PKR", "GBP", rateOf), "GBP", "PKR", rateOf).rate, 12, "also without a rate");
+});
+test("a quotation is invoiced at a newer rate only if one was entered since", () => {
+  const doc = { date: "2026-02-10", fx_rate: 295 }, h = date => [{ date: "2026-01-01", rate: 280 }, { date, rate: 300 }];
+  assert.deepEqual([rateSince(h("2026-02-01"), doc), rateSince(h("2026-02-10"), doc), rateSince(h("2026-02-11"), doc), rateSince([], doc)], [295, 295, 300, 295]);
+});
+test("a fixed tax per unit stays the same amount in the books at another rate", () => {
+  setConfig({ settings: { lists: {}, taxes: [{ id: "l", name: "Levy", rate: 50, kind: "unit", on: "both", auto: true, claim: true }, { id: "v", name: "VAT", rate: 10, kind: "percent", on: "both", auto: true, claim: true }] } });
+  const quote = invoiceSums([{ product_id: "", product_name: "Goods", qty: 10, rate: 100 }], { currency: "USD", rate: 280 }), sums = carryTaxes(quote, quote.items, 350), of = (d, k) => d.taxes[k].amount;
+  assert.equal(of(sums, 0), of(quote, 0)); assert.equal(of(sums, 1), 35000); assert.equal(sums.total, Math.round(quote.total_fc * 350)); assert.equal(sums.net_total + sums.tax_total, sums.total); assert.deepEqual(sums.fc.taxes.map(t => t.amount), quote.fc.taxes.map(t => t.amount));
 });

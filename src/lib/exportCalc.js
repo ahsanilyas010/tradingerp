@@ -274,3 +274,13 @@ function finish(row, sell) {
 
 /** A price typed in one currency, in another. 0 when a rate is missing, so that rupees are never read as dollars. */
 export const movePrice = (amount, from, to, rateOf) => (from === to ? num(amount) : rateOf(from) > 0 && rateOf(to) > 0 ? suggestPrice(num(amount) * rateOf(from) / rateOf(to), to) : 0);
+/**
+ * A line of a form after its currency changed. It remembers the price as it was entered (`typed`), so going back to that
+ * currency gives the same price again, not one that was rounded on the way. A price changed by hand counts as entered.
+ */
+export function moveLine(line, from, to, rateOf) {
+  const { amount, currency } = line.typed && num(line.rate) === line.typed.shown ? line.typed : { amount: num(line.rate), currency: from }, shown = movePrice(amount, currency, to, rateOf);
+  return { ...line, rate: shown, typed: { amount, currency, shown } };
+}
+/** The rate to invoice a quotation or order at: today's, if the client entered one since the document, or else its own. */
+export const rateSince = (history, doc) => { const last = (history || []).at(-1); return last && last.date > doc.date ? last.rate : num(doc.fx_rate); };
