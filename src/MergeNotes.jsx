@@ -12,6 +12,7 @@ export function MergeNotes({ notes, onUseMine, onClose }) {
     {notes.map(n => <div key={n.key} style={{ borderTop: "1px solid #E2E8F0", marginTop: 10, paddingTop: 10 }}>
       {n.what && <div style={{ fontWeight: 700 }}>{n.what}</div>}
       {n.text && <div>{n.text}</div>}
+      {!n.fields && n.mine && <div style={{ marginTop: 6 }}><button type="button" onClick={() => onUseMine(n)} style={{ ...btn, background: "#4F46E5", color: "#fff" }}>Add it anyway</button></div>}
       {n.fields && <>
         <div>You both changed this. Your colleague's version is saved.</div>
         {n.fields.map(f => <div key={f.field} style={{ margin: "4px 0" }}>{words(f.field)}: saved <b>{value(f.theirs)}</b>, yours <b>{value(f.mine)}</b></div>)}

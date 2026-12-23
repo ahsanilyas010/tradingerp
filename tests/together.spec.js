@@ -51,7 +51,34 @@ test("given a form that is open while a colleague saves the same customer, both 
   await otherPage.getByRole("dialog").getByPlaceholder("City").fill("Multan");
   await editCustomer(page, "Open Form Shop", f => f.getByPlaceholder("+92...").fill("03111111111")); await expectSaved(page);
   await addCustomer(page, "Arrives Later"); await expectSaved(page);
-  await expect(otherPage.getByText("Arrives Later").first()).toBeAttached({ timeout: 40_000 });
+  await expect(otherPage.getByRole("dialog").getByPlaceholder("City")).toHaveValue("Multan");
   await otherPage.getByRole("dialog").getByRole("button", { name: /💾/ }).click();
   await expect.poll(async () => { const c = (await db(a)).customers.find(x => x.name === "Open Form Shop"); return [c.city, c.mobile]; }).toEqual(["Multan", "03111111111"]);
+  await expect(otherPage.getByText("Arrives Later").first()).toBeAttached({ timeout: 40_000 });
+});
+
+test("given settings being filled in while a colleague saves other settings, both are kept and the page shows them", async ({ page, otherPage }) => {
+  test.setTimeout(90_000);
+  const a = await twoPeople(page, otherPage), saved = async () => (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot;
+  for (const p of [page, otherPage]) await p.goto("/app/settings");
+  for (const p of [page, otherPage]) await expectSaved(p);
+  await otherPage.locator("label:text-is('Phone') + input, label:has-text('Phone') input").first().fill("0421234567");
+  await page.locator("label:text-is('Address') + input, label:has-text('Address') input").first().fill("Lahore"); await page.getByRole("button", { name: /Save/ }).last().click(); await expectSaved(page);
+  await expect.poll(async () => (await saved()).company.address).toBe("Lahore");
+  await otherPage.getByRole("button", { name: /Save/ }).last().click();
+  await expect.poll(async () => { const c = (await saved()).company; return [c.address, c.phone]; }, { timeout: 20_000 }).toEqual(["Lahore", "0421234567"]);
+  await expect(otherPage.locator("label:text-is('Address') + input, label:has-text('Address') input").first()).toHaveValue("Lahore");
+});
+
+test("given a clash just before quick entry opens, the note is read first", async ({ page, otherPage }) => {
+  const a = await twoPeople(page, otherPage);
+  await page.goto("/app/customers"); await addCustomer(page, "Quick Shop"); await expectSaved(page);
+  await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Quick Shop").first()).toBeAttached(); await expectSaved(otherPage);
+  const phone = form => form.getByPlaceholder("+92..."), release = await holdSaves(otherPage);
+  await editCustomer(otherPage, "Quick Shop", f => phone(f).fill("03222222222"));
+  await editCustomer(page, "Quick Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
+  await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03111111111");
+  await otherPage.evaluate(() => { history.pushState(null, "", "/app/quick"); dispatchEvent(new PopStateEvent("popstate")); }); release();
+  await expect(notes(otherPage)).toContainText("03222222222"); await otherPage.getByRole("button", { name: "Continue to quick entry" }).click();
+  await expect(otherPage.getByText("Please read this first")).toHaveCount(0);
 });

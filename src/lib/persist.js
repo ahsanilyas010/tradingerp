@@ -2,12 +2,14 @@
 // change and when the tab is hidden. Every save names the version it was made from. If a colleague (or a phone) saved in
 // the meantime the backend refuses it; then we load theirs, run our unsaved changes again on top (lib/merge.js) and save
 // that, so nobody overwrites anybody and nobody types anything twice.
-// Status: pending | saving | saved | error | merged (a colleague's changes are in: refresh the screens; comes with notes
+// A colleague's changes never come in under someone's hands: not while a form is open or being filled in, nor between the
+// steps of one click. So everything a person does is based on the records they see, and only `replay` combines.
+// Status: waiting (a colleague saved; ours follow once the open form is saved or closed) | pending | saving | saved | error | merged (a colleague's changes are in: refresh the screens; comes with notes
 // for the person, usually none) | conflict (combining failed, reload) | dropped (an edit was made after that).
-import { exportDb, getDb, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
+import { exportDb, getDb, lastAction, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
 import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
 import { cleanSettings } from "./settings.js";
-import { rebase, record, recordIn, renamed, replay } from "./merge.js";
+import { record, recordIn, replay } from "./merge.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
@@ -41,43 +43,34 @@ const browser = typeof window !== "undefined" && typeof document !== "undefined"
 const aFormIsOpen = () => browser && !!document.querySelector('[role="dialog"]');
 const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
-export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, readOnly = false, saves: saves0 = [], formOpen = aFormIsOpen } = {}) {
-  let tries = 0, clashes = 0, timer = null, dirty = false, busy = null, saving = false, stopped = false, blocked = false, merging = false, version = version0 || 0;
+export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, quiet = 300, readOnly = false, saves: saves0 = [], formOpen = aFormIsOpen } = {}) {
+  let tries = 0, clashes = 0, timer = null, dirty = false, busy = null, saving = false, stopped = false, blocked = false, merging = false, behind = false, forced = false, version = version0 || 0;
   let log = [], seq = 0, group = 0;             // changes that are not saved yet; one click's changes share a group
   let saves = saves0, sent = [];                // marks of recent saves, to recognise our own when its answer was lost
-  let settings = settingsNow(), settingsSeen = null;
-  // An open form, or the rest of what one click does, still works with the records from before a colleague's change came
-  // in: `seen` holds those, and `names` the numbers that changed. It ends with the first click outside a form.
-  let seen = null, seenGroup = 0; const names = new Map();
+  let settings = settingsNow();
+  let clicked = 0, draft = null;                // the last click, and what someone is typing outside a dialog
 
-  const forget = () => { if (seen && !formOpen() && group !== seenGroup) { seen = null; names.clear(); } };
-  const click = () => { if (formOpen()) seenGroup = ++group; else { group++; forget(); } };
+  // A click that comes while the last one is still working counts as part of it.
+  const click = () => { clicked = Date.now(); if (!lastAction().running) group++; };
   const onKey = e => { if (e.key === "Enter") click(); };
-  if (browser) { window.addEventListener("click", click, true); window.addEventListener("keydown", onKey, true); }
+  // Typing in a page (not in a search box) keeps it as it is for two minutes, a page marked data-draft until it is saved.
+  const onInput = e => {
+    const el = e.target, page = !!el.closest?.("[data-draft]"); if (el.closest?.('[role="dialog"]') || el.type === "search" || /search|filter/i.test(`${el.placeholder || ""} ${el.getAttribute?.("aria-label") || ""}`)) return;
+    draft = { el, page, at: Date.now(), path: location.pathname };
+  };
+  const onClick = e => { click(); if (e.target.closest?.("[data-draft]")) draft = { el: e.target.closest("[data-draft]"), page: true, at: Date.now(), path: location.pathname }; };
+  const listen = on => { if (!browser) return; const f = window[on ? "addEventListener" : "removeEventListener"].bind(window); f("click", onClick, true); f("change", click, true); f("keydown", onKey, true); f("input", onInput, true); };
+  listen(true);
+  const drafting = () => { if (draft && (!draft.el.isConnected || draft.path !== location.pathname || (!draft.page && Date.now() - draft.at > 120000))) draft = null; return !!draft; };
+  const clear = () => { const { running, ended } = lastAction(), now = Date.now(); return forced || (!running && now - ended >= quiet && now - clicked >= quiet && !formOpen() && !drafting()); };
 
   const recorder = (action, params) => {
-    let notes = [];
-    forget();
-    if (seen) {                                 // the form was filled in from older records: keep what changed since
-      params = renamed(params, names);
-      const r = rebase(action, params, recordIn(seen, action, params), names, { form: true });
-      notes = r.notes; params = r.params;
-      if (r.skip) { if (notes.length) onStatus("merged", notes); return r.now || []; }
-    }
-    const was = recordIn(getDb(), action, params), { out, entry } = record(action, params, was, { seq: ++seq, group });
-    if (seen) follow(action, entry);
+    const { out, entry } = record(action, params, recordIn(getDb(), action, params), { seq: ++seq, group });
+    draft = null;
     if (!readOnly && !blocked) log.push(entry);
-    if (notes.length) onStatus("merged", notes);
     return out;
   };
   setRecorder(recorder);
-  // The form has now seen its own change.
-  const follow = (action, { params, made }) => {
-    for (const [table, rows] of Object.entries(getDb())) if (made && Array.isArray(rows) && Array.isArray(seen[table])) {
-      const row = rows.find(r => r?.id === made); if (!row) continue;
-      seen[table] = [...seen[table].filter(r => r.id !== made), JSON.parse(JSON.stringify(row))];
-    }
-  };
 
   // Loads what the colleague saved and puts our unsaved changes on top. True when there is something of ours to save.
   const merge = latest => {
@@ -99,8 +92,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       if (put.length) putSettings(put);
       log = [...result.entries, ...kept].sort((a, b) => a.seq - b.seq);
     } catch (e) { loadDb(old, old._profile); putAll({ settings: {} }); putSettings(oldSettings); throw e; } finally { merging = false; }
-    forget(); seen ||= old; seenGroup = group; names.forEach((v, k) => names.set(k, result.names.get(v) ?? v)); result.names.forEach((v, k) => names.has(k) || names.set(k, v));
-    settings = settingsNow(); if (browser && settingsSeen?.path !== location.pathname) settingsSeen = { path: location.pathname, values: oldSettings };
+    settings = settingsNow();
     version = latest.version; saves = theirs.saves || []; sent = [];
     onStatus("merged", notes);
     return log.length > 0;
@@ -116,6 +108,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   };
   // One try. True when there is more to save at once.
   const attempt = async () => {
+    if (behind) return catchUp();
     dirty = false; saving = true; onStatus("saving");
     const mine = { mark: token(), seq }; sent.push(mine);
     const marks = [...saves.slice(-29), mine.mark];
@@ -127,14 +120,22 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       if (!e.conflict) { failed(e); return false; }
       dirty = true;
       if (++clashes > 8) { clashes = 0; failed(new Error("many people are saving at once, trying again")); return false; }
-      let latest;
-      try { latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db) throw new Error("the newest data could not be loaded"); } catch (err) { failed(err); return false; }
-      if (stopped) return false;
-      try { dirty = merge(latest); } catch (err) { console.error("Could not combine changes", err); dirty = false; blocked = true; onStatus("conflict"); return false; }
-      if (!dirty) onStatus("saved");
-      return dirty;
+      behind = true; return catchUp();
     }
   };
+  // Takes in the colleague's save that ours ran into, as soon as nobody is in the middle of something.
+  const catchUp = async () => {
+    dirty = true;
+    if (!clear()) return later();
+    let latest;
+    try { latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db) throw new Error("the newest data could not be loaded"); } catch (err) { failed(err); return false; }
+    if (stopped) return false;
+    if (!clear()) return later();
+    try { dirty = merge(latest); behind = false; } catch (err) { console.error("Could not combine changes", err); dirty = false; blocked = true; onStatus("conflict"); return false; }
+    if (!dirty) onStatus("saved");
+    return dirty;
+  };
+  const later = () => { if (formOpen() || drafting()) onStatus("waiting"); clearTimeout(timer); timer = setTimeout(run, Math.max(quiet, 5)); return false; };
   const run = async () => {
     if (stopped || blocked || !dirty) return;
     if (busy) { await busy; return run(); }
@@ -145,12 +146,8 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const schedule = () => { if (readOnly || merging) return; if (blocked) { onStatus("dropped"); return; } dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
   const settingsChanged = () => {
     if (merging || readOnly) return;
-    let now = settingsNow(), changed = differing(settings, now);
-    // The settings screen still shows values from before a colleague's change: those are not this person's choice.
-    if (settingsSeen?.path === (browser ? location.pathname : null)) {
-      const stale = changed.filter(p => json(now.get(p)) === json(settingsSeen.values.get(p)));
-      if (stale.length) { merging = true; putSettings(stale.map(p => [p, settings.get(p)])); merging = false; now = settingsNow(); changed = differing(settings, now); }
-    }
+    draft = null;
+    const now = settingsNow(), changed = differing(settings, now);
     if (!changed.length) return;
     if (!blocked) log.push({ settings: changed.map(p => [p, settings.get(p), now.get(p)]), seq: ++seq, group });
     settings = now; schedule();
@@ -158,10 +155,10 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const hidden = () => { if (document.visibilityState === "hidden") { clearTimeout(timer); run(); } else look(); };
   // Take in a colleague's newer save while this person has nothing waiting to be saved.
   const look = () => {
-    if (stopped || blocked || dirty || busy || !backend.snapshotVersion) return;
+    if (stopped || blocked || dirty || busy || !backend.snapshotVersion || !clear()) return;
     busy = (async () => {
       const v = await backend.snapshotVersion(tenantId); if (v == null || v <= version || stopped || dirty) return;
-      const latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db || stopped) return;
+      const latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db || stopped || dirty || !clear()) return;
       if (merge(latest)) dirty = true;
     })().catch(() => { /* offline: try again later */ }).finally(() => { busy = null; if (dirty) { clearTimeout(timer); timer = setTimeout(run, delay); } });
   };
@@ -171,12 +168,17 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   current = () => !stopped && !blocked && (dirty || saving);
   return {
     save: async () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); await run(); },   // save now
-    flush: async () => { clearTimeout(timer); await run(); },                                    // save only if something changed
+    flush: async () => { clearTimeout(timer); forced = true; try { await run(); } finally { forced = false; } },   // save only if something changed, without waiting for an open form
     click,                                       // the person did something new (called by the page itself in a browser)
-    useMine: note => { click(); if (note.settings) putSettings(note.settings); else sbPost(note.mine.action, note.mine.params).catch(e => onStatus("merged", [{ kind: "skipped", text: e.message }])); },
+    useMine: note => {
+      click(); if (note.settings) { putSettings(note.settings); return onStatus("merged", []); }
+      const { action, params, edit } = note.mine;
+      if (edit && !recordIn(getDb(), action, params)) return onStatus("merged", [{ kind: "skipped", text: `${note.what} was deleted in the meantime, so your change was not saved.` }]);
+      sbPost(action, params).then(() => onStatus("merged", []), e => onStatus("merged", [{ kind: "skipped", text: e.message }]));
+    },
     stop() {
       stopped = true; log = []; setRecorder(null, recorder); clearTimeout(timer); clearInterval(watch); offDb(); offCfg();
-      document.removeEventListener("visibilitychange", hidden); if (browser) { window.removeEventListener("click", click, true); window.removeEventListener("keydown", onKey, true); }
+      document.removeEventListener("visibilitychange", hidden); listen(false);
     },
   };
 }

@@ -1,5 +1,5 @@
 // Two people working at the same time: what each of them did is kept, once. Run with "npm run test:rules".
-import { test, beforeEach } from "node:test";
+import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
@@ -24,7 +24,7 @@ const backend = {
     return saved.version;
   },
 };
-const start = (more = {}) => { open = false; notes = []; seen = []; p = startPersistence(backend, "t1", saved.version, (s, m) => { seen.push(s); if (s === "merged") notes.push(...(m || [])); }, { delay: 5, poll: 0, saves: saved.snapshot.saves, formOpen: () => open, ...more }); return p; };
+const click = () => p.click(), start = (more = {}) => { open = false; notes = []; seen = []; p = startPersistence(backend, "t1", saved.version, (s, m) => { seen.push(s); if (s === "merged") notes.push(...(m || [])); }, { delay: 5, poll: 0, quiet: 20, saves: saved.snapshot.saves, formOpen: () => open, ...more }); return p; };
 /** What a colleague does on their own computer, through the same rules, from the version saved now. */
 async function colleague(work, config) {
   const mine = exportDb(), key = mine._profile; const rec = setRecorder(null); loadDb(online(), key); await work(); const db = exportDb(); loadDb(mine, key); setRecorder(rec);
@@ -68,12 +68,13 @@ test("two sales of one product take both quantities out of stock and get their o
   assert.equal(notes.length, 1); assert.match(notes[0].text, /INV-1001 is now INV-1002/);
   assert.equal(online().invoice_items.filter(i => i.invoice_id === "INV-1002").length, 1);
 });
-test("a colleague's change that comes in between two steps of one click is followed too", async () => {
-  const land = await colleague(() => invoice("INV-1001", 5)); start(); land();
-  await invoice("INV-1001", 7); await settle();                   // merged and saved here
-  await sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1001", amount: 140, method: "Cash" } }); await settle();
+test("nothing comes in between two steps of one click", async () => {
+  const land = await colleague(() => invoice("INV-1001", 5)); start({ quiet: 80 }); land();
+  click(); await invoice("INV-1001", 7); await settle(40);          // the first step was refused by now
+  assert.equal(getDb().invoices.find(i => i.id === "INV-1001").total, 140);
+  await sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1001", amount: 140, method: "Cash" } }); await settle(400);
   assert.deepEqual([get("payments", "PAY-1").ref_id, get("invoices", "INV-1001").status, get("invoices", "INV-1002").status], ["INV-1002", "Unpaid", "Paid"]);
-  p.click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1001", notes: "for theirs" } }); await settle(); assert.equal(get("invoices", "INV-1001").notes, "for theirs");
+  click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1001", notes: "for theirs" } }); await settle(300); assert.equal(get("invoices", "INV-1001").notes, "for theirs");
 });
 test("several new numbers in a row all move up", async () => {
   const land = await colleague(() => invoice("INV-1001", 1)); start(); land();
@@ -88,7 +89,7 @@ test("payments from two people both count", async () => {
 test("a save whose answer was lost is not counted twice, even when a colleague saved after it", async () => {
   start(); fail.answer = true; await sbPost("adjust_stock", { pid: "P-001", delta: 10 }); await settle(); assert.equal(seen.at(-1), "error");
   (await colleague(() => customer({ id: "C2", name: "Theirs" })))();
-  await sbPost("adjust_stock", { pid: "P-001", delta: 1 }); await p.save();
+  await sbPost("adjust_stock", { pid: "P-001", delta: 1 }); await p.save(); await settle();
   assert.equal(stock(), 101); assert.equal(online().customers.length, 2); assert.equal(getDb().products[0].current_stock, 101);
 });
 test("a step that both took happens once, with everything the click did", async () => {
@@ -107,13 +108,58 @@ test("editing what a colleague deleted, and deleting what a colleague changed, i
   land = await colleague(() => customer({ id: "C5", city: "B" })); start(); land(); await sbPost("delete_customer", { id: "C5" }); await settle();
   assert.equal(get("customers", "C5").city, "B"); assert.match(notes[0].text, /not deleted/);
 });
-test("a form that was open while a colleague's change came in does not undo it", async () => {
+test("nothing comes in while a form is open, and what the form saves is combined afterwards", async () => {
   const c = { ...get("customers", "C1") }, land = await colleague(async () => { await customer({ ...c, mobile: "0333" }); await invoice("INV-1001", 5); }); start({ poll: 10 }); open = true; land(); await settle();
-  assert.equal(getDb().customers[0].mobile, "0333");
-  await customer({ ...c, city: "Quetta" });                        // the form still holds the old mobile number
-  await invoice("INV-1001", 4); await sbPost("upsert_invoice", { invoice: { id: "INV-1001", notes: "second step" } }); open = false; await settle();
+  assert.equal(getDb().customers[0].mobile, "0300");
+  click(); await customer({ ...c, city: "Quetta" }); click(); await invoice("INV-1001", 4); await sbPost("upsert_invoice", { invoice: { id: "INV-1001", notes: "second step" } }); await settle();
+  assert.equal(seen.at(-1), "waiting"); assert.equal(online().invoices.length, 2);
+  open = false; await settle();
   assert.deepEqual([get("customers", "C1").mobile, get("customers", "C1").city], ["0333", "Quetta"]);
   assert.deepEqual(online().invoices.map(i => [i.id, i.total, i.notes]).sort(), [["INV-1000", 200, ""], ["INV-1001", 100, ""], ["INV-1002", 80, "second step"]]);
+});
+test("signing out saves without waiting for an open form", async () => {
+  const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start(); open = true; land();
+  await customer({ id: "C3", name: "Mine" }); await p.flush(); assert.equal(online().customers.length, 3);
+});
+test("an order that both dispatched leaves stock once, and the whole second click is left out", async () => {
+  await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", customer: "Ali", status: "Picking" } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const dispatch = async () => { await sbPost("adjust_stock", { pid: "P-001", delta: -10 }); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Dispatched" } }); };
+  const land = await colleague(dispatch); start({ poll: 10 }); open = true; land(); await settle(); click(); await dispatch(); open = false; await settle();
+  assert.equal(stock(), 80); assert.equal(notes.length, 1); assert.match(notes[0].text, /already changed SO-1 to "Dispatched"/);
+});
+test("voiding an invoice that a colleague was just paid for changes nothing", async () => {
+  const land = await colleague(() => sbPost("upsert_payment", { payment: { id: "PAY-9", date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1000", amount: 200, method: "Cash" } })); start(); land();
+  await sbPost("upsert_invoice", { invoice: { id: "INV-1000", status: "VOIDED", total: 0 } }); await settle();
+  assert.deepEqual([get("invoices", "INV-1000").status, get("invoices", "INV-1000").total, stock()], ["Paid", 200, 90]); assert.match(notes[0].text, /already changed INV-1000|already changed Ali Traders/);
+});
+test("a customer that a colleague just used is not deleted, and one a colleague deleted comes back when it was used", async () => {
+  await customer({ id: "C2", name: "Two" }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  let land = await colleague(() => invoice("INV-1001", 1, { cust_id: "C2" })); start(); land(); await sbPost("delete_customer", { id: "C2" }); await settle();
+  assert.ok(get("customers", "C2")); assert.match(notes[0].text, /not deleted.*INV-1001/); p.stop();
+  await customer({ id: "C3", name: "Three" }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 9 };
+  land = await colleague(() => sbPost("delete_customer", { id: "C3" })); start(); land(); await invoice("INV-1005", 1, { cust_id: "C3" }); await settle();
+  assert.equal(get("customers", "C3").name, "Three"); assert.ok(get("invoices", "INV-1005")); assert.match(notes[0].text, /It is back/);
+});
+test("what a colleague deleted gets no payment", async () => {
+  const land = await colleague(() => sbPost("delete_invoice", { id: "INV-1000" })); start(); land();
+  await sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1000", amount: 200, method: "Cash" } }); await settle();
+  assert.equal(online().payments.length, 0); assert.match(notes[0].text, /INV-1000 was deleted by a colleague/);
+});
+test("an invoice that both marked paid is paid once, unless the person adds it anyway", async () => {
+  const pay = id => sbPost("upsert_payment", { payment: { id, date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-1000", amount: 200, method: "Cash" } });
+  const land = await colleague(() => pay("PAY-7")); start(); land(); await pay("PAY-8"); await settle();
+  assert.deepEqual(online().payments.map(x => x.id), ["PAY-7"]); assert.match(notes[0].text, /was not added/);
+  p.useMine(notes[0]); await settle(); assert.equal(online().payments.length, 2);
+});
+test("two people dividing one advance do not create money", async () => {
+  await sbPost("upsert", { table: "payments", row: { id: "ADV-1", type: "Made", party_id: "V1", amount: 1000 } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const divide = async (use, rest) => { await sbPost("upsert_payment", { payment: { id: rest, type: "Made", party_id: "V1", amount: 1000 - use } }); await sbPost("upsert_payment", { payment: { id: "ADV-1", type: "Made", party_id: "V1", amount: use, notes: `used ${use}` } }); };
+  const land = await colleague(() => divide(400, "ADV-2")); start(); land(); click(); await divide(700, "ADV-3"); await settle();
+  assert.equal(online().payments.reduce((s, x) => s + x.amount, 0), 1000); assert.match(notes[0].text, /not saved/);
+});
+test("'Use mine' does nothing to a record that was deleted meanwhile", async () => {
+  const c = { ...get("customers", "C1") }, land = await colleague(() => customer({ ...c, mobile: "0333" })); start(); land(); await customer({ ...c, mobile: "0321" }); await settle();
+  await sbPost("delete_customer", { id: "C1" }); p.useMine(notes[0]); await settle(); assert.equal(online().customers.length, 0); assert.match(notes.at(-1).text, /deleted in the meantime/);
 });
 test("both change the lines of one invoice: theirs stays with its total", async () => {
   const land = await colleague(() => invoice("INV-1000", 20)); start(); land(); await invoice("INV-1000", 1, { notes: "mine" }); await settle();
@@ -134,5 +180,6 @@ test("many people saving at once all get through", async () => {
 });
 test("work done without a connection is combined when it returns", async () => {
   start(); fail.offline = true; await invoice("INV-1001", 2); await settle(); (await colleague(() => invoice("INV-1001", 3)))();
-  fail.offline = false; await p.save(); assert.equal(online().invoices.length, 3); assert.equal(stock(), 85);
+  fail.offline = false; await p.save(); await settle(); assert.equal(online().invoices.length, 3); assert.equal(stock(), 85);
 });
+after(() => p?.stop());

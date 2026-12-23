@@ -4,8 +4,11 @@
 //  - different records, or different fields of one record: both changes are kept;
 //  - the same field: the colleague's value stays, and a note offers "Use mine";
 //  - the same number given to two new records: ours gets the next free number, and a note says so;
-//  - a step that was already done (an order dispatched twice): ours is skipped with everything the same click did.
+//  - a click that changed several records counts as one: when one of them clashes, or its step was already done (an order
+//    dispatched twice), everything that click did is left out, and a note says so;
+//  - records that belong together stay together: see `usedBy`, `usesOf` and `owed`.
 import { exportDb, getDb, loadDb, performTracked } from "../data/mockApi.js";
+import { dueOn, paidIndex } from "../data/settleRules.js";
 
 const clone = x => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 const same = (a, b) => (a !== null && typeof a === "object") || (b !== null && typeof b === "object") ? JSON.stringify(a ?? "") === JSON.stringify(b ?? "") : String(a ?? "") === String(b ?? "");
@@ -57,14 +60,41 @@ export function renamed(x, names) {
 
 const numberNote = (what, id, next) => ({ kind: "number", what, text: `${id} is now ${next}, because a colleague used ${id} at the same time. If you already printed or sent it, please send it again.` });
 
-export class AlreadyChanged extends Error {}
+// ── Records that belong together ──
+const PARTIES = ["customers", "vendors", "products", "bank_accounts", "stores", "boms"], DOCUMENTS = ["invoices", "vendors_purchases"];
+const isLink = k => /_id$|Id$|^pid$|(^|_)ref$/.test(k);
+function links(x, out = new Set()) {
+  if (Array.isArray(x)) x.forEach(v => links(v, out));
+  else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (v && typeof v === "object") links(v, out); else if (v && isLink(k)) out.add(v); }
+  return out;
+}
+/** The records an action mentions (the customer and products of an invoice), as they stand now. */
+export function usesOf(action, params) {
+  const t = targetOf(action, params); if (!t || t.gone) return [];
+  const db = getDb(), own = t.row(params)[t.key];
+  return [...links(t.row(params))].filter(id => id !== own).flatMap(id => [...PARTIES, ...DOCUMENTS].flatMap(table => { const row = db[table]?.find(r => r.id === id); return row ? [{ table, row: clone(row) }] : []; }));
+}
+/** The records that mention the one an action deletes. */
+export function usedBy(action, params) {
+  const t = targetOf(action, params); if (!t?.gone) return [];
+  return Object.entries(getDb()).filter(([table, rows]) => Array.isArray(rows) && table !== t.table && table !== "audit_log").flatMap(([table, rows]) => rows.filter(r => r && links(r).has(t.id)).map(r => ({ table, id: r.id ?? JSON.stringify(r), name: r.invoice_id || r.purchase_id || r.id })));
+}
+/** What is still owed on the document a payment is for, in the payment's own currency; null when it is for none. */
+export function owed(action, params) {
+  const pay = action === "upsert_payment" && params.payment; if (!pay?.ref_id) return null;
+  const db = getDb(), customer = pay.type === "Received", doc = db[customer ? "invoices" : "vendors_purchases"].find(d => d.id === pay.ref_id); if (!doc) return null;
+  if (pay.amount_fc != null) return (Number(doc.total_fc) || 0) - db.payments.filter(p => p.ref_id === doc.id).reduce((s, p) => s + (Number(p.amount_fc) || 0), 0);
+  return dueOn(doc, paidIndex(db, customer ? "Received" : "Made").get(doc.id));
+}
+const covers = (due, params) => due !== null && due >= (Number(params.payment.amount_fc ?? params.payment.amount) || 0) - 0.5;
+
+export class AlreadyChanged extends Error { constructor(message, mine) { super(message); this.mine = mine; } }
 
 /**
- * What is left of an action once a colleague's changes are respected. `was` is the record the person was looking at,
- * `now` how it stands. Throws AlreadyChanged when the action no longer makes sense. `group` says it is run again with the
- * other actions of one click, `form` that it comes from a form that was opened before the colleague's change came in.
+ * What is left of an action once a colleague's changes are respected. `was` is the record the person was looking at.
+ * Throws AlreadyChanged when the action no longer makes sense. `group` says that the same click did more than this.
  */
-export function rebase(action, params, was, names, { group = false, form = false } = {}) {
+export function rebase(action, params, was, names, { group = false } = {}) {
   const t = targetOf(action, params), db = getDb(), plain = { params, notes: [], now: null };
   if (!t || !Array.isArray(db[t.table])) return plain;
   const now = recordIn(db, action, params), id = t.gone ? t.id : t.row(params)[t.key];
@@ -91,12 +121,13 @@ export function rebase(action, params, was, names, { group = false, form = false
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
     if (COUNTERS[t.table]?.includes(f)) { keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0); continue; }
-    if (STEPS.has(f) && (group || (form && !eq(v, now[f])))) throw new AlreadyChanged(`A colleague already changed ${label(now, id)} to "${now[f]}", so your change to "${v}" was not made.`);
+    if (STEPS.has(f) && (group || !eq(v, now[f]))) throw new AlreadyChanged(`A colleague already changed ${label(now, id)} to "${now[f]}", so your change to "${v}" was not made.`);
     if (!eq(v, now[f])) clash.push(f);
   }
   // Lines and their total belong together.
   if (t.lines && clash.some(f => f === "items" || f === "total")) for (const f of ["items", "total"]) if (f in keep) { delete keep[f]; clash.push(f); }
-  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
+  if (group && clash.length) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so what you did there was not saved. Please check it and do it again if it is still needed.`);
+  const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
   return { params: t.wrap(keep), now, notes, skip: Object.keys(keep).length === 1 && action !== "insert_product" };
 }
 function shown(f, v) {
@@ -113,20 +144,36 @@ const createdBy = (action, params, out) => { const t = targetOf(action, params);
 
 /** Runs one action now and returns it with everything needed to run it again later. */
 export function record(action, params, was, extra) {
-  const kept = clone(params), r = performTracked(action, params);
-  return { out: r.out, entry: { action, params: kept, was, at: r.at, by: r.by, ids: r.ids, made: createdBy(action, kept, r.out), ...extra } };
+  const kept = clone(params), uses = usesOf(action, params), usedIn = usedBy(action, params).map(u => u.id), due = owed(action, params), r = performTracked(action, params);
+  return { out: r.out, entry: { action, params: kept, was, uses, usedIn, due, at: r.at, by: r.by, ids: r.ids, made: createdBy(action, kept, r.out), ...extra } };
 }
 
 /** Runs the remembered actions again on the workspace that is open now. Returns them as they ended up, with notes. */
 export function replay(entries) {
-  const names = new Map(), done = [], notes = [], groups = [];
+  const names = new Map(), refused = new Set(), done = [], notes = [], groups = [];
   for (const e of entries) { const g = groups.at(-1); if (g && g[0].group === e.group) g.push(e); else groups.push([e]); }
   for (const g of groups) {
     const before = exportDb(), keptNames = new Map(names), its = [], itsNotes = [];
     try {
       for (const e of g) {
-        const params = renamed(e.params, names), r = rebase(e.action, params, renamed(e.was, names), names, { group: g.length > 1 });
-        itsNotes.push(...r.notes); if (r.skip) continue;
+        const params = renamed(e.params, names), was = renamed(e.was, names);
+        if (e.restored && recordIn(getDb(), e.action, params)) continue;
+        for (const u of e.uses || []) if (refused.has(u.row.id)) throw new AlreadyChanged(`${label(createdRow(e.action, params), e.made)} was not saved, because it belongs to ${label(u.row, u.row.id)}, which was not saved either.`);
+        const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored).length > 1 });
+        if (r.skip) { itsNotes.push(...r.notes); continue; }
+        // What it belongs to was deleted: a customer or product comes back, but nothing is added to a deleted invoice.
+        for (const { table, row } of renamed(e.uses || [], names)) {
+          if (getDb()[table].some(x => x.id === row.id)) continue;
+          if (DOCUMENTS.includes(table)) throw new AlreadyChanged(`${row.id} was deleted by a colleague, so what you added to it was not saved.`);
+          const back = { action: "upsert", params: { table, row }, was: null, at: e.at, by: e.by, ids: [], made: row.id, restored: true, seq: e.seq, group: e.group };
+          performTracked("upsert", clone(back.params), back); its.push(back);
+          itsNotes.push({ kind: "restored", text: `A colleague deleted ${label(row, row.id)}. It is back, because you used it at the same time.` });
+        }
+        const isNew = usedBy(e.action, params).filter(u => !(e.usedIn || []).some(id => (names.get(id) ?? id) === u.id));
+        if (isNew.length) throw new AlreadyChanged(`${label(was, r.now?.id)} was not deleted, because a colleague used it at the same time (${isNew[0].name}).`);
+        if (!e.was && covers(e.due ?? null, params) && !covers(owed(e.action, params), params))
+          throw new AlreadyChanged(`A colleague recorded a payment for ${params.payment.ref_id} at the same time, and less than your ${params.payment.amount_fc ?? params.payment.amount} is still owed. Your payment was not added.`, g.length === 1 && { action: e.action, params });
+        itsNotes.push(...r.notes);
         const p = clone(r.params), run = performTracked(e.action, r.params, e), now = createdBy(e.action, p, run.out);
         if (e.made && now && e.made !== now) { names.set(e.made, now); if (!r.notes.length) itsNotes.push(numberNote(label(createdRow(e.action, p, run.out)), e.made, now)); }
         its.push({ ...e, params: p, was: r.now, ids: run.ids, made: now });
@@ -134,8 +181,9 @@ export function replay(entries) {
       done.push(...its); notes.push(...itsNotes);
     } catch (err) {
       loadDb(before, before._profile); names.clear(); keptNames.forEach((v, k) => names.set(k, v));
-      notes.push({ kind: "skipped", text: err instanceof AlreadyChanged ? err.message : `A change you made no longer fits what a colleague saved, so it was not kept: ${err.message}` });
+      g.forEach(e => { if (e.made && !e.was) refused.add(e.made); });
+      notes.push({ kind: "skipped", text: err instanceof AlreadyChanged ? err.message : `A change you made no longer fits what a colleague saved, so it was not kept: ${err.message}`, ...(err.mine ? { mine: err.mine } : {}) });
     }
   }
-  return { entries: done, notes, names };
+  return { entries: done, notes };
 }

@@ -46,7 +46,7 @@ function PublicDemo({ vkey, screen, onExit }) {
 }
 
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
-function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) {
+function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onSaved }) {
   const [state, setState] = useState({ phase: "loading" });
   const [merged, setMerged] = useState(0);         // counts how often a colleague's changes were taken in
   const [notes, setNotes] = useState([]);          // what happened to this person's own changes then
@@ -76,7 +76,9 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
     })();
     return () => { dead = true; persist.current?.stop(); persist.current = null; };
   }, [backend, t.id]); // eslint-disable-line
-  useEffect(() => { if (screen === "quick" && save.s === "saved") onSaved(); }, [save, screen]); // eslint-disable-line
+  // Quick entry replaces this whole page, so it waits until everything is saved and the notes about it were read.
+  useEffect(() => { unread.current = notes.length > 0; if (screen === "quick" && save.s === "saved" && !notes.length) onSaved(); }, [save, screen, notes]); // eslint-disable-line
+  useEffect(() => () => { unread.current = false; }, []); // eslint-disable-line
   const out = useRef(null);
   out.current = async () => { try { await persist.current?.flush(); } catch { /* keep going: signing out matters more */ } await onSignOut(); };
   // The screens are not drawn again when only the "saving" note changes: that would empty a form someone is filling in.
@@ -85,10 +87,12 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
-  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], dropped: ["Not saved. Click to reload", "#DC2626"] }[save.s];
+  const chip = { waiting: ["A colleague saved changes. Yours are saved when you save or close what is open", "#E07B00"], pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], dropped: ["Not saved. Click to reload", "#DC2626"] }[save.s];
   const ro = isReadOnly(ws.role);
   const blockedUi = save.s === "conflict" || save.s === "dropped";
   const onChip = () => (blockedUi ? window.location.reload() : persist.current?.save());
+  const mergeNotes = <MergeNotes notes={notes} onUseMine={n => { persist.current?.useMine(n); setNotes(x => x.filter(y => y !== n)); }} onClose={n => setNotes(x => (n ? x.filter(y => y !== n) : []))} />;
+  if (screen === "quick" && !blockedUi && save.s === "saved" && notes.length) return <><Notice title="Please read this first" actions={<NoticeBtn primary onClick={() => setNotes([])}>Continue to quick entry</NoticeBtn>}>A colleague was working at the same time. The note says what happened to your changes.</Notice>{mergeNotes}</>;
   if (screen === "quick" && !blockedUi) return <Notice title={save.s === "error" ? "Your last changes are not saved yet" : "Saving your last changes…"} actions={<>{save.s === "error" && <NoticeBtn primary onClick={() => persist.current?.save()}>Try again</NoticeBtn>}<NoticeBtn onClick={() => navigate("/app/dashboard")}>Back to my workspace</NoticeBtn></>}>{save.s === "error" ? `${save.m}. Quick entry opens when they are saved, so nothing is lost.` : "Quick entry opens in a moment."}</Notice>;
   return <>
     {blockedUi && !isReadOnly(ws.role) && <div role="alertdialog" aria-modal="true" aria-labelledby="td-conflict-title" style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
@@ -99,7 +103,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
     {app}
-    <MergeNotes notes={notes} onUseMine={n => { persist.current?.useMine(n); setNotes(x => x.filter(y => y !== n)); }} onClose={n => setNotes(x => (n ? x.filter(y => y !== n) : []))} />
+    {mergeNotes}
     <button onClick={onChip} title={blockedUi ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
@@ -156,7 +160,7 @@ export default function App() {
   const onProfileSaved = useCallback((name, settings) => setWs(w => ({ ...w, settings, user: { ...w.user, name } })), []);
 
   const [, redraw] = useState(0);
-  const onSaved = useCallback(() => redraw(n => n + 1), []);     // quick entry waits for this
+  const onSaved = useCallback(() => redraw(n => n + 1), []), unread = useRef(false);     // quick entry waits for these
 
   // Where this visitor has to be instead of the address they asked for, or null when they may stay.
   const ready = backend && ws !== undefined;
@@ -166,7 +170,7 @@ export default function App() {
 
   if (route.page === "terms" || route.page === "privacy") return <Legal page={route.page} onPick={p => navigate(`/${p}`)} />;
   const quickWs = route.page === "app" && route.screen === "quick" && backend && !recovery ? (ws === undefined ? readWorkspace() : ws) : null;
-  if (quickWs?.tenant?.open && !hasUnsaved()) return <QuickApp key={quickWs.tenant.id} backend={backend} ws={quickWs} onSignOut={signOut} />;
+  if (quickWs?.tenant?.open && !hasUnsaved() && !unread.current) return <QuickApp key={quickWs.tenant.id} backend={backend} ws={quickWs} onSignOut={signOut} />;
   if (bootErr && !backend) return <Notice title="Could not start">{bootErr}</Notice>;
   if (backend && ws === undefined && loadErr) return <Notice title="Could not reach the server" actions={<><NoticeBtn primary onClick={() => refresh(backend)}>Try again</NoticeBtn><NoticeBtn onClick={async () => { try { await backend.signOut(); } catch { /* ignore */ } setLoadErr(""); setWs(null); }}>Sign out</NoticeBtn></>}>{loadErr}</Notice>;
   if (!ready || redirect) return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Loading…</div>;
@@ -194,7 +198,7 @@ export default function App() {
     const why = t.status === "trial" ? "Your free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
     return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => navigate("/founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us on <a href={`https://wa.me/${site.whatsapp}?text=${encodeURIComponent(`Hi, I would like to choose a plan for ${t.name}.`)}`} target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>WhatsApp</a> or at <a href={`mailto:${site.email}`} style={{ color: "#67E8F9" }}>{site.email}</a> to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
   }
-  return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} onProfileSaved={onProfileSaved} onSignOut={signOut} onSaved={onSaved} /></>;
+  return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} unread={unread} onProfileSaved={onProfileSaved} onSignOut={signOut} onSaved={onSaved} /></>;
 }
 
 // The workspace sets its own title for each screen.

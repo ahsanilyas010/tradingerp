@@ -105,7 +105,7 @@ test("the phone only keeps the lists a role may use", () => {
 // ── A computer that has the workspace open while a phone saves ──
 // One page holds one workspace in memory, so the phone's work is prepared first and lands while the computer is open.
 async function phoneSaves(add) { const before = saved; add(); await sendWaiting(backend, ws); const after = saved; saved = before; openWorkspace(ws, copy(before.snapshot)); return () => { saved = after; }; }
-const computer = async (more = {}) => { const seen = []; const p = startPersistence(backend, "t1", saved.version, s => seen.push(s), { delay: 5, poll: 0, ...more }); return { p, seen }; };
+const computer = async (more = {}) => { const seen = []; const p = startPersistence(backend, "t1", saved.version, s => seen.push(s), { delay: 5, poll: 0, quiet: 20, ...more }); return { p, seen }; };
 const settle = () => new Promise(r => setTimeout(r, 200));
 
 test("an open computer takes in a phone entry and keeps working", async () => {

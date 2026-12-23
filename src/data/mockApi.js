@@ -63,10 +63,13 @@ const READS = new Set(["orders", "order_items", "stores", "riders", "locations",
 
 // Every change to the records goes through here. A recorder (lib/merge.js) sees each one, and may adjust it first.
 let recorder = null;
+// Whether an action is running, and when the last one ended: one click often does several, and they belong together.
+let running = 0, ended = 0;
+export const lastAction = () => ({ running: running > 0, ended });
 export function setRecorder(r, instead) { const had = recorder; if (instead === undefined || recorder === instead) recorder = r; return had; }
 export async function sbPost(action, params = {}) {
-  await wait();
-  return recorder && !READS.has(action) ? recorder(action, params) : perform(action, params);
+  running++;
+  try { await wait(); return recorder && !READS.has(action) ? recorder(action, params) : perform(action, params); } finally { running--; ended = Date.now(); }
 }
 /** Runs an action at once and says which record ids it made. `replay` holds the time, person and ids of an earlier run. */
 export function performTracked(action, params, replay) {
