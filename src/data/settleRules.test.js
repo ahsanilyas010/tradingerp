@@ -123,7 +123,7 @@ test("money left on an invoice voided before this rule settles the customer's ne
 
 test("the unused credit of a return moves on when the invoice it settled is voided", async () => {
   await invoice("INV-1", "2026-12-01", 1000);
-  await sbPost("upsert_product", { product: { id: "W", name: "Work" } });
+  await sbPost("insert_product", { product: { id: "W", name: "Work", type: "finished", trade_price: 200 } });
   await sbPost("admin_create_return", { cust_id: "C1", items: [{ product_id: "W", qty: 1, trade_price: 200 }] });
   assert.equal((await get("INV-1")).paid, 200);
   await invoice("INV-2", "2026-12-05", 600); await cancel("INV-1");
