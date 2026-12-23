@@ -19,7 +19,8 @@ const refsOf = p => (isReceiptFc(p) ? p.allocations || [] : p.ref_id ? [{ ref: p
 const isForeign = x => x.total_fc != null || x.amount_fc != null || !!x.kind;
 
 // A customer's return settles debt just like money received does (returnRules.js), but it is not money.
-export const creditOf = r => ({ id: `return:${r.id}`, type: "Received", party_id: r.cust_id, amount: num(r.total), allocations: r.allocations });
+// Goods sent back on a foreign invoice are credited in its currency (`total_fc`), so only invoices in it can use the credit.
+export const creditOf = r => ({ id: `return:${r.id}`, type: "Received", party_id: r.cust_id, amount: num(r.credit ?? r.total), allocations: r.allocations, ...(r.total_fc != null ? { ref_id: r.gas_invoice_id, currency: r.currency, amount_fc: r.total_fc, fx_rate: r.fx_rate } : {}) });
 const credits = db => (db.returns || []).filter(r => r.counted).map(creditOf);
 const settling = db => [...db.payments, ...credits(db)];
 
@@ -48,7 +49,7 @@ const booked = (doc, fc, before) => (fc >= num(doc.total_fc) - before.fc - halfU
 
 // Divides a receipt over the customer's invoices in that currency: the named one first, then the oldest. What is left is
 // money paid ahead, kept at the rate it came in at. Sets what the receipt settled in the books (`amount`).
-function allocateFc(db, pay) {
+export function allocateFc(db, pay) {
   const others = { ...db, payments: db.payments.filter(p => p.id !== pay.id) }, out = [];
   let left = num(pay.amount_fc);
   db.invoices.filter(i => i.cust_id === pay.party_id && i.total_fc != null && i.currency === pay.currency && i.status !== VOID)
@@ -66,20 +67,24 @@ function allocateFc(db, pay) {
 export const unusedFc = p => Math.max(0, num(p.amount_fc) - refsOf(p).reduce((s, r) => s + num(r.fc), 0));
 const byDay = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id));
 
+// Divides a saved receipt again. An invoice it was made against may have changed since: if it is now in another currency or
+// another customer's, the receipt is simply money from this customer.
+const again = (db, p) => { const inv = db.invoices.find(i => i.id === p.ref_id); savePayment(db, { ...p, ref_id: inv && inv.total_fc != null && inv.currency === p.currency && inv.cust_id === p.party_id ? p.ref_id : null }); };
+
 // Money paid ahead in a currency settles the customer's next invoice in it.
 export function useCreditFc(db, inv) {
-  db.payments.filter(p => isReceiptFc(p) && p.party_id === inv.cust_id && p.currency === inv.currency && unusedFc(p) >= halfUnit(p.currency)).sort(byDay).forEach(p => savePayment(db, p));
+  db.payments.filter(p => isReceiptFc(p) && p.party_id === inv.cust_id && p.currency === inv.currency && unusedFc(p) >= halfUnit(p.currency)).sort(byDay).forEach(p => again(db, p));
 }
 // The amount, the rate or the status of a foreign invoice changed, so what settled it is worked out again: returns first
-// (`creditReturns`), then the receipts. Voided, it settles nothing and its money is there for the next invoice.
-export function resettle(db, inv, creditReturns) {
-  const linked = db.payments.filter(p => isReceiptFc(p) && (p.ref_id === inv.id || refsOf(p).some(r => r.ref === inv.id))).sort(byDay), touched = [inv.id, ...linked.flatMap(p => refsOf(p).map(r => r.ref))];
+// (`returns`, each divided by `credit`), then the receipts. Voided, it settles nothing and its money is there for the next invoice.
+export function resettle(db, inv, returns, credit) {
+  const linked = db.payments.filter(p => isReceiptFc(p) && (p.ref_id === inv.id || refsOf(p).some(r => r.ref === inv.id))).sort(byDay), refs = list => list.flatMap(x => (x.allocations || []).map(r => r.ref)), touched = [inv.id, ...refs(linked), ...refs(returns)];
   if (inv.status !== VOID) inv.status = "Unpaid";
-  linked.forEach(p => { p.allocations = []; });
-  creditReturns();
-  linked.forEach(p => savePayment(db, p));
+  [...linked, ...returns].forEach(x => { x.allocations = []; });
+  returns.forEach(credit);
+  linked.forEach(p => again(db, p));
   if (inv.status !== VOID) useCreditFc(db, inv);
-  settleInvoices(db, touched);
+  settleInvoices(db, [...touched, ...refs(returns)]);
 }
 // Receipts and invoices only meet in one currency. Anything else would settle dollars with rupees one for one.
 export function guardCurrency(db, pay) {
@@ -89,10 +94,10 @@ export function guardCurrency(db, pay) {
   if (inv.total_fc != null ? pay.amount_fc == null || pay.currency !== inv.currency : pay.amount_fc != null) throw new Error(`${inv.id} is in ${inv.total_fc != null ? inv.currency : "your own currency"}. Enter the payment in that currency`);
 }
 /** What a customer owes per currency: `rest` is the part in the books' own currency, out of their whole `balance`. */
-export function owedByCurrency({ invoices, payments, custId, balance }) {
+export function owedByCurrency({ invoices, payments, returns = [], custId, balance }) {
   const by = {}, at = c => (by[c] ||= { currency: c, fc: 0, base: 0 });
   invoices.filter(i => i.cust_id === custId && i.total_fc != null).forEach(i => { const e = at(i.currency); e.fc += num(i.due_fc); e.base += num(i.due); });
-  payments.filter(p => isReceiptFc(p) && p.party_id === custId).forEach(p => { const e = at(p.currency); e.fc -= unusedFc(p); e.base -= num(p.amount) - refsOf(p).reduce((s, r) => s + num(r.amount), 0); });
+  [...payments, ...returns.filter(r => r.counted).map(creditOf)].filter(p => isReceiptFc(p) && p.party_id === custId).forEach(p => { const e = at(p.currency); e.fc -= unusedFc(p); e.base -= num(p.amount) - refsOf(p).reduce((s, r) => s + num(r.amount), 0); });
   const foreign = Object.values(by).filter(e => Math.abs(e.fc) >= halfUnit(e.currency));
   return { foreign, rest: num(balance) - Object.values(by).reduce((s, e) => s + e.base, 0) };
 }
@@ -153,14 +158,14 @@ export function useCredit(db, type, partyId) {
 // The document is gone but the money is still there, so its payments go to whatever else that party owes. Left pointing at
 // the deleted number, they would settle a later document that is given the same number.
 export function releasePayments(db, ref) {
-  db.payments.filter(p => refsOf(p).some(r => r.ref === ref)).forEach(p => savePayment(db, { ...p, ref_id: null }));
+  db.payments.filter(p => p.ref_id === ref || refsOf(p).some(r => r.ref === ref)).forEach(p => savePayment(db, { ...p, ref_id: null }));
 }
 
 // What each customer (or vendor) owes: opening balance + documents - returns - payments.
 export function balances({ parties, documents, payments, returns = [], type, docParty }) {
   const by = new Map(parties.map(p => [p.id, { party: p, billed: 0, paid: 0, opening: num(p.openBal) }]));
   documents.forEach(d => { const r = by.get(d[docParty]); if (r && d.status !== VOID) r.billed += num(d.total); });
-  returns.forEach(x => { const r = x.counted && by.get(x.cust_id); if (r) r.billed -= num(x.total); });
+  returns.forEach(x => { const r = x.counted && by.get(x.cust_id); if (r) r.billed -= num(x.credit ?? x.total); });
   payments.forEach(p => { const r = p.type === type && by.get(p.partyId); if (r) r.paid += num(p.amount); });
   return [...by.values()].map(r => ({ ...r, balance: r.opening + r.billed - r.paid })).filter(r => r.billed > 0 || Math.abs(r.balance) > 0.005);
 }

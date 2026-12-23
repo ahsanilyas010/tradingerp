@@ -33,6 +33,12 @@ export function usualAccount(accounts, currency, method) {
   return fit.length === 1 ? fit[0].id : "";
 }
 
+/**
+ * The rate the opening balance of a foreign account is booked at. It is set with the opening balance and stays, whatever else
+ * is edited later. An account that never had one uses the first rate known (`openingOf`). `today` is today's rate.
+ */
+export const openingRate = (old, next, today) => (old && old.currency === next.currency && num(old.opening_balance) ? old.opening_rate : today || undefined);
+
 // `rateAt(currency, day)` is the rate in force that day, 0 if there is none; without a day, the first one known.
 export function bankBook({ accounts, transactions, payments, expenses, currency, rateAt = () => 0 }) {
   const byId = new Map(accounts.map(a => [a.id, a])), own = new Set(accounts.filter(a => a.currency === currency).map(a => a.id)), known = id => (own.has(id) ? id : "");

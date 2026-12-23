@@ -5,9 +5,9 @@ import { sbPost, loadDb, getDb } from "./mockApi.js";
 import { buildBlank } from "./seed.js";
 import { PROFILES } from "./profiles.js";
 import { balances, owedByCurrency } from "./settleRules.js";
-import { bankBook } from "./bankRules.js";
+import { bankBook, openingRate } from "./bankRules.js";
 import { balanceSheet, buildJournal, profitFigures, trialBalance } from "./stockRules.js";
-import { asIssued, invoiceSums } from "./taxDocs.js";
+import { asIssued, invoiceSums, lineAsIssued } from "./taxDocs.js";
 import { setConfig } from "../lib/config.js";
 import { totalLines } from "../lib/taxes.js";
 
@@ -25,7 +25,7 @@ const books = async () => {
   const book = bankBook({ accounts: db.bank_accounts, transactions: db.bank_transactions, payments, expenses, currency: "PKR", rateAt }), profit = profitFigures({ invoices, purchases, expenses, payments, returns, rateGain: book.rateGain() });
   const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments: mine, expenses, returns, customers: people, accounts: book.valued, bank: book.typed })), stock });
   near(bs.ar, balance, "ledger against what the customer owes"); near(book.total, bs.cash, "accounts against the ledger"); near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit against the profit report");
-  return { balance, book, bs, profit, owed: owedByCurrency({ invoices, payments, custId: "C1", balance }) };
+  return { balance, book, bs, profit, owed: owedByCurrency({ invoices, payments, returns, custId: "C1", balance }) };
 };
 
 beforeEach(async () => {
@@ -114,4 +114,41 @@ test("moving dollars to a rupee account changes no profit beyond the rate", asyn
   getDb().bank_accounts[1].opening_balance = 1000; getDb().bank_accounts[1].opening_rate = 280;
   getDb().bank_transactions = [{ id: "T1", date: "2026-02-03", account_id: "D", type: "Withdrawal", amount: 600, fx_rate: 288, transfer: "TR" }, { id: "T2", date: "2026-02-03", account_id: "P", type: "Deposit", amount: 172800, transfer: "TR" }];
   const { book, profit } = await books(); near(book.balance.D, 400); near(book.balance.P, 173800); near(profit.exchange, -(600 * 8 + 400 * 10));
+});
+test("a receipt never keeps pointing at a deleted invoice, or at one that changed currency", async () => {
+  await invoice("I1", 100); await pay("P1", 100, 280, { ref_id: "I1" });
+  await sbPost("upsert_invoice", { invoice: { id: "I1", status: "VOIDED", total: 0 } }); await sbPost("delete_invoice", { id: "I1" });
+  await invoice("I1", 5000, { currency: "PKR" }); await invoice("I2", 100);
+  assert.deepEqual([(await get("I1")).status, (await get("I2")).status], ["Unpaid", "Paid"]); await books();
+  await invoice("I3", 100); await pay("P3", 100, 280, { ref_id: "I3" }); await sbPost("upsert_invoice", { invoice: { id: "I3", status: "VOIDED", total: 0 } });
+  await invoice("I3", 100, { currency: "PKR", before: await get("I3") }); await invoice("I4", 60); assert.equal((await get("I4")).status, "Paid"); await books();
+});
+const goods = async (id, qty, usd, rate) => invoice(id, 0, { rate, lines: [{ product_id: "A", product_name: "A", qty, rate: usd }] });
+const sendBack = (id, qty, trade_price) => sbPost("admin_create_return", { cust_id: "C1", gas_invoice_id: id, items: [{ product_id: "A", qty, trade_price }] });
+test("goods sent back on a paid invoice lower the next invoice in that currency", async () => {
+  await sbPost("insert_product", { product: { id: "A", name: "A", cost_price: 100, current_stock: 50 } });
+  await goods("I1", 4, 25, 280); await pay("P1", 100, 280, { ref_id: "I1" }); await sendBack("I1", 1, 7000);
+  let b = await books(); near(b.owed.foreign[0].fc, -25); near(b.owed.rest, 5000);
+  await sbPost("upsert_invoice", { invoice: { id: "R1", date: "2026-01-06", cust_id: "C1", cust_name: "Buyer", status: "Unpaid", total: 9000 } }); assert.equal((await get("R1")).due, 9000, "not an invoice in rupees");
+  await goods("I2", 2, 25, 290); let i = await get("I2"); assert.deepEqual([i.due_fc, i.due, i.status], [25, 7250, "Partial"]);
+  b = await books(); near(b.profit.exchange, 250, "the credit was worth 280 and settled dollars booked at 290");
+  await goods("I3", 1, 10, 290); await pay("P2", 35, 290, { ref_id: "I2" }); assert.deepEqual([(await get("I2")).status, (await get("I3")).status], ["Paid", "Paid"]); await books();
+  await sbPost("upsert_invoice", { invoice: { id: "I2", status: "VOIDED", total: 0 } }); b = await books(); near(b.owed.foreign[0].fc, -50);
+});
+test("correcting the rate of an invoice changes no dollars", async () => {
+  setConfig({ settings: { lists: {}, taxes: [{ id: "v", name: "VAT", rate: 10, kind: "percent", on: "both", auto: true, claim: true }] } });
+  await sbPost("insert_product", { product: { id: "A", name: "A", cost_price: 100, current_stock: 50 } });
+  await goods("I1", 4, 25, 280); await sendBack("I1", 1, 7700); assert.equal((await get("I1")).due_fc, 82.5); await books();
+  await invoice("I1", 0, { rate: 300, before: await get("I1"), lines: [{ product_id: "A", product_name: "A", qty: 4, rate: 25 }] });
+  const i = await get("I1"), [r] = await sbPost("returns"); assert.deepEqual([i.due_fc, i.due, r.total, r.total_fc, r.tax_total, r.net_total], [82.5, 24750, 8250, 27.5, 750, 7500]); await books();
+});
+test("the form's lines add up in the customer's currency", () => {
+  setConfig({ settings: { lists: {}, taxes: [{ id: "v", name: "VAT", rate: 10, kind: "percent", on: "both", auto: true, claim: true }] } });
+  const sums = invoiceSums([{ product_id: "", qty: 1, rate: 1000 }], { currency: "USD", rate: 280 }), lines = sums.items.map(i => lineAsIssued(sums, i));
+  assert.deepEqual(totalLines(asIssued(sums), lines.reduce((s, i) => s + i.total, 0)).map(r => r.value), [1000, 100, 1100]);
+});
+test("an opening balance keeps its rate until it is entered again", () => {
+  const old = { id: "D", currency: "USD", opening_balance: 1000, opening_rate: 280 };
+  assert.equal(openingRate(old, { ...old, name: "New name" }, 290), 280); assert.equal(openingRate({ ...old, opening_rate: undefined }, old, 290), undefined, "the first known rate still counts");
+  assert.equal(openingRate(old, { ...old, currency: "IDR" }, 0.017), 0.017); assert.equal(openingRate(null, old, 290), 290); assert.equal(openingRate({ ...old, opening_balance: 0 }, old, 290), 290);
 });

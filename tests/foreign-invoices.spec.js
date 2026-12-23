@@ -1,13 +1,19 @@
 // A customer abroad: billed in dollars, paying in dollars, while the books stay in rupees.
 import { test, expect, newEmail, signIn, createAccount, addCustomer, expectSaved } from "./helpers.js";
 
+const screen = page => {
+  const form = page.getByRole("dialog");
+  return {
+    form, open: name => page.getByRole("link", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click(),   // a menu entry can carry a count, as in "Invoices 1"
+    field: label => form.locator("div", { has: page.locator(`> label:text-is("${label}")`) }).locator("> input, > select").last(),
+  };
+};
+
 test("given a buyer abroad, they are billed and pay in dollars, and the books stay in rupees", async ({ page }) => {
   test.setTimeout(60_000); page.setDefaultTimeout(10_000);
   const email = newEmail("dollar"), { api } = await createAccount({ email, company: "Dollar Exports", edition: "exporter" });
   const saved = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot || {};
-  // A menu entry can carry a count, as in "Invoices 1".
-  const open = name => page.getByRole("link", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click(), form = page.getByRole("dialog");
-  const field = label => form.locator("div", { has: page.locator(`> label:text-is("${label}")`) }).locator("> input, > select").last();
+  const { open, form, field } = screen(page);
   const shot = name => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : null);
   await signIn(page, email); await expectSaved(page);
 
@@ -58,4 +64,22 @@ test("given a buyer abroad, they are billed and pay in dollars, and the books st
   await open("Invoices"); await row.getByRole("button", { name: "View" }).click(); await expect(form).toContainText("USD 10.50"); await shot("view");
   await form.getByRole("button", { name: /Edit/ }).click();
   await expect(form.getByPlaceholder("Rate", { exact: true })).toHaveValue("10.5"); await expect(form.getByLabel("Currency")).toBeDisabled(); await expect(form.getByLabel("Rate", { exact: true })).toHaveValue("280.00");
+});
+
+test("given any edition, a dollar account follows the rate the client enters", async ({ page }) => {
+  page.setDefaultTimeout(10_000);
+  const email = newEmail("rates"); await createAccount({ email, company: "Rate Traders", edition: "distribution" });
+  const { open, form, field } = screen(page);
+  await signIn(page, email); await expectSaved(page);
+  await open("Bank & Cash"); await page.getByRole("button", { name: "+ Add Account" }).click();
+  await field("Account Name").fill("Dollar account"); await form.getByLabel("Account currency").selectOption("USD"); await form.getByRole("button", { name: /Save/ }).click();
+  const deposit = async () => { await page.getByRole("button", { name: "+ Deposit / Withdrawal" }).click(); await field("Account").selectOption({ label: "Dollar account" }); };
+  await deposit(); await field("Amount (USD)").fill("1000"); await form.getByLabel("Rate", { exact: true }).fill("285"); await form.getByRole("button", { name: /Save/ }).click();
+  await expect(page.getByText("PKR 285,000 at today's rate")).toBeVisible();
+
+  await page.getByRole("button", { name: /Exchange Rates/ }).click();
+  await form.getByLabel("New USD rate").fill("290"); await form.getByRole("row").filter({ hasText: "US Dollar" }).getByRole("button", { name: "Set" }).click();
+  await expect(form.getByText("290.00").first()).toBeVisible(); await form.getByRole("button", { name: "✕" }).first().click();
+  await expect(page.getByText("PKR 290,000 at today's rate")).toBeVisible();
+  await deposit(); await expect(form.getByLabel("Rate", { exact: true })).toHaveValue("290.00");
 });
