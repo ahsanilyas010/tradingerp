@@ -21,6 +21,7 @@ import Legal from "./legal/Legal.jsx";
 import JoinPage from "./auth/JoinPage.jsx";
 import TeamPage from "./team/TeamPage.jsx";
 import { setRuntime } from "./lib/runtime.js";
+import { MergeNotes } from "./MergeNotes.jsx";
 import { isReadOnly, canOpen, ROLES } from "./lib/access.js";
 import { applyTheme } from "./lib/theme.js";
 import { getBackend } from "./backend/index.js";
@@ -47,7 +48,8 @@ function PublicDemo({ vkey, screen, onExit }) {
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
 function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) {
   const [state, setState] = useState({ phase: "loading" });
-  const [merged, setMerged] = useState(0);         // counts how often entries from a phone were taken in
+  const [merged, setMerged] = useState(0);         // counts how often a colleague's changes were taken in
+  const [notes, setNotes] = useState([]);          // what happened to this person's own changes then
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null);
   const t = ws.tenant, prefs = useMemo(() => readPrefs(ws.settings, t.edition), [ws.settings, t.edition]);
@@ -62,7 +64,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
           const loaded = await backend.loadSnapshot(t.id);
           if (dead) return;
           openWorkspace(ws, loaded?.snapshot);
-          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => (s === "merged" ? setMerged(n => n + 1) : setSave({ s, m })), { readOnly: isReadOnly(ws.role) });
+          const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => { if (s !== "merged") return setSave({ s, m }); setMerged(n => n + 1); if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });
           persist.current = p;
           if (!loaded?.snapshot) await p.save();           // first visit: store the starting workspace
         });
@@ -83,10 +85,10 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
 
   if (state.phase === "error") return <Notice title="We could not open your workspace" actions={<><NoticeBtn primary onClick={() => window.location.reload()}>Try again</NoticeBtn><NoticeBtn onClick={onSignOut}>Sign out</NoticeBtn></>}>{state.msg}</Notice>;
   if (state.phase !== "ready") return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans',system-ui,sans-serif", color: "#64748B", fontWeight: 600 }}>Opening your workspace…</div>;
-  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], dropped: ["Not saved. Click to reload", "#DC2626"], stale: ["Updated by a colleague. Reload now: edits made from here are not saved", "#E07B00"] }[save.s];
-  const ro = isReadOnly(ws.role) && save.s !== "stale";
+  const chip = { pending: ["Unsaved changes…", "#E07B00"], saving: ["Saving…", "#64748B"], saved: ["All changes saved", "#0E9F6E"], error: [`Not saved: ${save.m || "connection problem"}`, "#DC2626"], conflict: ["A colleague saved changes. Click to reload (your latest edits were not saved)", "#DC2626"], dropped: ["Not saved. Click to reload", "#DC2626"] }[save.s];
+  const ro = isReadOnly(ws.role);
   const blockedUi = save.s === "conflict" || save.s === "dropped";
-  const onChip = () => (save.s === "conflict" || save.s === "stale" || save.s === "dropped" ? window.location.reload() : persist.current?.save());
+  const onChip = () => (blockedUi ? window.location.reload() : persist.current?.save());
   if (screen === "quick" && !blockedUi) return <Notice title={save.s === "error" ? "Your last changes are not saved yet" : "Saving your last changes…"} actions={<>{save.s === "error" && <NoticeBtn primary onClick={() => persist.current?.save()}>Try again</NoticeBtn>}<NoticeBtn onClick={() => navigate("/app/dashboard")}>Back to my workspace</NoticeBtn></>}>{save.s === "error" ? `${save.m}. Quick entry opens when they are saved, so nothing is lost.` : "Quick entry opens in a moment."}</Notice>;
   return <>
     {blockedUi && !isReadOnly(ws.role) && <div role="alertdialog" aria-modal="true" aria-labelledby="td-conflict-title" style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
@@ -97,7 +99,8 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut, onSaved }) 
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
     {app}
-    <button onClick={onChip} title={blockedUi || save.s === "stale" ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
+    <MergeNotes notes={notes} onUseMine={n => { persist.current?.useMine(n); setNotes(x => x.filter(y => y !== n)); }} onClose={n => setNotes(x => (n ? x.filter(y => y !== n) : []))} />
+    <button onClick={onChip} title={blockedUi ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;
 }
 

@@ -120,13 +120,10 @@ test("a computer that was typing when the phone saved keeps both", async () => {
   land(); await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle(); p.stop();
   assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([online().customers.length, online().invoices.length, stock(), saved.version], [2, 1, 95, 3]);
 });
-test("the same number on both, or another colleague's change, still stops and asks", async () => {
-  const land = await phoneSaves(() => inv()); let c = await computer();
-  land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); c.p.stop();
-  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().invoices[0].total, 100);
-  openWorkspace(ws, copy(saved.snapshot)); c = await computer(); await colleague(db => { db.customers[0].name = "Renamed"; })();
-  await sbPost("upsert_customer", { customer: { id: "C3", name: "Third" } }); await settle(); c.p.stop();
-  assert.equal(c.seen.at(-1), "conflict"); assert.equal(online().customers[0].name, "Renamed");
+test("the same number on both keeps both invoices", async () => {
+  const land = await phoneSaves(() => inv()); const { p, seen } = await computer();
+  land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict")); assert.deepEqual(online().invoices.map(i => [i.id, i.total]).sort(), [["INV-1000", 100], ["INV-1001", 9]]);
 });
 test("a dropped connection while catching up is retried, not reported as a conflict", async () => {
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;

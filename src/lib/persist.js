@@ -1,13 +1,13 @@
-// Saves a tenant's workspace (the whole in-memory database + company settings) to the backend, shortly
-// after every change and when the tab is hidden. Every save names the version it was made from; if a
-// colleague saved in the meantime the backend refuses it (a conflict) and saving stops, so one person
-// can never silently overwrite another. Status: pending | saving | saved | error | stale (newer data exists, nothing
-// lost yet) | conflict (a save was refused) | dropped (an edit was made while blocked, so it will not be saved).
-// The exception is quick entries from a phone (src/quick): they only add records and can be applied to any copy of the
-// workspace, so when nothing else was saved we take them in, carry on, and report "merged" for the screens to refresh.
-import { exportDb, getDb, loadDb, onDbChange } from "../data/mockApi.js";
-import { CONFIG, onConfigChange } from "./config.js";
-import { applyEntry, numberTaken, onlyEntriesSince } from "../quick/entries.js";
+// Saves a tenant's workspace (the whole in-memory database + company settings) to the backend, shortly after every
+// change and when the tab is hidden. Every save names the version it was made from. If a colleague (or a phone) saved in
+// the meantime the backend refuses it; then we load theirs, run our unsaved changes again on top (lib/merge.js) and save
+// that, so nobody overwrites anybody and nobody types anything twice.
+// Status: pending | saving | saved | error | merged (a colleague's changes are in: refresh the screens; comes with notes
+// for the person, usually none) | conflict (combining failed, reload) | dropped (an edit was made after that).
+import { exportDb, getDb, loadDb, onDbChange, sbPost, setRecorder } from "../data/mockApi.js";
+import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
+import { cleanSettings } from "./settings.js";
+import { rebase, record, recordIn, renamed, replay } from "./merge.js";
 
 export const makeSnapshot = () => ({ v: 1, db: exportDb(), company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
@@ -17,59 +17,166 @@ export const PERMANENT = /not authorized|read-only|not open for writing|permissi
 let current = () => false;
 export const hasUnsaved = () => current();
 
-export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, readOnly = false } = {}) {
-  let tries = 0, timer = null, dirty = false, again = false, taking = null, saving = null, stopped = false, blocked = false, version = version0 || 0;
-  // Takes in what phones added since our version. False when a colleague changed anything else.
-  const takeEntries = async () => {
-    const latest = await backend.loadSnapshot(tenantId), db = latest?.snapshot?.db; if (stopped || !db) return false;
-    const added = onlyEntriesSince(db, version, latest.version); if (!added) return false;
-    if (!dirty) loadDb({ ...getDb(), ...db }, getDb()._profile);
-    else {
-      if (added.some(e => !e.data || numberTaken(e))) return false;      // the same number was given twice: a person decides
-      const before = exportDb();
-      try { for (const e of added) await applyEntry(e, e.v, e.ref); } catch { loadDb(before, before._profile); return false; }
+// ── Company settings, one value at a time, so two people can change different ones ──
+const json = v => JSON.stringify(v ?? null);
+function settingsNow() {
+  const { lists = {}, ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
+  for (const [k, v] of Object.entries(CONFIG.company)) m.set(`company/${k}`, v);
+  for (const [k, v] of Object.entries(rest)) m.set(`settings/${k}`, v);
+  for (const [k, v] of Object.entries(lists)) m.set(`lists/${k}`, v);
+  return m;
+}
+function putSettings(changes) {
+  const s = JSON.parse(JSON.stringify(CONFIG.settings || {})), company = {}, top = {}; s.lists ||= {};
+  for (const [path, v] of changes) {
+    const [where, k] = path.split("/");
+    if (where === "company") company[k] = v; else if (!k) top[where] = v;
+    else { const into = where === "lists" ? s.lists : s; if (v === undefined) delete into[k]; else into[k] = v; }
+  }
+  setCompany(company); setConfig({ ...top, settings: s });
+}
+const differing = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(k => json(a.get(k)) !== json(b.get(k)));
+
+const browser = typeof window !== "undefined" && typeof document !== "undefined" && !!document.querySelector;
+const aFormIsOpen = () => browser && !!document.querySelector('[role="dialog"]');
+const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+export function startPersistence(backend, tenantId, version0, onStatus = () => {}, { delay = 1500, poll = 20000, readOnly = false, saves: saves0 = [], formOpen = aFormIsOpen } = {}) {
+  let tries = 0, clashes = 0, timer = null, dirty = false, busy = null, saving = false, stopped = false, blocked = false, merging = false, version = version0 || 0;
+  let log = [], seq = 0, group = 0;             // changes that are not saved yet; one click's changes share a group
+  let saves = saves0, sent = [];                // marks of recent saves, to recognise our own when its answer was lost
+  let settings = settingsNow(), settingsSeen = null;
+  // An open form, or the rest of what one click does, still works with the records from before a colleague's change came
+  // in: `seen` holds those, and `names` the numbers that changed. It ends with the first click outside a form.
+  let seen = null, seenGroup = 0; const names = new Map();
+
+  const forget = () => { if (seen && !formOpen() && group !== seenGroup) { seen = null; names.clear(); } };
+  const click = () => { if (formOpen()) seenGroup = ++group; else { group++; forget(); } };
+  const onKey = e => { if (e.key === "Enter") click(); };
+  if (browser) { window.addEventListener("click", click, true); window.addEventListener("keydown", onKey, true); }
+
+  const recorder = (action, params) => {
+    let notes = [];
+    forget();
+    if (seen) {                                 // the form was filled in from older records: keep what changed since
+      params = renamed(params, names);
+      const r = rebase(action, params, recordIn(seen, action, params), names, { form: true });
+      notes = r.notes; params = r.params;
+      if (r.skip) { if (notes.length) onStatus("merged", notes); return r.now || []; }
     }
-    version = latest.version; onStatus("merged"); return true;
+    const was = recordIn(getDb(), action, params), { out, entry } = record(action, params, was, { seq: ++seq, group });
+    if (seen) follow(action, entry);
+    if (!readOnly && !blocked) log.push(entry);
+    if (notes.length) onStatus("merged", notes);
+    return out;
   };
+  setRecorder(recorder);
+  // The form has now seen its own change.
+  const follow = (action, { params, made }) => {
+    for (const [table, rows] of Object.entries(getDb())) if (made && Array.isArray(rows) && Array.isArray(seen[table])) {
+      const row = rows.find(r => r?.id === made); if (!row) continue;
+      seen[table] = [...seen[table].filter(r => r.id !== made), JSON.parse(JSON.stringify(row))];
+    }
+  };
+
+  // Loads what the colleague saved and puts our unsaved changes on top. True when there is something of ours to save.
+  const merge = latest => {
+    const theirs = latest.snapshot, landed = sent.filter(s => (theirs.saves || []).includes(s.mark)).at(-1);
+    if (landed) log = log.filter(e => e.seq > landed.seq);
+    const old = getDb(), oldSettings = settingsNow(); let result, notes;
+    merging = true;
+    try {
+      loadDb({ ...old, ...theirs.db }, old._profile);
+      const edition = old._profile, c = theirs.config || {};
+      putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: cleanSettings(c.settings, edition) });
+      result = replay(log.filter(e => !e.settings)); notes = result.notes;
+      const now = settingsNow(), mine = log.filter(e => e.settings), put = [];
+      const kept = mine.map(e => ({ ...e, settings: e.settings.filter(([path, was, v]) => {
+        if (json(now.get(path)) === json(v)) return false;
+        if (json(now.get(path)) !== json(was)) { notes.push({ kind: "field", what: "Company Settings", fields: [{ field: path.split("/").at(-1), mine: text(v), theirs: text(now.get(path)) }], settings: [[path, v]] }); return false; }
+        put.push([path, v]); now.set(path, v); return true;
+      }) })).filter(e => e.settings.length);
+      if (put.length) putSettings(put);
+      log = [...result.entries, ...kept].sort((a, b) => a.seq - b.seq);
+    } catch (e) { loadDb(old, old._profile); putAll({ settings: {} }); putSettings(oldSettings); throw e; } finally { merging = false; }
+    forget(); seen ||= old; seenGroup = group; names.forEach((v, k) => names.set(k, result.names.get(v) ?? v)); result.names.forEach((v, k) => names.has(k) || names.set(k, v));
+    settings = settingsNow(); if (browser && settingsSeen?.path !== location.pathname) settingsSeen = { path: location.pathname, values: oldSettings };
+    version = latest.version; saves = theirs.saves || []; sent = [];
+    onStatus("merged", notes);
+    return log.length > 0;
+  };
+  const putAll = ({ company, ...config }) => { if (company) setCompany(company); setConfig(config); };
+  const text = v => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? "(empty)" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
   // Retry temporary failures (network, server) after 5s, 10s, 20s, 40s, then stop. Do not retry a refusal: the person
   // was removed, became a Viewer, or the workspace is closed, and asking again every few seconds cannot help.
   const failed = e => {
     dirty = true; onStatus("error", e.message);
     if (!PERMANENT.test(String(e.message)) && tries < 4) { clearTimeout(timer); timer = setTimeout(run, 5000 * 2 ** tries++); }
   };
+  // One try. True when there is more to save at once.
+  const attempt = async () => {
+    dirty = false; saving = true; onStatus("saving");
+    const mine = { mark: token(), seq }; sent.push(mine);
+    const marks = [...saves.slice(-29), mine.mark];
+    try {
+      version = await backend.saveSnapshot(tenantId, { ...makeSnapshot(), saves: marks }, version);
+      log = log.filter(e => e.seq > mine.seq); saves = marks; sent = []; tries = 0; clashes = 0; onStatus(dirty ? "pending" : "saved");
+      return false;
+    } catch (e) {
+      if (!e.conflict) { failed(e); return false; }
+      dirty = true;
+      if (++clashes > 8) { clashes = 0; failed(new Error("many people are saving at once, trying again")); return false; }
+      let latest;
+      try { latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db) throw new Error("the newest data could not be loaded"); } catch (err) { failed(err); return false; }
+      if (stopped) return false;
+      try { dirty = merge(latest); } catch (err) { console.error("Could not combine changes", err); dirty = false; blocked = true; onStatus("conflict"); return false; }
+      if (!dirty) onStatus("saved");
+      return dirty;
+    }
+  };
   const run = async () => {
     if (stopped || blocked || !dirty) return;
-    if (saving || taking) { await (saving || taking); return run(); }
-    dirty = false; onStatus("saving");
-    saving = backend.saveSnapshot(tenantId, makeSnapshot(), version)
-      .then(v => { version = v; tries = 0; onStatus("saved"); })
-      .catch(async e => {
-        if (!e.conflict) return failed(e);
-        dirty = true; let took;
-        try { took = await takeEntries(); } catch (err) { return failed(err); }
-        if (took) again = true; else { dirty = false; blocked = true; onStatus("conflict"); }
-      });
-    await saving; saving = null;
-    if (again) { again = false; return run(); }
+    if (busy) { await busy; return run(); }
+    let more; busy = attempt().then(m => { more = m; }).finally(() => { busy = null; saving = false; }); await busy;
+    if (more) return run();
   };
-  // Once saving is blocked (a colleague saved newer data) an edit cannot be kept: say so, do not drop it silently.
-  const schedule = () => { if (readOnly) return; if (blocked) { onStatus("dropped"); return; } dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
+  // Once saving is blocked an edit cannot be kept: say so, do not drop it silently.
+  const schedule = () => { if (readOnly || merging) return; if (blocked) { onStatus("dropped"); return; } dirty = true; clearTimeout(timer); timer = setTimeout(run, delay); onStatus("pending"); };
+  const settingsChanged = () => {
+    if (merging || readOnly) return;
+    let now = settingsNow(), changed = differing(settings, now);
+    // The settings screen still shows values from before a colleague's change: those are not this person's choice.
+    if (settingsSeen?.path === (browser ? location.pathname : null)) {
+      const stale = changed.filter(p => json(now.get(p)) === json(settingsSeen.values.get(p)));
+      if (stale.length) { merging = true; putSettings(stale.map(p => [p, settings.get(p)])); merging = false; now = settingsNow(); changed = differing(settings, now); }
+    }
+    if (!changed.length) return;
+    if (!blocked) log.push({ settings: changed.map(p => [p, settings.get(p), now.get(p)]), seq: ++seq, group });
+    settings = now; schedule();
+  };
   const hidden = () => { if (document.visibilityState === "hidden") { clearTimeout(timer); run(); } else look(); };
-  // Notice a colleague's newer save while this person has nothing waiting to be saved.
+  // Take in a colleague's newer save while this person has nothing waiting to be saved.
   const look = () => {
-    if (stopped || blocked || dirty || saving || taking || !backend.snapshotVersion) return;
-    taking = (async () => {
+    if (stopped || blocked || dirty || busy || !backend.snapshotVersion) return;
+    busy = (async () => {
       const v = await backend.snapshotVersion(tenantId); if (v == null || v <= version || stopped || dirty) return;
-      if (!(await takeEntries()) && !stopped && !dirty) { blocked = true; onStatus("stale"); }
-    })().catch(() => { /* offline: try again later */ }).finally(() => { taking = null; });
+      const latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db || stopped) return;
+      if (merge(latest)) dirty = true;
+    })().catch(() => { /* offline: try again later */ }).finally(() => { busy = null; if (dirty) { clearTimeout(timer); timer = setTimeout(run, delay); } });
   };
   const watch = poll ? setInterval(look, poll) : null;
-  const offDb = onDbChange(schedule), offCfg = onConfigChange(schedule);
+  const offDb = onDbChange(schedule), offCfg = onConfigChange(settingsChanged);
   document.addEventListener("visibilitychange", hidden);
-  current = () => !stopped && !blocked && (dirty || !!saving);
+  current = () => !stopped && !blocked && (dirty || saving);
   return {
     save: async () => { if (blocked || readOnly) return; dirty = true; clearTimeout(timer); await run(); },   // save now
     flush: async () => { clearTimeout(timer); await run(); },                                    // save only if something changed
-    stop() { stopped = true; clearTimeout(timer); clearInterval(watch); offDb(); offCfg(); document.removeEventListener("visibilitychange", hidden); },
+    click,                                       // the person did something new (called by the page itself in a browser)
+    useMine: note => { click(); if (note.settings) putSettings(note.settings); else sbPost(note.mine.action, note.mine.params).catch(e => onStatus("merged", [{ kind: "skipped", text: e.message }])); },
+    stop() {
+      stopped = true; log = []; setRecorder(null, recorder); clearTimeout(timer); clearInterval(watch); offDb(); offCfg();
+      document.removeEventListener("visibilitychange", hidden); if (browser) { window.removeEventListener("click", click, true); window.removeEventListener("keydown", onKey, true); }
+    },
   };
 }
