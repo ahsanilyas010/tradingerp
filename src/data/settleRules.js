@@ -175,6 +175,22 @@ export function releasePayments(db, ref) {
   db.payments.filter(p => p.ref_id === ref || refsOf(p).some(r => r.ref === ref)).forEach(p => savePayment(db, { ...p, ref_id: null }));
 }
 
+// A voided invoice in the books' own currency gives its money back: to the customer's other invoices, or it waits for the next
+// one. `void_ref` on the payment remembers where it was, so undoing the void puts it back. (Foreign invoices: resettle.)
+export function releaseVoided(db, inv) {
+  if (paidIndex(db, "Received").get(inv.id)) inv.void_paid = true;
+  db.payments.filter(p => refsOf(p).some(r => r.ref === inv.id)).forEach(p => savePayment(db, { ...p, ref_id: null, void_ref: { id: inv.id, named: p.ref_id === inv.id } }));
+}
+export function restoreVoided(db, inv) {
+  if (!inv.void_paid) return;   // marked paid without a payment: it stays as it was
+  delete inv.void_paid; inv.status = "Unpaid";
+  db.payments.filter(p => p.void_ref?.id === inv.id && !p.ref_id && p.party_id === partyOf(inv)).sort(byDay).forEach(p => { const { id, named } = p.void_ref; delete p.void_ref; savePayment(db, { ...p, ref_id: named ? id : null }); });
+}
+/** Payments still tied to an invoice that was voided before this rule existed. */
+export function freeStuck(db, partyId) {
+  db.invoices.filter(i => i.status === VOID && i.total_fc == null && partyOf(i) === partyId && !i.void_paid).forEach(i => releaseVoided(db, i));
+}
+
 // What each customer (or vendor) owes: opening balance + documents - returns - payments.
 export function balances({ parties, documents, payments, returns = [], type, docParty }) {
   const by = new Map(parties.map(p => [p.id, { party: p, billed: 0, paid: 0, opening: num(p.openBal) }]));

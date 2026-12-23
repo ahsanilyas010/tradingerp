@@ -8,7 +8,7 @@ import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
 import { taxesOn } from "../lib/taxes.js";
-import { creditOf, dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, resettlePurchase, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
+import { creditOf, dueFcOn, dueOn, freeStuck, paidIndex, releasePayments, releaseVoided, removePayment, resettle, resettlePurchase, restoreVoided, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -134,7 +134,7 @@ function perform(action, params) {
     case "invoice_items": out = db.invoice_items.filter(i => i.invoice_id === params.invoice_id); break;
     case "upsert_invoice": {
       const { items, ...rest } = params.invoice, header = given(rest);
-      const existing = byId("invoices", header.id);
+      const existing = byId("invoices", header.id), wasVoid = existing?.status === "VOIDED";
       if (existing) guardReturned(db, header.id, { header, items });
       if (existing && header.currency !== undefined && (header.currency || null) !== (existing.currency || null) && paidIndex(db, "Received").get(header.id)) throw new Error(`${header.id} already has a payment, so its currency cannot change`);
       if (existing) Object.assign(existing, header); else db.invoices.unshift({ pdf_url: "", notes: "", moves_stock: true, ...noTaxes(), ...header });
@@ -148,7 +148,12 @@ function perform(action, params) {
       const inv = byId("invoices", header.id);
       const foreign = inv.total_fc != null;
       if (foreign) resettle(db, inv, db.returns.filter(r => r.counted && (r.gas_invoice_id === inv.id || r.allocations?.some(a => a.ref === inv.id))), r => creditReturn(db, r));
+      if (!foreign && inv.status === "VOIDED" && !wasVoid) {
+        releaseVoided(db, inv);
+        db.returns.filter(r => r.allocations?.some(a => a.ref === inv.id)).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
+      } else if (!foreign && wasVoid && inv.status !== "VOIDED") restoreVoided(db, inv);
       if (inv.status !== "Paid" && inv.status !== "VOIDED") {
+        if (!foreign) freeStuck(db, inv.cust_id);
         if (!foreign) useCredit(db, "Received", inv.cust_id);
         db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && (r.total_fc != null ? unusedFc(creditOf(r)) > 0 : r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0))).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
       }

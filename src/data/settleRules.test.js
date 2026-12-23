@@ -1,7 +1,7 @@
 // What is paid and what is still owed. Run with: npm run test:rules
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { sbPost, loadDb } from "./mockApi.js";
+import { getDb, loadDb, sbPost } from "./mockApi.js";
 import { buildBlank } from "./seed.js";
 import { PROFILES } from "./profiles.js";
 import { balances } from "./settleRules.js";
@@ -90,4 +90,42 @@ test("the payment of a deleted purchase goes to the supplier's other purchases",
   await sbPost("upsert_payment", { payment: { id: "P1", date: "2026-12-02", type: "Made", party_id: "V1", ref_id: "PO-2", amount: 300 } });
   await sbPost("delete_purchase", { id: "PO-2" });
   assert.deepEqual((await sbPost("purchases")).map(p => [p.id, p.paid]), [["PO-1", 300]]);
+});
+
+const cancel = id => sbPost("upsert_invoice", { invoice: { id, status: "VOIDED", total: 0 } });
+const state = async id => { const i = await get(id); return [i.status, i.paid, i.due]; };
+
+test("voiding a paid invoice gives its money to the customer's other invoice, and undoing it puts the money back", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 1000, { ref_id: "INV-1" }); await invoice("INV-2", "2026-12-05", 700);
+  await cancel("INV-1");
+  assert.deepEqual([await state("INV-2"), await owes()], [["Paid", 700, 0], -300]);
+  await invoice("INV-3", "2026-12-06", 500);
+  assert.deepEqual([await state("INV-3"), await owes()], [["Partial", 300, 200], 200]);
+  await sbPost("upsert_invoice", { invoice: { id: "INV-1", status: "Paid", total: 1000 } });
+  assert.deepEqual([await state("INV-1"), await state("INV-2"), await state("INV-3"), await owes()], [["Paid", 1000, 0], ["Unpaid", 0, 700], ["Unpaid", 0, 500], 1200]);
+});
+
+test("a void undone after its payment was deleted leaves the invoice open, and one marked paid by hand stays paid", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 1000); await cancel("INV-1"); await sbPost("delete_payment", { id: "P1" });
+  await sbPost("upsert_invoice", { invoice: { id: "INV-1", status: "Paid", total: 1000 } });
+  assert.deepEqual([(await get("INV-1")).status, await owes()], ["Unpaid", 1000]);
+  await invoice("INV-2", "2026-12-02", 50, { status: "Paid" }); await cancel("INV-2");
+  await sbPost("upsert_invoice", { invoice: { id: "INV-2", status: "Paid", total: 50 } });
+  assert.equal((await get("INV-2")).status, "Paid");
+});
+
+test("money left on an invoice voided before this rule settles the customer's next invoice", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 1000, { ref_id: "INV-1" });
+  Object.assign(getDb().invoices.find(i => i.id === "INV-1"), { status: "VOIDED", total: 0 });
+  await invoice("INV-2", "2026-12-05", 600);
+  assert.deepEqual([await state("INV-2"), await owes()], [["Paid", 600, 0], -400]);
+});
+
+test("the unused credit of a return moves on when the invoice it settled is voided", async () => {
+  await invoice("INV-1", "2026-12-01", 1000);
+  await sbPost("upsert_product", { product: { id: "W", name: "Work" } });
+  await sbPost("admin_create_return", { cust_id: "C1", items: [{ product_id: "W", qty: 1, trade_price: 200 }] });
+  assert.equal((await get("INV-1")).paid, 200);
+  await invoice("INV-2", "2026-12-05", 600); await cancel("INV-1");
+  assert.deepEqual(await state("INV-2"), ["Partial", 200, 400]);
 });
