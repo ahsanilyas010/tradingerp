@@ -5,6 +5,8 @@
 // Documents saved before these rules existed have no `moves_stock` flag, and they are never applied to stock later.
 // Screens that already move stock themselves (point of sale, order dispatch, consignments) save with moves_stock: false.
 
+import { BANK_PURPOSES, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
+
 const num = x => Number(x) || 0;
 export const roundQty = x => Math.round((num(x) + Number.EPSILON) * 1000) / 1000;
 const roundCost = x => Math.round(num(x) * 1e6) / 1e6;
@@ -180,29 +182,44 @@ export function stockSummary(db) {
 }
 
 // Profit: sales less the cost of what was sold. Goods still in stock are not a cost yet.
-export function profitFigures({ invoices, purchases, expenses }) {
+export function profitFigures({ invoices, purchases, expenses, payments = [], returns = [] }) {
   const live = invoices.filter(i => i.status !== VOID);
-  const revenue = sum(live, i => i.total), cogs = sum(live, i => i.cogs), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount);
-  return { revenue, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, net: revenue - cogs - direct - spent, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
+  const back = returns.filter(r => r.counted), returned = sum(back, r => r.total);
+  const revenue = sum(live, i => i.total) - returned, cogs = sum(live, i => i.cogs) - sum(back, r => r.cost), direct = sum(purchases, p => p.other_value), spent = sum(expenses, e => e.amount), exchange = sum(payments, exchangeLoss);
+  return { revenue, returned, cogs, direct, costOfSales: cogs + direct, gross: revenue - cogs - direct, expenses: spent, exchange, net: revenue - cogs - direct - spent - exchange, uncosted: [...new Set(live.flatMap(i => i.uncosted || []))] };
 }
 
 // The journal behind the ledger. It uses the same figures as the profit report, so the two always agree.
-export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], partyName = id => id }) {
+export function buildJournal({ invoices, purchases, payments, expenses, customers = [], vendors = [], accounts = [], bank = [], returns = [], partyName = id => id }) {
   const j = []; const post = (date, ref, desc, dr, cr, amount) => { if (num(amount)) j.push({ date: String(date || ""), ref, desc, dr, cr, amount: num(amount) }); };
+  accounts.forEach(a => post("", a.id, `Opening balance of ${a.name}`, "Cash & Bank", "Opening Capital", a.opening_balance));
   customers.forEach(c => post("", c.id, `Opening balance of ${c.name}`, "Accounts Receivable", "Opening Balances", c.openBal));
   vendors.forEach(v => post("", v.id, `Opening balance of ${v.name}`, "Opening Balances", "Accounts Payable", v.openBal));
   invoices.filter(i => i.status !== VOID).forEach(i => {
     post(i.date, i.id, `Sale to ${i.custName}`, "Accounts Receivable", "Sales Revenue", i.total);
     post(i.date, i.id, `Cost of goods sold to ${i.custName}`, "Cost of Goods Sold", "Inventory", i.cogs);
   });
+  returns.filter(r => r.counted).forEach(r => {
+    post(r.date, `RET-${r.return_no}`, `Return from ${partyName(r.cust_id)}`, "Sales Revenue", "Accounts Receivable", r.total);
+    post(r.date, `RET-${r.return_no}`, `Returned goods from ${partyName(r.cust_id)}, back in stock`, "Inventory", "Cost of Goods Sold", r.cost);
+  });
   payments.forEach(p => (p.type === "Received"
-    ? post(p.date, p.id, `Receipt from ${partyName(p.partyId)}`, "Cash & Bank", "Accounts Receivable", p.amount)
-    : post(p.date, p.id, `Payment to ${partyName(p.partyId)}`, "Accounts Payable", "Cash & Bank", p.amount)));
+    ? post(p.date, p.id, `Receipt from ${partyName(p.partyId)}`, "Cash & Bank", "Accounts Receivable", cashOf(p))
+    : post(p.date, p.id, `Payment to ${partyName(p.partyId)}`, "Accounts Payable", "Cash & Bank", cashOf(p))));
+  payments.forEach(p => {
+    const loss = exchangeLoss(p), other = p.type === "Received" ? "Accounts Receivable" : "Accounts Payable", desc = `Exchange difference, ${partyName(p.partyId)}`;
+    // The debt was settled at its booked value, so the difference moves out of it and into profit.
+    if (loss > 0) post(p.date, p.id, desc, "Exchange Gain or Loss", other, loss); else post(p.date, p.id, desc, other, "Exchange Gain or Loss", -loss);
+  });
   purchases.forEach(p => {
     post(p.date, p.id, `Goods from ${p.vendor}`, "Inventory", "Accounts Payable", p.goods_value);
     post(p.date, p.id, `Other purchase from ${p.vendor}`, "Direct Costs", "Accounts Payable", p.other_value);
   });
   expenses.forEach(e => post(e.date, e.id, `${e.category} expense`, `Expense — ${e.category}`, "Cash & Bank", e.amount));
+  // `bank` holds deposits and withdrawals typed on the Bank & Cash page, without transfers between own accounts.
+  bank.forEach(t => (t.type === "Deposit"
+    ? post(t.date, t.id, t.ref || "Deposit", "Cash & Bank", accountForPurpose(t), t.amount)
+    : post(t.date, t.id, t.ref || "Withdrawal", accountForPurpose(t), "Cash & Bank", t.amount)));
   return j.sort((a, b) => b.date.localeCompare(a.date));
 }
 export function trialBalance(journal) {
@@ -211,13 +228,13 @@ export function trialBalance(journal) {
   return Object.entries(m).map(([acc, v]) => ({ acc, ...v, bal: v.dr - v.cr })).sort((a, b) => a.acc.localeCompare(b.acc));
 }
 // Inventory is the stock actually held, on order and in production. Where that differs from what purchases and sales
-// alone explain (opening stock, stock counts, customer returns), the difference is shown in equity under its own name.
-export function balanceSheet({ tb, stock, opening }) {
+// alone explain (opening stock, stock counts), the difference is shown in equity under its own name.
+export function balanceSheet({ tb, stock }) {
   const get = a => tb.find(r => r.acc === a)?.bal || 0;
-  const cash = opening + get("Cash & Bank"), ar = get("Accounts Receivable"), ap = -get("Accounts Payable");
+  const opening = -get("Opening Capital"), cash = get("Cash & Bank"), ar = get("Accounts Receivable"), ap = -get("Accounts Payable");
   const inventory = num(stock.on_hand) + num(stock.in_transit) + num(stock.in_production);
-  const profit = -get("Sales Revenue") - get("Cost of Goods Sold") - get("Direct Costs") - sum(tb.filter(r => r.acc.startsWith("Expense")), r => r.bal);
+  const profit = -get("Sales Revenue") - get("Cost of Goods Sold") - get("Direct Costs") - get("Exchange Gain or Loss") - sum(tb.filter(r => r.acc.startsWith("Expense")), r => r.bal);
   const adjustments = inventory - get("Inventory");
-  const brought = -get("Opening Balances");
-  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, brought, adjustments, profit, liabilitiesAndEquity: ap + opening + brought + adjustments + profit };
+  const brought = -get("Opening Balances"), funding = -sum(Object.values(BANK_PURPOSES), get);
+  return { cash, ar, inventory, assets: cash + ar + inventory, ap, opening, brought, funding, adjustments, profit, liabilitiesAndEquity: ap + opening + brought + funding + adjustments + profit };
 }

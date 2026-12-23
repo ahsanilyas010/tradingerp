@@ -4,6 +4,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { G, Inp, Sel, Btn, Modal, TblWrap, todayStr, validNum } from "../../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, useTable } from "../shared.jsx";
+import { AccountSel } from "../../apt/AccountSel.jsx";
 import { sbPost } from "../../data/mockApi.js";
 import { fmt } from "../../lib/config.js";
 import { openPrintable } from "../../lib/invoiceDoc.js";
@@ -31,7 +32,7 @@ export async function applyAdvance(adv, inv, amountFc) {
   const booked = bookPaymentPkr(invDoc(inv), useFc, inv.paidFc, inv.paidPkr);
   if (useFc < adv.fc - 0.5) {
     const rest = adv.fc - useFc;
-    await sbPost("upsert_payment", { payment: { id: `${adv.id}-B${Date.now() % 100000}`, date: adv.date, type: "Made", party_id: adv.partyId || adv.party_id, ref_id: null, amount: Math.round(rest * adv.rate), notes: adv.notes || "Advance", method: adv.method, currency: "IDR", amount_fc: rest, fx_rate: adv.rate, kind: "Advance", bank_ref: adv.bank_ref || "" } });
+    await sbPost("upsert_payment", { payment: { id: `${adv.id}-B${Date.now() % 100000}`, date: adv.date, type: "Made", party_id: adv.partyId || adv.party_id, ref_id: null, amount: Math.round(rest * adv.rate), notes: adv.notes || "Advance", method: adv.method, currency: "IDR", amount_fc: rest, fx_rate: adv.rate, kind: "Advance", bank_ref: adv.bank_ref || "", account_id: adv.account_id || "" } });
   }
   await sbPost("upsert_payment", { payment: { id: adv.id, ref_id: inv.id, amount: booked, currency: "IDR", amount_fc: useFc, fx_rate: adv.rate, kind: "Advance", applied_on: todayStr() } });
   return booked;
@@ -109,7 +110,7 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
     if (!(payFc > 0) || payFc > inv.balanceFc + 0.5) return ctx.notify("Enter an amount up to the balance", "err");
     if (!(payRate > 0)) return ctx.notify("Enter the rate paid", "err");
     setBusy(true);
-    await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: pay.date, type: "Made", party_id: inv.vendorId, ref_id: inv.id, amount: bookPaymentPkr(invDoc(inv), payFc, inv.paidFc, inv.paidPkr), notes: payFc >= inv.balanceFc - 0.5 ? "Balance settled" : "Part payment", method: pay.method, currency: "IDR", amount_fc: payFc, fx_rate: payRate, kind: "Settlement", bank_ref: pay.bank_ref } });
+    await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: pay.date, type: "Made", party_id: inv.vendorId, ref_id: inv.id, amount: bookPaymentPkr(invDoc(inv), payFc, inv.paidFc, inv.paidPkr), notes: payFc >= inv.balanceFc - 0.5 ? "Balance settled" : "Part payment", method: pay.method, currency: "IDR", amount_fc: payFc, fx_rate: payRate, kind: "Settlement", bank_ref: pay.bank_ref, account_id: pay.account_id || "" } });
     await refresh(ctx); ctx.notify(`✅ ${fmtIdr(payFc)} paid against ${inv.id}`); setPay(s => ({ ...s, fc: "" })); setBusy(false);
   });
   const useAdvance = () => guard(`inv:${inv.id}`, ctx, async () => {
@@ -142,6 +143,7 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
               <Inp label="Rate paid (PKR / Rp 1,000)" type="number" step="0.01" value={pay.rateK} onChange={e => setPay(s => ({ ...s, rateK: e.target.value }))} />
               <Inp label="Date" type="date" value={pay.date} onChange={e => setPay(s => ({ ...s, date: e.target.value }))} />
               <Sel label="Method" value={pay.method} onChange={e => setPay(s => ({ ...s, method: e.target.value }))}>{METHODS.map(m => <option key={m}>{m}</option>)}</Sel>
+              <AccountSel label="Paid from" value={pay.account_id || ""} onChange={v => setPay(s => ({ ...s, account_id: v }))} />
             </div>
             <Inp label="Bank / transfer reference" value={pay.bank_ref} onChange={e => setPay(s => ({ ...s, bank_ref: e.target.value }))} placeholder="TT number" />
             <div style={{ fontSize: 11, color: G.muted }}>{fmtIdr(payFc)} costs <b style={{ color: G.ink }}>{fmt(payFc * payRate)}</b> at this rate, against <b style={{ color: G.ink }}>{fmt(payFc * inv.rate)}</b> booked: <b style={{ color: payRate <= inv.rate ? G.mid : G.red }}>{payRate <= inv.rate ? "saves" : "costs"} {fmt(Math.abs(payFc * (payRate - inv.rate)))}</b>.</div>
@@ -301,7 +303,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
     if (!(rate > 0)) return ctx.notify("Enter the rate paid", "err");
     if (inv && fc > inv.balanceFc + 0.5) return ctx.notify("That is more than the invoice balance. Record the extra as a separate advance on account.", "err");
     setBusy(true);
-    await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: f.date, type: "Made", party_id: f.vendor_id, ref_id: inv ? inv.id : null, amount: inv ? bookPaymentPkr(invDoc(inv), fc, inv.paidFc, inv.paidPkr) : Math.round(fc * rate), notes: f.notes || (inv ? `Advance against ${inv.id}` : "Advance on account, invoice awaited"), method: f.method, currency: "IDR", amount_fc: fc, fx_rate: rate, kind: "Advance", bank_ref: f.bank_ref } });
+    await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: f.date, type: "Made", party_id: f.vendor_id, ref_id: inv ? inv.id : null, amount: inv ? bookPaymentPkr(invDoc(inv), fc, inv.paidFc, inv.paidPkr) : Math.round(fc * rate), notes: f.notes || (inv ? `Advance against ${inv.id}` : "Advance on account, invoice awaited"), method: f.method, currency: "IDR", amount_fc: fc, fx_rate: rate, kind: "Advance", bank_ref: f.bank_ref, account_id: f.account_id || "" } });
     await refresh(ctx); ctx.notify(`✅ Advance ${fmtIdr(fc)} recorded`); onClose();
   });
   return (
@@ -313,6 +315,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
           <Inp label="Rate paid (PKR / Rp 1,000)" type="number" step="0.01" value={f.rateK} onChange={e => setF(s => ({ ...s, rateK: e.target.value }))} />
           <Inp label="Date paid" type="date" value={f.date} onChange={e => setF(s => ({ ...s, date: e.target.value }))} />
           <Sel label="Method" value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value }))}>{METHODS.map(m => <option key={m}>{m}</option>)}</Sel>
+          <AccountSel label="Paid from" value={f.account_id || ""} onChange={v => setF(s => ({ ...s, account_id: v }))} />
         </div>
         <div style={{ background: G.pale, borderRadius: 8, padding: "9px 12px", fontSize: 12 }}>{fmtIdr(fc)} = <b>{fmt(fc * rate)}</b> at Rp 1,000 = PKR {f.rateK || "0"}</div>
         <Sel label="Against" value={f.inv_id} onChange={e => setF(s => ({ ...s, inv_id: e.target.value }))}><option value="">On account (invoice not received yet)</option>{unpaid.map(i => <option key={i.id} value={i.id}>{i.id} · {i.vendor_inv_no || ""} · balance {fmtIdr(i.balanceFc)}</option>)}</Sel>
