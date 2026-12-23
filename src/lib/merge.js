@@ -10,7 +10,8 @@
 //    dispatched twice), everything that click did is left out, and a note says so;
 //  - records that belong together stay together: see `usedBy`, `usesOf` and `owed`.
 import { exportDb, getDb, loadDb, performTracked } from "../data/mockApi.js";
-import { dueOn, paidIndex } from "../data/settleRules.js";
+import { halfUnit } from "./currency.js";
+import { dueFcOn, dueOn, paidIndex, settledOn } from "../data/settleRules.js";
 
 const clone = x => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 // The database gives the fields of a record back in another order, so the order never counts.
@@ -93,10 +94,11 @@ export function usedBy(action, params) {
 export function owed(action, params) {
   const pay = action === "upsert_payment" && params.payment; if (!pay?.ref_id) return null;
   const db = getDb(), customer = pay.type === "Received", doc = db[customer ? "invoices" : "vendors_purchases"].find(d => d.id === pay.ref_id); if (!doc) return null;
+  if (customer && pay.amount_fc != null) return doc.total_fc == null ? null : dueFcOn(doc, settledOn(db, "Received", doc.id).fc);
   if (pay.amount_fc != null) return (Number(doc.total_fc) || 0) - db.payments.filter(p => p.ref_id === doc.id).reduce((s, p) => s + (Number(p.amount_fc) || 0), 0);
   return dueOn(doc, paidIndex(db, customer ? "Received" : "Made").get(doc.id));
 }
-const covers = (due, params) => due !== null && due >= (Number(params.payment.amount_fc ?? params.payment.amount) || 0) - 0.5;
+const covers = (due, { payment: p }) => due !== null && due >= (Number(p.amount_fc ?? p.amount) || 0) - (p.amount_fc != null ? halfUnit(p.currency) : 0.5);
 
 export class AlreadyChanged extends Error { constructor(message, mine) { super(message); this.mine = mine; } }
 

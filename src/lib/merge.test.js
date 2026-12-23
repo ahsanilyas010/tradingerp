@@ -334,3 +334,9 @@ test("time billed on an invoice that got another number points to that number", 
   await invoice("TX26-1001", 2, { notes: "Hours on TX26-1001" }); await sbPost("upsert", { table: "timesheets", row: { id: "TS-1", invoiced: "TX26-1001" } }); await settle();
   assert.deepEqual([online().timesheets[0].invoiced, get("invoices", "TX26-1002").notes], ["TX26-1002", "Hours on TX26-1002"]);
 });
+test("a foreign invoice that both marked paid is paid once", async () => {
+  await sbPost("upsert_invoice", { invoice: { id: "INV-2000", date: "2026-12-23", cust_id: "C1", total: 2800, currency: "USD", fx_rate: 280, total_fc: 10, status: "Unpaid", items: [] } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const pay = id => sbPost("upsert_payment", { payment: { id, date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-2000", currency: "USD", amount_fc: 10, fx_rate: 280, amount: 2800, method: "Cash" } });
+  const land = await colleague(() => pay("PAY-7")); start(); land(); await pay("PAY-8"); await settle();
+  assert.deepEqual([online().payments.map(x => x.id), get("invoices", "INV-2000").status], [["PAY-7"], "Paid"]); assert.match(notes[0].text, /was not added/);
+});

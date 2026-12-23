@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { G, Inp, Sel, Btn, TblWrap, todayStr } from "../apt/AptCrm.jsx";
 import { Card, useTable, AllCurrencies } from "./shared.jsx";
-import { sbPost } from "../data/mockApi.js";
+import { getDb, sbPost } from "../data/mockApi.js";
 import { CONFIG, fmtCur } from "../lib/config.js";
 import { currencyName, rateUnit, rateNumber, rateText, inverseText } from "../lib/currency.js";
 import { rateOn, historyOf, historyId, convert } from "../lib/exportCalc.js";
@@ -19,7 +19,8 @@ export function useFx(ctx) {
     const row = code => rows.find(r => r.code === code), rateOf = code => (code === base ? 1 : Number(row(code)?.rate) || 0);
     const codes = [...new Set([...listed, ...rows.map(r => r.code)])].filter(c => c && c !== base);
     const currency = codes.find(rateOf) || codes[0] || "USD";
-    const all = Object.fromEntries(codes.map(c => [c, historyOf(history, c)]));
+    // A currency taken off the list keeps its history, because the books still need the rates of those days.
+    const all = Object.fromEntries([...new Set([...codes, ...history.map(h => h.code)])].map(c => [c, historyOf(history, c)]));
     return {
       base, currency, codes, rate: rateOf(currency), prev: Number(row(currency)?.prev) || rateOf(currency), row, rateOf, ready: loaded.current,
       of: code => ({ currency: code, rate: rateOf(code) }), historyOf: code => all[code] || [], rateAt: (code, day) => (code === base ? 1 : rateOn(all[code], day, rateOf(code))),
@@ -38,9 +39,9 @@ export const rememberRate = async (fx, code, rate) => { if (code !== fx.base && 
 // A slip of the decimal point would misprice everything booked afterwards.
 const looksWrong = (old, rate) => old > 0 && (rate > old * 1.4 || rate < old / 1.4);
 
-/** The currencies this client trades in, plus their own. */
-export const CurrencySel = ({ fx, label = "Currency", value, onChange, ...rest }) => (
-  <Sel label={label} aria-label={label || "Currency"} value={value} onChange={e => onChange(e.target.value)} {...rest}>{[...new Set([...fx.codes, fx.base, value].filter(Boolean))].map(c => <option key={c} value={c}>{c}</option>)}</Sel>
+/** The currencies this client trades in, plus their own. With `all`, every other currency below them. */
+export const CurrencySel = ({ fx, label = "Currency", value, onChange, all, ...rest }) => (
+  <Sel label={label} aria-label={label || "Currency"} value={value} onChange={e => onChange(e.target.value)} {...rest}>{[...new Set([...fx.codes, fx.base, value].filter(Boolean))].map(c => <option key={c} value={c}>{c}</option>)}{all && <optgroup label="Other currencies"><AllCurrencies not={[...fx.codes, fx.base, value]} /></optgroup>}</Sel>
 );
 
 const UNITS = [1, 100, 1000, 1000000];
@@ -49,11 +50,12 @@ export function useRateField(fx, code, { label = "Rate", initial } = {}) {
   const start = () => { const r = initial?.currency === code ? initial.rate : fx.rateOf(code), unit = rateUnit(r); return { code, unit, text: r ? rateNumber(r, unit) : "", exact: r, first: !r }; };
   const [typed, setTyped] = useState(null);
   const f = typed?.code === code ? typed : start();
-  if (code === fx.base) return { rate: 1, field: null };
+  const clear = () => setTyped(null);   // for a form that opens again without leaving the page
+  if (code === fx.base) return { rate: 1, field: null, clear };
   const set = patch => setTyped({ ...f, exact: null, ...patch });
   const text = `${label} (${fx.base} per ${code} ${f.unit.toLocaleString("en-PK")})`;
   return {
-    rate: f.exact || Number(f.text) / f.unit || 0,
+    rate: f.exact || Number(f.text) / f.unit || 0, clear,
     field: <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
       <Inp label={text} aria-label={label} type="number" step="any" min="0" value={f.text} placeholder="Enter the rate" onChange={e => set({ text: e.target.value })} style={{ flex: 1 }} />
       {f.first && <Sel aria-label="Rate is for" value={f.unit} onChange={e => set({ unit: Number(e.target.value) })} style={{ width: 92 }}>{UNITS.map(u => <option key={u} value={u}>per {u.toLocaleString("en-PK")}</option>)}</Sel>}
@@ -88,7 +90,7 @@ export const NeedRate = ({ ctx, fx, code = fx.currency }) => (
 export const RatesCard = ({ ctx, fx, extra }) => {
   const [adding, setAdding] = useState("");
   const codes = adding && !fx.codes.includes(adding) ? [...fx.codes, adding] : fx.codes, listed = tradeCurrencies();
-  const remove = async code => { if (!confirm(`Remove ${code}? Documents already saved keep their own rate.`)) return; await sbPost("remove", { table: "fx_rates", id: code, key: "code", label: "Exchange rate" }); ctx.notify(`✅ ${code} removed`); ctx.bump(); };
+  const remove = async code => { const held = getDb().bank_accounts.find(a => a.currency === code); if (held) return ctx.notify(`${held.name} holds ${code}, so its rate is needed`, "err"); if (!confirm(`Remove ${code}? Documents already saved keep their own rate.`)) return; await sbPost("remove", { table: "fx_rates", id: code, key: "code", label: "Exchange rate" }); ctx.notify(`✅ ${code} removed`); ctx.bump(); };
   return (
     <Card title={`Today's rates in ${fx.base}`} right={<Sel aria-label="Add a currency" value="" onChange={e => setAdding(e.target.value)} style={{ width: 180 }}><option value="">+ Add a currency</option><AllCurrencies not={[fx.base, ...codes]} /></Sel>}>
       <TblWrap compact heads={["Currency", "Rate", "Change", ...(extra ? [extra.head] : []), "New rate", ""]} rows={codes.map(code => { const rate = fx.rateOf(code), prev = Number(fx.row(code)?.prev) || rate, ch = prev ? (rate - prev) / prev * 100 : 0; return [

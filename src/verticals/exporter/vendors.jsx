@@ -147,7 +147,7 @@ const InvoiceView = ({ ctx, fx, inv, row, onClose }) => {
               {rateField}
               <Inp label="Date" type="date" value={pay.date} onChange={e => setPay(s => ({ ...s, date: e.target.value }))} />
               <Sel label="Method" value={pay.method} onChange={e => setPay(s => ({ ...s, method: e.target.value }))}>{options("vendorMethods", pay.method).map(m => <option key={m}>{m}</option>)}</Sel>
-              <AccountSel label="Paid from" value={pay.account_id || ""} onChange={v => setPay(s => ({ ...s, account_id: v }))} />
+              <AccountSel label="Paid from" currency={cur} value={pay.account_id || ""} onChange={v => setPay(s => ({ ...s, account_id: v }))} />
             </div>
             <Inp label="Bank / transfer reference" value={pay.bank_ref} onChange={e => setPay(s => ({ ...s, bank_ref: e.target.value }))} placeholder="TT number" />
             {foreign && payRate > 0 && <div style={{ fontSize: 11, color: G.muted }}>{show(payFc)} costs <b style={{ color: G.ink }}>{fmt(payFc * payRate)}</b> at this rate, against <b style={{ color: G.ink }}>{fmt(payFc * inv.rate)}</b> booked: <b style={{ color: payRate <= inv.rate ? G.mid : G.red }}>{payRate <= inv.rate ? "saves" : "costs"} {fmt(Math.abs(payFc * (payRate - inv.rate)))}</b>.</div>}
@@ -335,7 +335,7 @@ const AdvanceForm = ({ ctx, fx, ledger, init, onClose }) => {
           {rateField}
           <Inp label="Date paid" type="date" value={f.date} onChange={e => setF(s => ({ ...s, date: e.target.value }))} />
           <Sel label="Method" value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value }))}>{options("vendorMethods", f.method).map(m => <option key={m}>{m}</option>)}</Sel>
-          <AccountSel label="Paid from" value={f.account_id || ""} onChange={v => setF(s => ({ ...s, account_id: v }))} />
+          <AccountSel label="Paid from" currency={cur} value={f.account_id || ""} onChange={v => setF(s => ({ ...s, account_id: v }))} />
         </div>
         <div style={{ background: G.pale, borderRadius: 8, padding: "9px 12px", fontSize: 12 }}>{fmtCur(fc, cur)}{cur !== fx.base && <> = <b>{rate ? fmt(fc * rate) : "enter the rate"}</b>{rate ? ` at ${fx.text(cur, rate)}` : ""}</>}</div>
         <Sel label="Against" value={f.inv_id} onChange={e => setF(s => ({ ...s, inv_id: e.target.value }))}><option value="">On account (invoice not received yet)</option>{unpaid.map(i => <option key={i.id} value={i.id}>{i.id} · {i.vendor_inv_no || ""} · balance {fmtCur(i.balanceFc, i.currency)}</option>)}</Sel>

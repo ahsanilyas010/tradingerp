@@ -4,7 +4,8 @@ import { useState, useEffect, useMemo } from "react";
 import { G, Badge, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, ageDaysOf, validNum, useIsMobile } from "../apt/AptCrm.jsx";
 import { sbPost } from "../data/mockApi.js";
 import { balanceSheet, buildJournal, trialBalance } from "../data/stockRules.js";
-import { BANK_PURPOSES, bankBook, isTransfer } from "../data/bankRules.js";
+import { BANK_PURPOSES, bankBook, cashOf, openingRate } from "../data/bankRules.js";
+import { RatesCard, rememberRate, useFx, useRateField } from "./money.jsx";
 import { CONFIG, fmt, fmtCur, dayStr } from "../lib/config.js";
 import { CURRENCIES, currencyName } from "../lib/currency.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
@@ -77,17 +78,19 @@ export const BankPage = ({ ctx }) => {
   const [txs, reloadT] = useTable("bank_transactions", [ctx.dataVersion]);
   const [modal, setModal] = useState(null); const [only, setOnly] = useState("all");
   const [f, setF] = useState(newTx); const [af, setAf] = useState(NEW_ACCOUNT); const [tf, setTf] = useState(newTransfer);
-  const own = accounts.filter(a => a.currency === CONFIG.currency), nameOf = id => accounts.find(a => a.id === id)?.name || "Not assigned";
-  const book = useMemo(() => bankBook({ accounts, transactions: txs, payments: ctx.payments, expenses: ctx.expenses, currency: CONFIG.currency }), [accounts, txs, ctx.payments, ctx.expenses]);
+  const fx = useFx(ctx), own = accounts.filter(a => a.currency === CONFIG.currency), abroad = c => c && c !== CONFIG.currency, nameOf = id => accounts.find(a => a.id === id)?.name || "Not assigned";
+  const book = useMemo(() => bankBook({ accounts, transactions: txs, payments: ctx.payments, expenses: ctx.expenses, currency: CONFIG.currency, rateAt: fx.rateAt }), [accounts, txs, ctx.payments, ctx.expenses, fx]);
+  const curOf = id => accounts.find(a => a.id === id)?.currency, txCur = curOf(f.account_id) || CONFIG.currency, fromCur = curOf(tf.from), toCur = curOf(tf.to), swap = fromCur && toCur && fromCur !== toCur;
+  const txRate = useRateField({ ...fx, rateOf: c => fx.rateAt(c, f.date) }, txCur, { label: "Rate" });
   const partyOf = r => (r.party_id ? ctx.custMap[r.party_id]?.name || ctx.vendMap[r.party_id]?.name || (r.party_id === "WALKIN" ? "Walk-in Customer" : r.party_id) : "");
   const textOf = r => [partyOf(r), r.text].filter(Boolean).join(" · ");
-  const moved = sign => book.rows.filter(r => !r.transfer).reduce((s, r) => s + Math.max(0, sign * r.amount), 0);
+  const moved = sign => book.rows.filter(r => !r.transfer).reduce((s, r) => s + Math.max(0, sign * r.base), 0);
   const rows = book.rows.filter(r => only === "all" || r.account_id === (only === "none" ? "" : only));
   const money = (a, v) => fmtCur(v, a?.currency || CONFIG.currency);
-  const close = () => { setModal(null); setAf(NEW_ACCOUNT); setF(newTx()); setTf(newTransfer()); };
+  const close = () => { setModal(null); setAf(NEW_ACCOUNT); setF(newTx()); setTf(newTransfer()); txRate.clear(); };
   const saveAccount = async () => {
     if (!af.name.trim()) return ctx.notify("Enter the account name", "err"); if (af.opening_balance !== "" && !validNum(af.opening_balance)) return ctx.notify("Enter a valid opening balance", "err");
-    await sbPost("upsert", { table: "bank_accounts", prefix: "BA", label: "Bank account", row: { ...af, name: af.name.trim(), bank: af.bank || "—", account_no: af.account_no || "—", opening_balance: +af.opening_balance || 0, currency: af.currency || CONFIG.currency } });
+    await sbPost("upsert", { table: "bank_accounts", prefix: "BA", label: "Bank account", row: { ...af, name: af.name.trim(), bank: af.bank || "—", account_no: af.account_no || "—", opening_balance: +af.opening_balance || 0, currency: af.currency || CONFIG.currency, opening_rate: abroad(af.currency) ? openingRate(accounts.find(a => a.id === af.id), af, fx.rateOf(af.currency)) : undefined } });
     ctx.notify(af.id ? "✅ Account saved" : "✅ Account added"); close(); reloadA();
   };
   const deleteAccount = async a => {
@@ -96,22 +99,26 @@ export const BankPage = ({ ctx }) => {
     await sbPost("remove", { table: "bank_accounts", id: a.id, label: "Bank account" }); ctx.notify(`✅ ${a.name} deleted`); setOnly("all"); reloadA();
   };
   const save = async () => {
-    if (!f.account_id) return ctx.notify("Select an account", "err"); if (!validNum(f.amount) || +f.amount <= 0) return ctx.notify("Enter a valid amount", "err");
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Bank transaction", row: { ...f, amount: +f.amount } }); ctx.notify("✅ Transaction recorded"); close(); reloadT();
+    if (!f.account_id) return ctx.notify("Select an account", "err"); if (!validNum(f.amount) || +f.amount <= 0) return ctx.notify("Enter a valid amount", "err"); if (!(txRate.rate > 0)) return ctx.notify(`Enter the exchange rate for ${txCur}`, "err");
+    if (abroad(txCur)) await rememberRate(fx, txCur, txRate.rate);
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Bank transaction", row: { ...f, amount: +f.amount, ...(abroad(txCur) ? { fx_rate: txRate.rate } : {}) } }); ctx.notify("✅ Transaction recorded"); close(); reloadT(); ctx.bump();   // the rate may be new
   };
   const transfer = async () => {
     const from = accounts.find(a => a.id === tf.from), to = accounts.find(a => a.id === tf.to);
     if (!from || !to || from === to) return ctx.notify("Pick two different accounts", "err"); if (!validNum(tf.amount) || +tf.amount <= 0) return ctx.notify("Enter a valid amount", "err");
-    if (from.currency !== to.currency) return ctx.notify("These accounts use different currencies. Record a withdrawal and a deposit instead", "err");
-    const pair = `TR-${Date.now()}`, row = { date: tf.date, amount: +tf.amount, notes: tf.notes, transfer: pair };
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer out", row: { ...row, account_id: from.id, type: "Withdrawal", ref: `Transfer to ${to.name}` } });
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer in", row: { ...row, account_id: to.id, type: "Deposit", ref: `Transfer from ${from.name}` } });
+    if (swap && (!validNum(tf.received) || +tf.received <= 0)) return ctx.notify(`Enter how many ${to.currency} arrived`, "err");
+    // Both sides are worth the same in the books: what the side in the books' own currency says, or else today's rate.
+    const got = swap ? +tf.received : +tf.amount, worth = !abroad(from.currency) ? +tf.amount : !abroad(to.currency) ? got : +tf.amount * fx.rateAt(from.currency, tf.date);
+    if (!(worth > 0)) return ctx.notify(`Enter today's rate for ${from.currency} first, under Exchange Rates`, "err");
+    const pair = `TR-${Date.now()}`, row = { date: tf.date, notes: tf.notes, transfer: pair }, side = (a, amount) => ({ account_id: a.id, amount, ...(abroad(a.currency) ? { fx_rate: worth / amount } : {}) });
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer out", row: { ...row, ...side(from, +tf.amount), type: "Withdrawal", ref: `Transfer to ${to.name}` } });
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer in", row: { ...row, ...side(to, got), type: "Deposit", ref: `Transfer from ${from.name}` } });
     ctx.notify("✅ Transfer posted"); close(); reloadT();
   };
   // Both sides of a transfer go together. Payments and expenses are deleted on their own screens.
   const removeTx = async r => {
     const t = txs.find(x => x.id === r.id), both = t.transfer ? txs.filter(x => x.transfer === t.transfer) : [t];
-    if (!confirm(both.length > 1 ? `Delete this transfer of ${fmt(t.amount)} from both accounts?` : `Delete ${t.id}, ${fmt(t.amount)}?`)) return;
+    if (!confirm(both.length > 1 ? `Delete this transfer of ${fmtCur(t.amount, curOf(t.account_id))} from both accounts?` : `Delete ${t.id}, ${fmtCur(t.amount, curOf(t.account_id))}?`)) return;
     for (const x of both) await sbPost("remove", { table: "bank_transactions", id: x.id, label: "Bank transaction" });
     ctx.notify("✅ Deleted"); reloadT();
   };
@@ -123,13 +130,13 @@ export const BankPage = ({ ctx }) => {
   const small = { fontSize: 10, border: `1px solid ${G.border}`, borderRadius: 6, padding: "3px 5px", background: G.card, color: G.ink, maxWidth: 170 };
   return (
     <div>
-      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => setModal("account")}>+ Add Account</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", rows.map(r => ({ ...r, account: nameOf(r.account_id), details: textOf(r) })), [["id", "ID"], ["date", "Date"], ["account", "Account"], ["amount", "Amount (minus is money out)"], ["details", "Details"]])}>⬇ Export</Btn></Toolbar>
+      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => setModal("account")}>+ Add Account</Btn><Btn sm v="secondary" onClick={() => setModal("rates")}>💱 Exchange Rates</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", rows.map(r => ({ ...r, account: nameOf(r.account_id), details: textOf(r) })), [["id", "ID"], ["date", "Date"], ["account", "Account"], ["amount", "Amount (minus is money out)"], ["details", "Details"]])}>⬇ Export</Btn></Toolbar>
       <Grid cols={4}><Stat l="Total Cash & Bank" v={fmt(book.total)} c={G.mid} /><Stat l="Accounts" v={accounts.length} /><Stat l="Money in (all)" v={fmt(moved(1))} c={G.light} /><Stat l="Money out (all)" v={fmt(moved(-1))} c={G.red} /></Grid>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 12, marginBottom: 14 }}>
         {accounts.map(a => <div key={a.id} style={{ background: G.card, borderRadius: 11, padding: 14, boxShadow: "0 2px 10px rgba(15,59,76,0.07)", borderTop: `3px solid ${a.type === "Cash" ? G.amber : a.type === "Wallet" ? G.purple : G.mid}` }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{a.name}</div><Pill text={a.type} /></div>
           <div style={{ fontSize: 10, color: G.muted, margin: "3px 0 8px" }}>{a.bank} · {a.account_no}</div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div style={{ fontSize: 17, fontWeight: 800, color: book.balance[a.id] < 0 ? G.red : G.dark }}>{money(a, book.balance[a.id])}</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div style={{ fontSize: 17, fontWeight: 800, color: book.balance[a.id] < 0 ? G.red : G.dark }}>{money(a, book.balance[a.id])}{abroad(a.currency) && <div style={{ fontSize: 10, fontWeight: 600, color: G.muted }}>{fx.rateOf(a.currency) ? `${fmt(book.value[a.id])} at today's rate` : `Enter a ${a.currency} rate to count it in the total`}</div>}</div>
             <div><Btn sm v="ghost" title="Edit account" onClick={() => { setAf({ ...a, opening_balance: String(a.opening_balance ?? "") }); setModal("account"); }}>✏️</Btn><Btn sm v="ghost" title="Delete account" onClick={() => deleteAccount(a)}>🗑️</Btn></div></div>
         </div>)}
         {book.unassignedCount > 0 && <div style={{ background: G.card, borderRadius: 11, padding: 14, borderTop: `3px solid ${G.border}` }}>
@@ -141,7 +148,7 @@ export const BankPage = ({ ctx }) => {
       </div>
       <Card title={`Transactions${rows.length > 200 ? " (latest 200)" : ""}`} right={<select aria-label="Show account" style={small} value={only} onChange={e => setOnly(e.target.value)}><option value="all">All accounts</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="none">Not assigned</option></select>}>
         <TblWrap compact heads={["ID", "Date", "Account", "Type", "Amount", "Details", ""]} rows={rows.slice(0, 200).map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r.id}</b>, <span style={{ fontSize: 10, color: G.muted }}>{r.date}</span>,
-          r.source === "typed" || !own.length ? <span style={{ fontSize: 11 }}>{nameOf(r.account_id)}</span> : <select aria-label={`Account of ${r.id}`} style={small} value={r.account_id} onChange={e => assign(e.target.value, r.id)}><option value="">Not assigned</option>{AccountOptions()}</select>,
+          r.source === "typed" || !accounts.length ? <span style={{ fontSize: 11 }}>{nameOf(r.account_id)}</span> : <select aria-label={`Account of ${r.id}`} style={small} value={r.account_id} onChange={e => assign(e.target.value, r.id)}><option value="">Not assigned</option>{AccountOptions()}{accounts.filter(a => abroad(a.currency) && a.currency === r.currency).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>,
           <Pill text={r.source === "payment" ? "Payment" : r.source === "expense" ? "Expense" : r.amount > 0 ? "Deposit" : "Withdrawal"} color={r.amount > 0 ? G.mid : G.red} bg={r.amount > 0 ? G.pale : G.pink} />,
           <b style={{ fontSize: 11, color: r.amount > 0 ? G.mid : G.red }}>{r.amount < 0 ? "−" : "+"} {money(accounts.find(a => a.id === r.account_id), Math.abs(r.amount))}</b>, <span style={{ fontSize: 10, color: G.muted }}>{textOf(r)}</span>,
           r.source === "typed" ? <Btn sm v="ghost" title="Delete" onClick={() => removeTx(r)}>🗑️</Btn> : null])} />
@@ -151,17 +158,18 @@ export const BankPage = ({ ctx }) => {
           <Inp label="Account Name" value={af.name} onChange={e => setAf(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Main Current Account" />
           <Sel label="Type" value={af.type} onChange={e => setAf(p => ({ ...p, type: e.target.value }))}><option>Bank</option><option>Cash</option><option>Wallet</option></Sel>
           <Inp label="Bank" value={af.bank} onChange={e => setAf(p => ({ ...p, bank: e.target.value }))} /><Inp label="Account Number" value={af.account_no} onChange={e => setAf(p => ({ ...p, account_no: e.target.value }))} />
-          <div><Sel label="Currency" aria-label="Account currency" value={af.currency || CONFIG.currency} disabled={!!af.id && book.rows.some(r => r.account_id === af.id)} onChange={e => setAf(p => ({ ...p, currency: e.target.value }))}><AllCurrencies /></Sel>{(af.currency || CONFIG.currency) !== CONFIG.currency && <div style={{ fontSize: 10, color: G.muted, marginTop: 4 }}>Holds only the deposits and withdrawals you type here. It is not part of the total in {CONFIG.currency}.</div>}</div>
+          <div><Sel label="Currency" aria-label="Account currency" value={af.currency || CONFIG.currency} disabled={!!af.id && book.rows.some(r => r.account_id === af.id)} onChange={e => setAf(p => ({ ...p, currency: e.target.value }))}><AllCurrencies /></Sel>{(af.currency || CONFIG.currency) !== CONFIG.currency && <div style={{ fontSize: 10, color: G.muted, marginTop: 4 }}>Payments in {af.currency} can go through it. The total counts it at the latest rate.</div>}</div>
           <Inp label={`Opening Balance (${af.currency || CONFIG.currency})`} type="number" value={af.opening_balance} onChange={e => setAf(p => ({ ...p, opening_balance: e.target.value }))} />
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={saveAccount}>💾 Save</Btn></div></div></Modal>}
+      {modal === "rates" && <Modal title="💱 Exchange Rates" onClose={close} wide><RatesCard ctx={ctx} fx={fx} /></Modal>}
       {modal === "tx" && <Modal title="🏦 Record Bank / Cash Transaction" onClose={close}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ fontSize: 11, color: G.muted }}>Customer payments, vendor payments and expenses appear here by themselves. Use this for other money, such as what the owner puts in or takes out.</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Account" value={f.account_id} onChange={e => setF(p => ({ ...p, account_id: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
           <Sel label="Type" value={f.type} onChange={e => setF(p => ({ ...p, type: e.target.value }))}><option>Deposit</option><option>Withdrawal</option></Sel>
           <Sel label="What it is" value={f.purpose} onChange={e => setF(p => ({ ...p, purpose: e.target.value }))}>{Object.keys(BANK_PURPOSES).map(k => <option key={k}>{k}</option>)}</Sel>
-          <Inp label="Date" type="date" value={f.date} onChange={e => setF(p => ({ ...p, date: e.target.value }))} /><Inp label={`Amount (${accounts.find(a => a.id === f.account_id)?.currency || CONFIG.currency})`} type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} />
+          <Inp label="Date" type="date" value={f.date} onChange={e => setF(p => ({ ...p, date: e.target.value }))} /><Inp label={`Amount (${accounts.find(a => a.id === f.account_id)?.currency || CONFIG.currency})`} type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} />{txRate.field}
         </div>
         <Inp label="Reference" value={f.ref} onChange={e => setF(p => ({ ...p, ref: e.target.value }))} placeholder="e.g. Owner put in cash" />
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
@@ -169,7 +177,7 @@ export const BankPage = ({ ctx }) => {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="From" value={tf.from} onChange={e => setTf(p => ({ ...p, from: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
           <Sel label="To" value={tf.to} onChange={e => setTf(p => ({ ...p, to: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
-          <Inp label="Date" type="date" value={tf.date} onChange={e => setTf(p => ({ ...p, date: e.target.value }))} /><Inp label="Amount" type="number" value={tf.amount} onChange={e => setTf(p => ({ ...p, amount: e.target.value }))} />
+          <Inp label="Date" type="date" value={tf.date} onChange={e => setTf(p => ({ ...p, date: e.target.value }))} /><Inp label={swap ? `Amount sent (${fromCur})` : "Amount"} type="number" value={tf.amount} onChange={e => setTf(p => ({ ...p, amount: e.target.value }))} />{swap && <Inp label={`Amount received (${toCur})`} type="number" value={tf.received || ""} onChange={e => setTf(p => ({ ...p, received: e.target.value }))} />}
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={transfer}>💾 Post Transfer</Btn></div></div></Modal>}
     </div>
@@ -221,8 +229,8 @@ export const ChequesPage = ({ ctx }) => {
 // ── Cash flow (monthly in/out + 8-week forecast from receivables/payables) ──
 export const CashFlowPage = ({ ctx }) => {
   const months = lastMonths(6);
-  const inflow = months.map(k => ({ k, v: ctx.payments.filter(p => p.type === "Received" && monthKey(p.date) === k).reduce((s, p) => s + Number(p.amount), 0) }));
-  const outflow = months.map(k => ({ k, v: ctx.payments.filter(p => p.type === "Made" && monthKey(p.date) === k).reduce((s, p) => s + Number(p.amount), 0) + ctx.expenses.filter(e => monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount), 0) }));
+  const inflow = months.map(k => ({ k, v: ctx.payments.filter(p => p.type === "Received" && monthKey(p.date) === k).reduce((s, p) => s + cashOf(p), 0) }));
+  const outflow = months.map(k => ({ k, v: ctx.payments.filter(p => p.type === "Made" && monthKey(p.date) === k).reduce((s, p) => s + cashOf(p), 0) + ctx.expenses.filter(e => monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount), 0) }));
   const net = months.map((k, i) => ({ k, v: inflow[i].v - outflow[i].v }));
   const arDue = ctx.ar.reduce((s, r) => s + Math.max(0, r.balance), 0), apDue = ctx.ap.reduce((s, r) => s + Math.max(0, r.balance), 0);
   const avgExp = ctx.expenses.length ? ctx.expenses.reduce((s, e) => s + Number(e.amount), 0) / 6 : 0;
@@ -242,7 +250,8 @@ export const CashFlowPage = ({ ctx }) => {
 // ── General ledger: journal derived from documents + trial balance + balance sheet ──
 export const LedgerPage = ({ ctx }) => {
   const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]), [txs] = useTable("bank_transactions", [ctx.dataVersion]);
-  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, returns: ctx.returns, customers: ctx.customers, vendors: ctx.vendors, accounts: accounts.filter(a => a.currency === CONFIG.currency), bank: txs.filter(t => !isTransfer(t) && accounts.some(a => a.id === t.account_id && a.currency === CONFIG.currency)), partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, ctx.returns, txs, accounts]); // eslint-disable-line
+  const fx = useFx(ctx), book = useMemo(() => bankBook({ accounts, transactions: txs, payments: ctx.payments, expenses: ctx.expenses, currency: CONFIG.currency, rateAt: fx.rateAt }), [accounts, txs, ctx.payments, ctx.expenses, fx]);
+  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, returns: ctx.returns, customers: ctx.customers, vendors: ctx.vendors, accounts: book.valued, bank: book.typed, partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, ctx.returns, book]); // eslint-disable-line
   const tb = useMemo(() => trialBalance(journal), [journal]);
   const bs = balanceSheet({ tb, stock: ctx.stock || {} });
   const printTb = () => openPrintable("Trial Balance", `<table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr>${tb.map(r => `<tr><td>${r.acc}</td><td class="r">${fmt(r.dr)}</td><td class="r">${fmt(r.cr)}</td><td class="r">${fmt(r.bal)}</td></tr>`).join("")}</table>`);

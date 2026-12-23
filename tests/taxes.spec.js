@@ -28,7 +28,7 @@ test("given a client's own taxes, documents charge them, the report adds them up
   await open("Quotations");
   await page.getByRole("button", { name: "+ New Quotation" }).click();
   const form = page.getByRole("dialog");
-  await form.locator("select").nth(0).selectOption({ index: 1 }); await form.locator("select").nth(1).selectOption({ index: 1 });
+  await form.locator("select").nth(0).selectOption({ index: 1 }); await form.locator("select").filter({ hasText: "— Product —" }).selectOption({ index: 1 });
   await expect(form.getByText("City levy 2%").last()).toBeVisible(); await expect(form).toContainText("PKR 11,730");
   await page.getByRole("button", { name: /Save Quotation/ }).click();
   await expect.poll(async () => (await saved()).db?.quotes?.[0]).toMatchObject({ total: 11730, tax_total: 1730, net_total: 10000 });

@@ -102,3 +102,31 @@ test("given the client's own taxes, the phone shows them before saving, also wit
   await context.setOffline(false); await expect(page.locator(".qk-entry.saved")).toContainText("PKR 220");
   expect((await db(a)).invoices[0]).toMatchObject({ total: 220, tax_total: 20, net_total: 200 });
 });
+
+test("given a buyer abroad, the phone bills them and takes their payment in dollars, also with no connection", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  const a = await start(page, "exporter"), shot = name => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: true }) : null);
+  await page.getByRole("button", { name: /^Invoice/ }).click();
+  await page.getByLabel("Buyer").fill("Dubai Foods"); await page.locator(".qk-new").click();
+  await page.getByLabel("Item", { exact: true }).fill("Mangoes"); await page.locator(".qk-new").click(); await page.getByLabel("Quantity").fill("100"); await page.getByLabel("Price of one").fill("10.50");
+  await page.getByLabel("Currency", { exact: true }).selectOption("USD"); await expect(page.getByLabel("Price of one")).toHaveValue("");   // no rate yet
+  await page.getByLabel("Price of one").fill("10.50"); await page.getByRole("button", { name: "Save invoice" }).click(); await expect(page.getByRole("alert")).toHaveText("Enter the exchange rate for USD");
+  await page.getByLabel("Exchange rate").fill("280");
+  await expect(page.locator("footer")).toContainText("USD 1,050.00"); await expect(page.locator("footer")).toContainText("PKR 294,000"); await shot("phone-invoice");
+  await page.getByRole("button", { name: "Save invoice" }).click();
+  await expect(page.locator(".qk-entry.saved")).toContainText("USD 1,050.00"); await expect(page.locator(".qk-entry.saved")).toContainText("PKR 294,000 at USD 1 = PKR 280.00"); await shot("phone-list");
+  expect((await db(a)).invoices[0]).toMatchObject({ currency: "USD", fx_rate: 280, total_fc: 1050, total: 294000 });
+
+  await context.setOffline(true);
+  await page.getByRole("button", { name: /^Payment/ }).click(); await page.getByLabel("Buyer").fill("Dubai"); await page.locator(".qk-list button").first().click();
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("USD"); await expect(page.getByLabel("Exchange rate")).toHaveValue("280.00");
+  // The wrong buyer by mistake: neither their currency nor the amount stays for the next one.
+  await page.getByLabel("Amount (USD)").fill("5000"); await page.getByRole("button", { name: /^Buyer: Dubai/ }).click(); await page.getByLabel("Buyer").fill("Local Shop"); await page.locator(".qk-new").click();
+  await expect(page.getByLabel("Amount (PKR)")).toHaveValue(""); await page.getByRole("button", { name: /^Buyer: Local/ }).click(); await page.getByLabel("Buyer").fill("Dubai"); await page.locator(".qk-list button").first().click();
+  await expect(page.getByLabel("Exchange rate")).toHaveValue("280.00");
+  await page.getByLabel("Exchange rate").fill("28"); await expect(page.getByText("Very different from the last rate")).toBeVisible();
+  await page.getByLabel("Exchange rate").fill("285"); await page.getByLabel("Amount (USD)").fill("1050"); await shot("phone-payment");
+  await page.getByRole("button", { name: "Save payment" }).click(); await expect(status(page)).toHaveText("1 waiting to send");
+  await context.setOffline(false); await expect(status(page)).toHaveText("All saved");
+  const s = await db(a); expect(s.payments[0]).toMatchObject({ currency: "USD", amount_fc: 1050, fx_rate: 285 }); expect(s.invoices[0].status).toBe("Paid");
+});
