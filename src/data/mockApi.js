@@ -4,6 +4,8 @@
 import { buildSeed } from "./seed.js";
 import { PROFILES } from "./profiles.js";
 import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
+import { usualAccount } from "./bankRules.js";
+import { CONFIG } from "../lib/config.js";
 import { dueOn, paidIndex, releasePayments, removePayment, savePayment, settleInvoices } from "./settleRules.js";
 
 let DB = null;
@@ -145,10 +147,10 @@ export async function sbPost(action, params = {}) {
     }
     case "delete_purchase": { const pur = byId("vendors_purchases", params.id); if (pur) undoPurchase(db, pur); removeRow("vendors_purchases", params.id); releasePayments(db, params.id); log("Purchase deleted", params.id); db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== params.id); out = null; break; }
     case "payments": { let rows = sortDesc(db.payments, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.type) rows = rows.filter(p => p.type === params.type); if (params.party_id) rows = rows.filter(p => p.party_id === params.party_id); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
+    case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; if (pay.account_id === undefined && !byId("payments", pay.id)) pay.account_id = pay.amount_fc == null ? usualAccount(db.bank_accounts, CONFIG.currency, pay.method) : ""; savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
     case "delete_payment": removePayment(db, params.id); log("Payment deleted", params.id); out = null; break;
     case "expenses": { let rows = sortDesc(db.expenses, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.category) rows = rows.filter(e => e.category === params.category); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_expense": upsertRow("expenses", { by: CURRENT_USER.email, ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
+    case "upsert_expense": upsertRow("expenses", { by: CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
     case "delete_expense": removeRow("expenses", params.id); log("Expense deleted", params.id); out = null; break;
     case "bulk_import_financial": { const counts = {}; ["customers", "vendors", "invoices", "payments", "expenses"].forEach(t => { (params[t] || []).forEach(r => upsertRow(t, r)); counts[t] = (params[t] || []).length; }); (params.purchases || []).forEach(r => upsertRow("vendors_purchases", r)); counts.purchases = (params.purchases || []).length; emit(); return { success: true, counts }; }
     case "merge_customers": {
@@ -178,6 +180,13 @@ export async function sbPost(action, params = {}) {
     case "list": { const t = db[params.table]; if (!t) throw new Error(`Unknown table: ${params.table}`); out = params.order ? sortDesc(t, params.order) : t; break; }
     case "upsert": { if (!db[params.table]) throw new Error(`Unknown table: ${params.table}`); const row = { ...params.row }; if (!row[params.key || "id"]) row[params.key || "id"] = params.prefix ? nextNumber(db[params.table], params.prefix) : uuid(); const r = upsertRow(params.table, row, params.key || "id"); log(`${params.label || params.table} ${r}`, row.name || row.id); out = row; break; }
     case "remove": { if (!db[params.table]) throw new Error(`Unknown table: ${params.table}`); removeRow(params.table, params.id, params.key || "id"); log(`${params.label || params.table} deleted`, params.id); out = null; break; }
+    // The bank or cash account a payment or expense went through. Without an id: every one that has no account yet.
+    case "set_account": {
+      const open = r => { const a = r.account_id && byId("bank_accounts", r.account_id); return !a || a.currency !== CONFIG.currency; };
+      const rows = params.id ? [...db.payments, ...db.expenses].filter(r => r.id === params.id) : [...db.payments, ...db.expenses].filter(open);
+      rows.forEach(r => { r.account_id = params.account_id; });
+      log("Bank account set", `${params.id || `${rows.length} entries`} · ${byId("bank_accounts", params.account_id)?.name || "none"}`); out = { count: rows.length }; break;
+    }
     case "audit_log": out = db.audit_log; break;
     case "log": log(params.action, params.detail); out = null; break;
     default: throw new Error(`Unknown action: ${action}`);

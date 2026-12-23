@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from "react";
 import { G, Badge, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, ageDaysOf, validNum, useIsMobile } from "../apt/AptCrm.jsx";
 import { sbPost } from "../data/mockApi.js";
 import { balanceSheet, buildJournal, trialBalance } from "../data/stockRules.js";
+import { BANK_PURPOSES, bankBook, isTransfer } from "../data/bankRules.js";
 import { CONFIG, fmt, setCompany, setConfig, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
@@ -62,67 +63,108 @@ export const Bars = ({ series, height = 120 }) => {
 };
 
 // ── Bank & Cash ──
+const NEW_ACCOUNT = { name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" };
+const newTx = () => ({ account_id: "", date: todayStr(), type: "Deposit", amount: "", purpose: "Owner's money", ref: "", notes: "" });
+const newTransfer = () => ({ from: "", to: "", amount: "", date: todayStr(), notes: "" });
 export const BankPage = ({ ctx }) => {
   const [accounts, reloadA] = useTable("bank_accounts", [ctx.dataVersion]);
   const [txs, reloadT] = useTable("bank_transactions", [ctx.dataVersion]);
-  const [modal, setModal] = useState(null);
-  const [f, setF] = useState({ account_id: "", date: todayStr(), type: "Deposit", amount: "", ref: "", notes: "" });
-  const [af, setAf] = useState({ name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" });
+  const [modal, setModal] = useState(null); const [only, setOnly] = useState("all");
+  const [f, setF] = useState(newTx); const [af, setAf] = useState(NEW_ACCOUNT); const [tf, setTf] = useState(newTransfer);
+  const own = accounts.filter(a => a.currency === CONFIG.currency), nameOf = id => accounts.find(a => a.id === id)?.name || "Not assigned";
+  const book = useMemo(() => bankBook({ accounts, transactions: txs, payments: ctx.payments, expenses: ctx.expenses, currency: CONFIG.currency }), [accounts, txs, ctx.payments, ctx.expenses]);
+  const partyOf = r => (r.party_id ? ctx.custMap[r.party_id]?.name || ctx.vendMap[r.party_id]?.name || (r.party_id === "WALKIN" ? "Walk-in Customer" : r.party_id) : "");
+  const textOf = r => [partyOf(r), r.text].filter(Boolean).join(" · ");
+  const moved = sign => book.rows.filter(r => !r.transfer).reduce((s, r) => s + Math.max(0, sign * r.amount), 0);
+  const rows = book.rows.filter(r => only === "all" || r.account_id === (only === "none" ? "" : only));
+  const money = (a, v) => `${a?.currency || CONFIG.currency} ${Math.round(v).toLocaleString()}`;
+  const close = () => { setModal(null); setAf(NEW_ACCOUNT); setF(newTx()); setTf(newTransfer()); };
   const saveAccount = async () => {
     if (!af.name.trim()) return ctx.notify("Enter the account name", "err"); if (af.opening_balance !== "" && !validNum(af.opening_balance)) return ctx.notify("Enter a valid opening balance", "err");
-    await sbPost("upsert", { table: "bank_accounts", prefix: "BA", label: "Bank account", row: { ...af, name: af.name.trim(), bank: af.bank || "—", account_no: af.account_no || "—", opening_balance: +af.opening_balance || 0, currency: CONFIG.currency } });
-    ctx.notify("✅ Account added"); setModal(null); setAf({ name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" }); reloadA();
+    await sbPost("upsert", { table: "bank_accounts", prefix: "BA", label: "Bank account", row: { ...af, name: af.name.trim(), bank: af.bank || "—", account_no: af.account_no || "—", opening_balance: +af.opening_balance || 0, currency: af.currency || CONFIG.currency } });
+    ctx.notify(af.id ? "✅ Account saved" : "✅ Account added"); close(); reloadA();
   };
-  const [tf, setTf] = useState({ from: "", to: "", amount: "", date: todayStr(), notes: "" });
-  const balance = a => a.opening_balance + txs.filter(t => t.account_id === a.id).reduce((s, t) => s + (t.type === "Deposit" ? t.amount : -t.amount), 0);
-  const total = accounts.filter(a => a.currency === CONFIG.currency).reduce((s, a) => s + balance(a), 0);
+  const deleteAccount = async a => {
+    if (book.rows.some(r => r.account_id === a.id)) return ctx.notify(`${a.name} has entries. Move them to another account first`, "err");
+    if (!confirm(`Delete ${a.name}?`)) return;
+    await sbPost("remove", { table: "bank_accounts", id: a.id, label: "Bank account" }); ctx.notify(`✅ ${a.name} deleted`); setOnly("all"); reloadA();
+  };
   const save = async () => {
     if (!f.account_id) return ctx.notify("Select an account", "err"); if (!validNum(f.amount) || +f.amount <= 0) return ctx.notify("Enter a valid amount", "err");
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Bank transaction", row: { ...f, amount: +f.amount } }); ctx.notify("✅ Transaction recorded"); setModal(null); reloadT();
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Bank transaction", row: { ...f, amount: +f.amount } }); ctx.notify("✅ Transaction recorded"); close(); reloadT();
   };
   const transfer = async () => {
-    if (!tf.from || !tf.to || tf.from === tf.to) return ctx.notify("Pick two different accounts", "err"); if (!validNum(tf.amount) || +tf.amount <= 0) return ctx.notify("Enter a valid amount", "err");
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer out", row: { account_id: tf.from, date: tf.date, type: "Withdrawal", amount: +tf.amount, ref: `Transfer to ${accounts.find(a => a.id === tf.to)?.name}`, notes: tf.notes } });
-    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer in", row: { account_id: tf.to, date: tf.date, type: "Deposit", amount: +tf.amount, ref: `Transfer from ${accounts.find(a => a.id === tf.from)?.name}`, notes: tf.notes } });
-    ctx.notify("✅ Transfer posted"); setModal(null); reloadT();
+    const from = accounts.find(a => a.id === tf.from), to = accounts.find(a => a.id === tf.to);
+    if (!from || !to || from === to) return ctx.notify("Pick two different accounts", "err"); if (!validNum(tf.amount) || +tf.amount <= 0) return ctx.notify("Enter a valid amount", "err");
+    if (from.currency !== to.currency) return ctx.notify("These accounts use different currencies. Record a withdrawal and a deposit instead", "err");
+    const pair = `TR-${Date.now()}`, row = { date: tf.date, amount: +tf.amount, notes: tf.notes, transfer: pair };
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer out", row: { ...row, account_id: from.id, type: "Withdrawal", ref: `Transfer to ${to.name}` } });
+    await sbPost("upsert", { table: "bank_transactions", prefix: "BT", label: "Transfer in", row: { ...row, account_id: to.id, type: "Deposit", ref: `Transfer from ${from.name}` } });
+    ctx.notify("✅ Transfer posted"); close(); reloadT();
   };
+  // Both sides of a transfer go together. Payments and expenses are deleted on their own screens.
+  const removeTx = async r => {
+    const t = txs.find(x => x.id === r.id), both = t.transfer ? txs.filter(x => x.transfer === t.transfer) : [t];
+    if (!confirm(both.length > 1 ? `Delete this transfer of ${fmt(t.amount)} from both accounts?` : `Delete ${t.id}, ${fmt(t.amount)}?`)) return;
+    for (const x of both) await sbPost("remove", { table: "bank_transactions", id: x.id, label: "Bank transaction" });
+    ctx.notify("✅ Deleted"); reloadT();
+  };
+  const assign = async (account_id, id) => {
+    if (!id && !confirm(`Put all ${book.unassignedCount} entries without an account into ${nameOf(account_id)}?`)) return;
+    await sbPost("set_account", { account_id, id }); await ctx.loadData(true);
+  };
+  const AccountOptions = () => own.map(a => <option key={a.id} value={a.id}>{a.name}</option>);
+  const small = { fontSize: 10, border: `1px solid ${G.border}`, borderRadius: 6, padding: "3px 5px", background: G.card, color: G.ink, maxWidth: 170 };
   return (
     <div>
-      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => setModal("account")}>+ Add Account</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", txs, [["id", "ID"], ["date", "Date"], ["account_id", "Account"], ["type", "Type"], ["amount", "Amount"], ["ref", "Reference"]])}>⬇ Export</Btn></Toolbar>
-      <Grid cols={4}><Stat l="Total Cash & Bank" v={fmt(total)} c={G.mid} /><Stat l="Accounts" v={accounts.length} /><Stat l="Deposits (all)" v={fmt(txs.filter(t => t.type === "Deposit").reduce((s, t) => s + t.amount, 0))} c={G.light} /><Stat l="Withdrawals (all)" v={fmt(txs.filter(t => t.type !== "Deposit").reduce((s, t) => s + t.amount, 0))} c={G.red} /></Grid>
+      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => setModal("account")}>+ Add Account</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", rows.map(r => ({ ...r, account: nameOf(r.account_id), details: textOf(r) })), [["id", "ID"], ["date", "Date"], ["account", "Account"], ["amount", "Amount (minus is money out)"], ["details", "Details"]])}>⬇ Export</Btn></Toolbar>
+      <Grid cols={4}><Stat l="Total Cash & Bank" v={fmt(book.total)} c={G.mid} /><Stat l="Accounts" v={accounts.length} /><Stat l="Money in (all)" v={fmt(moved(1))} c={G.light} /><Stat l="Money out (all)" v={fmt(moved(-1))} c={G.red} /></Grid>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 12, marginBottom: 14 }}>
         {accounts.map(a => <div key={a.id} style={{ background: G.card, borderRadius: 11, padding: 14, boxShadow: "0 2px 10px rgba(15,59,76,0.07)", borderTop: `3px solid ${a.type === "Cash" ? G.amber : a.type === "Wallet" ? G.purple : G.mid}` }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{a.name}</div><Pill text={a.type} /></div>
           <div style={{ fontSize: 10, color: G.muted, margin: "3px 0 8px" }}>{a.bank} · {a.account_no}</div>
-          <div style={{ fontSize: 17, fontWeight: 800, color: G.dark }}>{a.currency} {Math.round(balance(a)).toLocaleString()}</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div style={{ fontSize: 17, fontWeight: 800, color: book.balance[a.id] < 0 ? G.red : G.dark }}>{money(a, book.balance[a.id])}</div>
+            <div><Btn sm v="ghost" title="Edit account" onClick={() => { setAf({ ...a, opening_balance: String(a.opening_balance ?? "") }); setModal("account"); }}>✏️</Btn><Btn sm v="ghost" title="Delete account" onClick={() => deleteAccount(a)}>🗑️</Btn></div></div>
         </div>)}
+        {book.unassignedCount > 0 && <div style={{ background: G.card, borderRadius: 11, padding: 14, borderTop: `3px solid ${G.border}` }}>
+          <div style={{ fontWeight: 800, fontSize: 13 }}>Not assigned</div>
+          <div style={{ fontSize: 10, color: G.muted, margin: "3px 0 8px" }}>Payments and expenses without an account: {book.unassignedCount}</div>
+          <div style={{ fontSize: 17, fontWeight: 800, color: G.dark, marginBottom: 6 }}>{money(null, book.unassigned)}</div>
+          {own.length > 0 ? <select aria-label="Put all into an account" style={small} value="" onChange={e => assign(e.target.value)}><option value="">Put all into…</option>{AccountOptions()}</select> : <div style={{ fontSize: 10, color: G.muted }}>Add an account to assign them.</div>}
+        </div>}
       </div>
-      <Card title="Recent Transactions">
-        <TblWrap compact heads={["ID", "Date", "Account", "Type", "Amount", "Reference"]} rows={txs.slice(0, 60).map(t => [<b style={{ fontSize: 11, color: G.dark }}>{t.id}</b>, <span style={{ fontSize: 10, color: G.muted }}>{t.date}</span>, <span style={{ fontSize: 11 }}>{accounts.find(a => a.id === t.account_id)?.name || t.account_id}</span>, <Pill text={t.type} color={t.type === "Deposit" ? G.mid : G.red} bg={t.type === "Deposit" ? G.pale : G.pink} />, <b style={{ fontSize: 11, color: t.type === "Deposit" ? G.mid : G.red }}>{fmt(t.amount)}</b>, <span style={{ fontSize: 10, color: G.muted }}>{t.ref}</span>])} />
+      <Card title={`Transactions${rows.length > 200 ? " (latest 200)" : ""}`} right={<select aria-label="Show account" style={small} value={only} onChange={e => setOnly(e.target.value)}><option value="all">All accounts</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="none">Not assigned</option></select>}>
+        <TblWrap compact heads={["ID", "Date", "Account", "Type", "Amount", "Details", ""]} rows={rows.slice(0, 200).map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r.id}</b>, <span style={{ fontSize: 10, color: G.muted }}>{r.date}</span>,
+          r.source === "typed" || !own.length ? <span style={{ fontSize: 11 }}>{nameOf(r.account_id)}</span> : <select aria-label={`Account of ${r.id}`} style={small} value={r.account_id} onChange={e => assign(e.target.value, r.id)}><option value="">Not assigned</option>{AccountOptions()}</select>,
+          <Pill text={r.source === "payment" ? "Payment" : r.source === "expense" ? "Expense" : r.amount > 0 ? "Deposit" : "Withdrawal"} color={r.amount > 0 ? G.mid : G.red} bg={r.amount > 0 ? G.pale : G.pink} />,
+          <b style={{ fontSize: 11, color: r.amount > 0 ? G.mid : G.red }}>{r.amount < 0 ? "−" : "+"} {money(accounts.find(a => a.id === r.account_id), Math.abs(r.amount))}</b>, <span style={{ fontSize: 10, color: G.muted }}>{textOf(r)}</span>,
+          r.source === "typed" ? <Btn sm v="ghost" title="Delete" onClick={() => removeTx(r)}>🗑️</Btn> : null])} />
       </Card>
-      {modal === "account" && <Modal title="🏦 Add Bank or Cash Account" onClose={() => setModal(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {modal === "account" && <Modal title={af.id ? `🏦 Edit ${af.name || "Account"}` : "🏦 Add Bank or Cash Account"} onClose={close}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Inp label="Account Name" value={af.name} onChange={e => setAf(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Main Current Account" />
           <Sel label="Type" value={af.type} onChange={e => setAf(p => ({ ...p, type: e.target.value }))}><option>Bank</option><option>Cash</option><option>Wallet</option></Sel>
           <Inp label="Bank" value={af.bank} onChange={e => setAf(p => ({ ...p, bank: e.target.value }))} /><Inp label="Account Number" value={af.account_no} onChange={e => setAf(p => ({ ...p, account_no: e.target.value }))} />
-          <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={af.opening_balance} onChange={e => setAf(p => ({ ...p, opening_balance: e.target.value }))} />
+          <Inp label={`Opening Balance (${af.currency || CONFIG.currency})`} type="number" value={af.opening_balance} onChange={e => setAf(p => ({ ...p, opening_balance: e.target.value }))} />
         </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(null)}>Cancel</Btn><Btn onClick={saveAccount}>💾 Save</Btn></div></div></Modal>}
-      {modal === "tx" && <Modal title="🏦 Record Bank / Cash Transaction" onClose={() => setModal(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={saveAccount}>💾 Save</Btn></div></div></Modal>}
+      {modal === "tx" && <Modal title="🏦 Record Bank / Cash Transaction" onClose={close}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontSize: 11, color: G.muted }}>Customer payments, vendor payments and expenses appear here by themselves. Use this for other money, such as what the owner puts in or takes out.</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Account" value={f.account_id} onChange={e => setF(p => ({ ...p, account_id: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
           <Sel label="Type" value={f.type} onChange={e => setF(p => ({ ...p, type: e.target.value }))}><option>Deposit</option><option>Withdrawal</option></Sel>
-          <Inp label="Date" type="date" value={f.date} onChange={e => setF(p => ({ ...p, date: e.target.value }))} /><Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} />
+          <Sel label="What it is" value={f.purpose} onChange={e => setF(p => ({ ...p, purpose: e.target.value }))}>{Object.keys(BANK_PURPOSES).map(k => <option key={k}>{k}</option>)}</Sel>
+          <Inp label="Date" type="date" value={f.date} onChange={e => setF(p => ({ ...p, date: e.target.value }))} /><Inp label={`Amount (${accounts.find(a => a.id === f.account_id)?.currency || CONFIG.currency})`} type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} />
         </div>
-        <Inp label="Reference" value={f.ref} onChange={e => setF(p => ({ ...p, ref: e.target.value }))} placeholder="e.g. Cash deposit, Vendor payment" />
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(null)}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
-      {modal === "transfer" && <Modal title="⇄ Transfer Between Accounts" onClose={() => setModal(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <Inp label="Reference" value={f.ref} onChange={e => setF(p => ({ ...p, ref: e.target.value }))} placeholder="e.g. Owner put in cash" />
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
+      {modal === "transfer" && <Modal title="⇄ Transfer Between Accounts" onClose={close}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="From" value={tf.from} onChange={e => setTf(p => ({ ...p, from: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
           <Sel label="To" value={tf.to} onChange={e => setTf(p => ({ ...p, to: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
           <Inp label="Date" type="date" value={tf.date} onChange={e => setTf(p => ({ ...p, date: e.target.value }))} /><Inp label="Amount" type="number" value={tf.amount} onChange={e => setTf(p => ({ ...p, amount: e.target.value }))} />
         </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(null)}>Cancel</Btn><Btn onClick={transfer}>💾 Post Transfer</Btn></div></div></Modal>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={close}>Cancel</Btn><Btn onClick={transfer}>💾 Post Transfer</Btn></div></div></Modal>}
     </div>
   );
 };
@@ -192,8 +234,8 @@ export const CashFlowPage = ({ ctx }) => {
 
 // ── General ledger: journal derived from documents + trial balance + balance sheet ──
 export const LedgerPage = ({ ctx }) => {
-  const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]);
-  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, customers: ctx.customers, vendors: ctx.vendors, partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors]); // eslint-disable-line
+  const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]), [txs] = useTable("bank_transactions", [ctx.dataVersion]);
+  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, customers: ctx.customers, vendors: ctx.vendors, bank: txs.filter(t => !isTransfer(t) && accounts.some(a => a.id === t.account_id && a.currency === CONFIG.currency)), partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, txs, accounts]); // eslint-disable-line
   const tb = useMemo(() => trialBalance(journal), [journal]);
   const opening = accounts.filter(a => a.currency === CONFIG.currency).reduce((s, a) => s + (Number(a.opening_balance) || 0), 0);
   const bs = balanceSheet({ tb, stock: ctx.stock || {}, opening });
@@ -205,7 +247,7 @@ export const LedgerPage = ({ ctx }) => {
       {view === "tb" && <Card title="Trial Balance"><TblWrap compact heads={["Account", "Debit", "Credit", "Balance"]} rows={[...tb.map(r => [<b style={{ fontSize: 11 }}>{r.acc}</b>, <span style={{ fontSize: 11 }}>{fmt(r.dr)}</span>, <span style={{ fontSize: 11 }}>{fmt(r.cr)}</span>, <b style={{ fontSize: 11, color: r.bal >= 0 ? G.dark : G.red }}>{r.bal < 0 ? `(${fmt(-r.bal)})` : fmt(r.bal)}</b>]), [<b>TOTAL</b>, <b>{fmt(tb.reduce((s, r) => s + r.dr, 0))}</b>, <b>{fmt(tb.reduce((s, r) => s + r.cr, 0))}</b>, <b style={{ color: G.mid }}>Balanced ✓</b>]]} /></Card>}
       {view === "bs" && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
         <Card title="Assets" color={G.mid}><div style={{ padding: 14, fontSize: 12 }}>{[["Cash & Bank", bs.cash], ["Accounts Receivable", bs.ar], ["Inventory (stock, on order and in production, at cost)", bs.inventory]].map(([l, v]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${G.pale}` }}><span>{l}</span><b>{fmt(v)}</b></div>)}<div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontWeight: 800 }}><span>Total Assets</span><span>{fmt(bs.assets)}</span></div></div></Card>
-        <Card title="Liabilities & Equity" color={G.purple}><div style={{ padding: 14, fontSize: 12 }}>{[["Accounts Payable", bs.ap], ["Opening Capital", bs.opening], ["Opening balances (owed to you, less owed by you)", bs.brought], ["Opening stock and stock adjustments", bs.adjustments], ["Retained Earnings (period profit)", bs.profit]].map(([l, v]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${G.pale}` }}><span>{l}</span><b style={{ color: v < 0 ? G.red : G.ink }}>{v < 0 ? `(${fmt(-v)})` : fmt(v)}</b></div>)}<div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontWeight: 800 }}><span>Total L + E</span><span>{fmt(bs.liabilitiesAndEquity)}</span></div><div style={{ fontSize: 10, color: G.muted, marginTop: 6 }}>Simplified statement: inventory is at average purchase cost, without labour, freight or duty (those are expenses). No depreciation or tax provisions.</div></div></Card>
+        <Card title="Liabilities & Equity" color={G.purple}><div style={{ padding: 14, fontSize: 12 }}>{[["Accounts Payable", bs.ap], ["Opening Capital", bs.opening], ["Opening balances (owed to you, less owed by you)", bs.brought], ["Owner's money, loans and other bank entries", bs.funding], ["Opening stock and stock adjustments", bs.adjustments], ["Retained Earnings (period profit)", bs.profit]].map(([l, v]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${G.pale}` }}><span>{l}</span><b style={{ color: v < 0 ? G.red : G.ink }}>{v < 0 ? `(${fmt(-v)})` : fmt(v)}</b></div>)}<div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontWeight: 800 }}><span>Total L + E</span><span>{fmt(bs.liabilitiesAndEquity)}</span></div><div style={{ fontSize: 10, color: G.muted, marginTop: 6 }}>Simplified statement: inventory is at average purchase cost, without labour, freight or duty (those are expenses). No depreciation or tax provisions.</div></div></Card>
       </div>}
       {view === "coa" && <Card title="Chart of Accounts"><TblWrap compact heads={["Code", "Account", "Type", "Normal Balance"]} rows={[["1000", "Cash & Bank", "Asset", "Debit"], ["1100", "Accounts Receivable", "Asset", "Debit"], ["1200", "Inventory", "Asset", "Debit"], ["1300", "Advances & Prepayments", "Asset", "Debit"], ["1500", "Fixed Assets", "Asset", "Debit"], ["2000", "Accounts Payable", "Liability", "Credit"], ["2100", "Sales Tax Payable", "Liability", "Credit"], ["2200", "Accrued Salaries", "Liability", "Credit"], ["2500", "Bank Loan", "Liability", "Credit"], ["3000", "Owner's Capital", "Equity", "Credit"], ["3100", "Retained Earnings", "Equity", "Credit"], ["4000", "Sales Revenue", "Income", "Credit"], ["4100", "Other Income", "Income", "Credit"], ["5000", "Cost of Goods Sold", "Expense", "Debit"], ["5100", "Direct Costs", "Expense", "Debit"], ...(ctx.vertical.expenseCats || []).map((c, i) => [`6${String(i).padStart(3, "0")}`, `Expense — ${c}`, "Expense", "Debit"])].map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r[0]}</b>, <span style={{ fontSize: 11 }}>{r[1]}</span>, <Pill text={r[2]} />, <span style={{ fontSize: 10, color: G.muted }}>{r[3]}</span>])} /></Card>}
     </div>

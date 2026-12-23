@@ -23,7 +23,7 @@ const sell = (id, items, more = {}) => sbPost("upsert_invoice", { invoice: { id,
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.01, `${msg || "value"}: ${a} should be ${b}`);
 const books = async (opening = 0) => {
   const [invoices, purchases, payments, expenses, stock] = await Promise.all(["invoices", "purchases", "payments", "expenses", "stock_summary"].map(a => sbPost(a)));
-  const profit = profitFigures({ invoices, purchases, expenses });
+  const profit = profitFigures({ invoices, purchases, expenses, payments });
   const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments: payments.map(p => ({ ...p, partyId: p.party_id })), expenses })), stock, opening });
   near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit against the profit report");
   return { profit, bs, stock };

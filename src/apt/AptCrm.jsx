@@ -17,6 +17,7 @@ import { sbPost, initDb } from "../data/mockApi.js";
 import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
 import { balances } from "../data/settleRules.js";
+import { AccountSel } from "./AccountSel.jsx";
 import { CONFIG, fmt, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
@@ -165,10 +166,10 @@ export const Sel = ({label,children,style:st,...p}) => (
     <select style={{border:`1.5px solid ${G.border}`,borderRadius:8,padding:"8px 11px",fontSize:13,color:G.ink,background:G.bg,outline:"none",width:"100%",boxSizing:"border-box"}} {...p}>{children}</select>
   </div>
 );
-export const Btn = ({children,v="primary",onClick,sm,disabled,full}) => {
+export const Btn = ({children,v="primary",onClick,sm,disabled,full,title}) => {
   const vs={primary:{bg:G.dark,c:G.white,br:"none"},secondary:{bg:G.pale,c:G.dark,br:`1.5px solid ${G.mid}`},danger:{bg:G.pink,c:G.red,br:`1.5px solid ${G.red}`},success:{bg:G.mid,c:G.white,br:"none"},ghost:{bg:"transparent",c:G.muted,br:`1.5px solid ${G.border}`},amber:{bg:"#FFF8E1",c:G.amber,br:`1.5px solid ${G.amber}`}};
   const s=vs[v]||vs.primary;
-  return <button onClick={onClick} disabled={disabled} style={{background:s.bg,color:s.c,border:s.br,borderRadius:8,padding:sm?"5px 11px":"9px 18px",fontSize:sm?11:13,fontWeight:700,cursor:disabled?"not-allowed":"pointer",display:"inline-flex",alignItems:"center",gap:5,whiteSpace:"nowrap",opacity:disabled?0.6:1,width:full?"100%":"auto",justifyContent:full?"center":"flex-start"}}>{children}</button>;
+  return <button title={title} aria-label={title} onClick={onClick} disabled={disabled} style={{background:s.bg,color:s.c,border:s.br,borderRadius:8,padding:sm?"5px 11px":"9px 18px",fontSize:sm?11:13,fontWeight:700,cursor:disabled?"not-allowed":"pointer",display:"inline-flex",alignItems:"center",gap:5,whiteSpace:"nowrap",opacity:disabled?0.6:1,width:full?"100%":"auto",justifyContent:full?"center":"flex-start"}}>{children}</button>;
 };
 export const Kpi = ({label,value,sub,color,trend,icon:Ico}) => (
   <div className="td-card" style={{background:G.card,borderRadius:12,padding:"14px 16px",boxShadow:"0 2px 12px rgba(15,23,42,0.07)",borderLeft:`3px solid ${color||G.mid}`,display:"flex",flexDirection:"column",gap:5}}>
@@ -441,7 +442,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const totalPurchases  = useMemo(()=>purchases.reduce((s,p)=>s+(Number(p.total)||0),0),[purchases]);
   const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+(Number(e.amount)||0),0),[expenses]);
   // Only what was sold counts as cost. Goods still in stock are an asset until then (src/data/stockRules.js).
-  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses}),[invoices,purchases,expenses]);
+  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses,payments}),[invoices,purchases,expenses,payments]);
   const { costOfSales, gross: grossProfit, net: netProfit } = profit;
   const gpMargin        = totalRevenue ? ((grossProfit/totalRevenue)*100).toFixed(1) : 0;
   const npMargin        = totalRevenue ? ((netProfit/totalRevenue)*100).toFixed(1)   : 0;
@@ -635,7 +636,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const saveExpense = async (d) => {
     try {
-      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: Number(d.amount) || 0, notes: d.notes } });
+      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: Number(d.amount) || 0, notes: d.notes, account_id: d.account_id } });
       notify("✅ Expense saved");
       closeModal();
       await loadData(true);
@@ -653,7 +654,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const savePayment = async (d) => {
     try {
-      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, method: d.method, notes: d.notes } });
+      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, method: d.method, notes: d.notes, account_id: d.account_id } });
       notify("✅ Payment recorded");
       closeModal();
       await loadData(true);
@@ -665,7 +666,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       const poId = d.id || `PO-${Date.now()}`;
       const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, total: (Number(it.qty) || 0) * (Number(it.rate) || 0), notes: it.notes || "" }));
       await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), items } });
-      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}` } });
+      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}`, account_id: d.account_id } });
       notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
       await loadData(true);
@@ -842,7 +843,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         {showFin&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>P&L Snapshot</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
-            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
+            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},...(profit.exchange?[{l:"Exchange difference",v:-profit.exchange,c:profit.exchange>0?G.red:G.mid}]:[]),{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
               <div key={i} style={{display:"flex",justifyContent:"space-between",paddingTop:r.border?"7px":0,borderTop:r.border?`2px solid ${G.pale}`:"none"}}>
                 <span style={{fontSize:r.big?13:11,fontWeight:r.bold?700:400,color:G.ink}}>{r.l}</span>
                 <span style={{fontSize:r.big?14:11,fontWeight:r.bold?800:500,color:r.c}}>{r.v<0?`(${fmt(-r.v)})`:fmt(r.v)}</span>
@@ -1198,7 +1199,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},...(profit.exchange?[{l:profit.exchange>0?"Loss on exchange rates":"Gain on exchange rates",v:-profit.exchange,indent:true}]:[]),{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;
@@ -1608,6 +1609,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
                 {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
               </Sel>
+              <AccountSel label="Received into" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Reference or memo"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
@@ -1649,6 +1651,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
                 {["Cash","Bank Transfer","EasyPaisa","JazzCash","Cheque"].map(m=><option key={m}>{m}</option>)}
               </Sel>
+              <AccountSel label="Paid from" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Reference or memo"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
@@ -1665,7 +1668,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if(modal.t==="addExpense"){
       const ExpForm=stable("ExpForm",()=>()=>{
         const old=modal.d;
-        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
+        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||"",account_id:old.account_id||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -1675,6 +1678,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               </Sel>
             </div>
             <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
+            <AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="What is this for?"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
@@ -1762,6 +1766,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               </Sel>
               <Inp label="PO Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
               {!editing&&showFin&&<Inp label="Amount Paid Now" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
+              {!editing&&showFin&&+f.paid>0&&<AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>}
               <Inp label="Notes / Vendor Invoice Ref" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Invoice #"/>
             </div>
             <div style={{fontWeight:700,color:G.dark,fontSize:10,textTransform:"uppercase",letterSpacing:"0.07em"}}>What you bought (quantity, cost of one)</div>
