@@ -3,7 +3,7 @@ import { useState } from "react";
 import { G, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, validNum } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill, SPill, useTable } from "./shared.jsx";
 import { sbPost } from "../data/mockApi.js";
-import { CONFIG, fmt, dayStr } from "../lib/config.js";
+import { CONFIG, fmt, dayStr, roundMoney } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { celebrate } from "../ui/motion.jsx";
 import { Quote, PackageCheck, ShieldAlert, Tags } from "lucide-react";
@@ -34,7 +34,7 @@ export const QuotesPage = ({ ctx }) => {
     if (!orders) {
       if (!ctx.custMap[r.cust_id]) return ctx.notify(`${r.cust_name} is no longer in your customer list`, "err");
       const id = nextInvoiceId(ctx.invoices);
-      await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: ctx.user.email, notes: `From ${r.id}`, items: r.items.map(i => ({ product_id: ctx.prodMap[i.product_id] ? i.product_id : "", product_name: i.product_name, qty: i.qty, rate: i.rate, total: i.qty * i.rate, notes: "" })) } });
+      await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: ctx.user.email, notes: `From ${r.id}`, items: r.items.map(i => ({ product_id: ctx.prodMap[i.product_id] ? i.product_id : "", product_name: i.product_name, qty: i.qty, rate: i.rate, total: roundMoney(i.qty * i.rate), notes: "" })) } });
       await setStatus(r, "Accepted"); await ctx.loadData(true); ctx.notify(`✅ ${r.id} is now invoice ${id}`); setView(null); ctx.setTab("invoices"); return;
     }
     await sbPost("upsert", { table: "sales_orders", prefix: "SO", label: "Sales order", row: { date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Confirmed", items: r.items, delivery_date: dayStr(Date.now() + 3 * 864e5), godown: CONFIG.tenant ? "" : "Godown A (Jodia)", quote_id: r.id } }); await setStatus(r, "Accepted"); ctx.notify(`✅ ${r.id} converted to sales order`); setView(null); ctx.setTab("sales-orders"); };
@@ -65,7 +65,7 @@ const SalesOrdersPage = ({ ctx }) => {
     }
     if (next === "Invoiced") {
       const id = nextInvoiceId(ctx.invoices);
-      await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: `From ${r.id}`, moves_stock: false /* left stock at dispatch */, items: r.items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.rate, total: i.qty * i.rate, notes: "" })) } });
+      await sbPost("upsert_invoice", { invoice: { id, date: todayStr(), cust_id: r.cust_id, cust_name: r.cust_name, total: r.total, status: "Unpaid", pay_terms: "NET 15", created_by: ctx.user.email, notes: `From ${r.id}`, moves_stock: false /* left stock at dispatch */, items: r.items.map(i => ({ product_id: i.product_id, product_name: i.product_name, qty: i.qty, rate: i.rate, total: roundMoney(i.qty * i.rate), notes: "" })) } });
       await sbPost("upsert", { table: "sales_orders", label: "Sales order", row: { ...r, status: "Invoiced", invoice_id: id } }); ctx.notify(`🧾 ${id} created from ${r.id}`); celebrate(); await ctx.loadData(true);
     } else { if (next === "Dispatched") for (const i of r.items) await sbPost("adjust_stock", { pid: i.product_id, delta: -i.qty }); await sbPost("upsert", { table: "sales_orders", label: "Sales order", row: { ...r, status: next } }); ctx.notify(`✅ ${r.id} → ${next}`); if (next === "Dispatched") ctx.loadData(true); }
     reload(); setView(null);
