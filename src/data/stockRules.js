@@ -8,6 +8,7 @@
 import { CONFIG, todayStr } from "../lib/config.js";
 import { isDone, nextStep, stepsOf, taken } from "../lib/flows.js";
 import { BANK_PURPOSES, SALES_TAX, accountForPurpose, cashOf, exchangeLoss } from "./bankRules.js";
+import { halfUnit } from "../lib/currency.js";
 
 const num = x => Number(x) || 0;
 export const roundQty = x => Math.round((num(x) + Number.EPSILON) * 1000) / 1000;
@@ -190,7 +191,8 @@ export function receiveOrdered(db, pid, qty, { purchaseId, unitCost } = {}) {
 export function purchaseFigures(pur, look) {
   const items = look.lines(pur.id), lines = perProduct(look.product, items), total = num(pur.total) - num(pur.tax_claimed);
   let goods = sum(lines, e => e.value);
-  if (Math.abs(total - goods) <= items.length) goods = lines.length ? total : 0; // rupee rounding
+  // Rounding: of the total to whole rupees, or in a foreign currency to a cent, which is worth more in the books.
+  if (Math.abs(total - goods) <= Math.max(items.length, pur.total_fc != null ? halfUnit(pur.currency) * num(pur.fx_rate) + 1 : 0)) goods = lines.length ? total : 0;
   const waiting = pur.status === "Ordered" ? sum(lines, e => e.value * Math.max(0, 1 - num(pur.received?.[e.pid]) / e.qty)) : 0;
   goods -= num(pur.price_gap?.bought) + num(pur.price_gap?.arrived);   // with standard costs
   return { goods_value: goods, other_value: total - goods, in_transit: waiting };

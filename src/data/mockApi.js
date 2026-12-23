@@ -8,7 +8,7 @@ import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
 import { taxesOn } from "../lib/taxes.js";
-import { creditOf, dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
+import { creditOf, dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, resettlePurchase, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -168,15 +168,16 @@ function perform(action, params) {
     case "stock_summary": out = stockSummary(db); break;
     case "issue_materials": { const mo = byId("production_orders", params.id); if (!mo) throw new Error("Production order not found"); issueMaterials(db, mo); log("Materials issued", mo.id); out = mo; break; }
     case "complete_production": { const mo = byId("production_orders", params.id); if (!mo) throw new Error("Production order not found"); completeProduction(db, mo, params.scrap); log("Production completed", `${mo.id} · ${mo.produced} good`); out = mo; break; }
-    case "purchases": { let rows = sortDesc(db.vendors_purchases, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.vendor_id) rows = rows.filter(p => p.vendor_id === params.vendor_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = purchaseLookup(db), paid = paidIndex(db, "Made"); out = rows.map(x => ({ ...x, ...purchaseFigures(x, look), paid: paid.get(x.id) || 0 })); break; }
+    case "purchases": { let rows = sortDesc(db.vendors_purchases, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.vendor_id) rows = rows.filter(p => p.vendor_id === params.vendor_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = purchaseLookup(db), paid = paidIndex(db, "Made"), foreign = x => { const { fc } = settledOn(db, "Made", x.id); return { paid_fc: fc, due_fc: dueFcOn(x, fc) }; }; out = rows.map(x => ({ ...x, ...purchaseFigures(x, look), paid: paid.get(x.id) || 0, due: Math.max(0, x.total - (paid.get(x.id) || 0)), ...(x.total_fc != null ? foreign(x) : {}) })); break; }
     case "purchase_items": out = db.purchase_items.filter(i => i.purchase_id === params.purchase_id); break;
     case "upsert_purchase": {
-      const { items, ...header } = params.purchase;
-      const isNew = !byId("vendors_purchases", header.id);
+      const { items, ...rest } = params.purchase, header = given(rest), old = byId("vendors_purchases", header.id), isNew = !old;
+      if (old && header.currency !== undefined && (header.currency || null) !== (old.currency || null) && paidIndex(db, "Made").get(header.id)) throw new Error(`${header.id} already has a payment, so its currency cannot change`);
       const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...noTaxes(), ...header } : header);
       if (items?.length) { db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== header.id); items.forEach(it => db.purchase_items.push({ id: uuid(), ...it, purchase_id: header.id })); }
       syncPurchase(db, byId("vendors_purchases", header.id));
-      useCredit(db, "Made", byId("vendors_purchases", header.id).vendor_id);
+      const pur = byId("vendors_purchases", header.id);
+      if (pur.total_fc != null) resettlePurchase(db, pur); else useCredit(db, "Made", pur.vendor_id);
       log(r === "inserted" ? "Purchase created" : "Purchase updated", header.id); out = null; break;
     }
     case "delete_purchase": { const pur = byId("vendors_purchases", params.id); if (pur) undoPurchase(db, pur); removeRow("vendors_purchases", params.id); releasePayments(db, params.id); log("Purchase deleted", params.id); db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== params.id); out = null; break; }
@@ -184,7 +185,7 @@ function perform(action, params) {
     case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; if (pay.account_id === undefined && !byId("payments", pay.id)) pay.account_id = usualAccount(db.bank_accounts, pay.amount_fc == null ? CONFIG.currency : pay.currency, pay.method); savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
     case "delete_payment": removePayment(db, params.id); log("Payment deleted", params.id); out = null; break;
     case "expenses": { let rows = sortDesc(db.expenses, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.category) rows = rows.filter(e => e.category === params.category); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_expense": upsertRow("expenses", { by: again?.by || CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
+    case "upsert_expense": upsertRow("expenses", { by: again?.by || CURRENT_USER.email, ...(params.expense.account_id === undefined && ("account_id" in params.expense || !byId("expenses", params.expense.id)) ? { account_id: usualAccount(db.bank_accounts, params.expense.amount_fc == null ? CONFIG.currency : params.expense.currency) } : {}), ...given(params.expense) }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
     case "delete_expense": removeRow("expenses", params.id); log("Expense deleted", params.id); out = null; break;
     case "bulk_import_financial": { const counts = {}; ["customers", "vendors", "invoices", "payments", "expenses"].forEach(t => { (params[t] || []).forEach(r => upsertRow(t, r)); counts[t] = (params[t] || []).length; }); (params.purchases || []).forEach(r => upsertRow("vendors_purchases", r)); counts.purchases = (params.purchases || []).length; emit(); return { success: true, counts }; }
     case "merge_customers": {

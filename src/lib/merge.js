@@ -23,6 +23,8 @@ const STEPS = new Set(["status", "stage"]);
 const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
 const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "arrived", "cost_gap", "cost_gaps", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
+// What a payment in a foreign currency takes off in the books follows from what it settled (settleRules.js), unless it is divided by hand.
+const isDerived = (table, f, row) => DERIVED.has(f) || (table === "payments" && f === "amount" && row?.amount_fc != null && !row.kind);
 // Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.
 const CARDS = new Set(["customers", "vendors", "products", "stores", "profiles", "areas", "app_settings", "fx_rates"]);
 
@@ -94,8 +96,7 @@ export function usedBy(action, params) {
 export function owed(action, params) {
   const pay = action === "upsert_payment" && params.payment; if (!pay?.ref_id) return null;
   const db = getDb(), customer = pay.type === "Received", doc = db[customer ? "invoices" : "vendors_purchases"].find(d => d.id === pay.ref_id); if (!doc) return null;
-  if (customer && pay.amount_fc != null) return doc.total_fc == null ? null : dueFcOn(doc, settledOn(db, "Received", doc.id).fc);
-  if (pay.amount_fc != null) return (Number(doc.total_fc) || 0) - db.payments.filter(p => p.ref_id === doc.id).reduce((s, p) => s + (Number(p.amount_fc) || 0), 0);
+  if (pay.amount_fc != null) return doc.total_fc == null ? null : dueFcOn(doc, settledOn(db, customer ? "Received" : "Made", doc.id).fc);
   return dueOn(doc, paidIndex(db, customer ? "Received" : "Made").get(doc.id));
 }
 const covers = (due, { payment: p }) => due !== null && due >= (Number(p.amount_fc ?? p.amount) || 0) - (p.amount_fc != null ? halfUnit(p.currency) : 0.5);
@@ -112,12 +113,13 @@ export function rebase(action, params, was, names, { group = false } = {}) {
   const now = recordIn(db, action, params), id = t.gone ? t.id : t.row(params)[t.key];
   if (t.gone) {
     if (!now) return { ...plain, skip: true };
-    if (was && Object.keys({ ...was, ...now }).some(f => !DERIVED.has(f) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`${label(now, id)} was changed by a colleague, so it was not deleted.`);
+    if (was && Object.keys({ ...was, ...now }).some(f => !isDerived(t.table, f, now) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`${label(now, id)} was changed by a colleague, so it was not deleted.`);
     return { ...plain, now };
   }
   const mine = t.row(params);
   if (!was) {
     if (!now) return plain;
+    if (t.table === "fx_history") return { ...plain, now, skip: true };
     if (t.key === "id" && !isNumbered(id)) throw new AlreadyChanged(`A colleague added another record with the code ${id}, so yours (${label(mine, id)}) was not saved. Add it again with another code.`);
     if (t.key === "id") {
       const next = nextFree(db[t.table], t.key, id); names.set(id, next);
@@ -133,7 +135,7 @@ export function rebase(action, params, was, names, { group = false } = {}) {
     // The dispatch of a sales order writes what the goods cost on its lines, which nobody types.
     if (lines && t.table === "sales_orders" && eq(v, was[f]) && eq(was[f], now[f]) && !same(v.map(l => l.unit_cost), (was[f] || []).map(l => l.unit_cost))) { keep[f] = v; continue; }
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
-    if (eq(was[f], now[f]) || DERIVED.has(f)) { keep[f] = v; continue; }          // only changed by this person
+    if (eq(was[f], now[f]) || isDerived(t.table, f, now)) { keep[f] = v; continue; }          // only changed by this person
     if (f === "did") { keep[f] = [...new Set([...(now[f] || []), ...(v || [])])]; continue; }   // steps done (lib/flows.js)
     if (COUNTERS[t.table]?.includes(f)) {
       keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0);
@@ -143,9 +145,12 @@ export function rebase(action, params, was, names, { group = false } = {}) {
     if (STEPS.has(f) && (group || !eq(v, now[f]))) throw new AlreadyChanged(`A colleague already changed ${label(now, id)} to "${now[f]}", so your change to "${v}" was not made.`);
     if (!eq(v, now[f])) clash.push(f);
   }
+  // Saving a purchase in a new currency also remembers its rate. A colleague who did the same at another rate is no reason to
+  // refuse the purchase: their rate stays the day's rate, and the note about it offers ours.
+  if (t.table === "fx_history" && clash.length) return { ...plain, now, skip: true };
   // Compared without the running totals, which two people may both add to.
-  if (!CARDS.has(t.table) && Object.keys({ ...was, ...now }).some(f => !DERIVED.has(f) && !COUNTERS[t.table]?.includes(f) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so your change to it was not saved. Please check it and do it again if it is still needed.`);
-  if (group && clash.length) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so what you did there was not saved. Please check it and do it again if it is still needed.`);
+  if (!CARDS.has(t.table) && Object.keys({ ...was, ...now }).some(f => !isDerived(t.table, f, now) && !COUNTERS[t.table]?.includes(f) && !(f === "items" ? linesEq : same)(was[f], now[f]))) throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so your change to it was not saved. Please check it and do it again if it is still needed.`);
+  if (group && clash.length && t.table !== "fx_rates") throw new AlreadyChanged(`A colleague changed ${label(now, id)} at the same time, so what you did there was not saved. Please check it and do it again if it is still needed.`);
   const notes = clash.length ? [{ kind: "field", what: label(now, id), fields: clash.filter(f => !(f.endsWith("_id") && clash.includes(f.replace(/_id$/, "_name")))).map(f => ({ field: f, mine: shown(f, mine[f]), theirs: shown(f, now[f]) })), mine: { action, edit: true, params: t.wrap(Object.fromEntries([[t.key, id], ...clash.map(f => [f, mine[f]])])) } }] : [];
   return { params: t.wrap(keep), now, notes, skip: Object.keys(keep).length === 1 && action !== "insert_product" };
 }
