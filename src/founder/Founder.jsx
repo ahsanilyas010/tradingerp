@@ -8,11 +8,11 @@ import { Card, Stat, Grid, Toolbar, Search, Pill } from "../verticals/shared.jsx
 import { VERTICAL_LIST } from "../verticals/index.js";
 import { applyTheme } from "../lib/theme.js";
 import { fmt } from "../lib/config.js";
+import { readPlans } from "../lib/site.js";
+import SiteSettings from "./SiteSettings.jsx";
 
 const DAY = 864e5;
-// Monthly list prices in PKR used for the revenue estimate. Placeholders: set your real prices here.
-export const PLAN_PRICE = { trial: 0, starter: 4999, growth: 9999, enterprise: 24999 };
-const PLANS = ["trial", "starter", "growth", "enterprise"], STATUSES = ["trial", "active", "suspended", "cancelled"];
+const STATUSES = ["trial", "active", "suspended", "cancelled"];
 const ST = { trial: [G.blue, G.sky], active: [G.mid, G.pale], suspended: [G.amber, "#FFF4E5"], cancelled: [G.muted, "#EEF2F3"] };
 const edLabel = Object.fromEntries(VERTICAL_LIST.map(v => [v.key, v.label]));
 const edTitle = Object.fromEntries(VERTICAL_LIST.map(v => [v.key, v.title]));
@@ -34,19 +34,24 @@ const StatusPill = ({ t }) => { const [c, b] = ST[t.status] || [G.dark, G.pale];
 
 const HBars = ({ rows, color = G.dark }) => { const max = Math.max(1, ...rows.map(r => r[1])); return <div>{rows.map(([k, v]) => <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}><span style={{ width: 98, fontSize: 11, color: G.muted, fontWeight: 600, flexShrink: 0 }}>{k}</span><div style={{ flex: 1, height: 14, background: G.pale, borderRadius: 4 }}><div style={{ width: `${v / max * 100}%`, height: "100%", background: color, borderRadius: 4, minWidth: v ? 3 : 0 }} /></div><b style={{ fontSize: 11, width: 24, textAlign: "right" }}>{v}</b></div>)}</div>; };
 
-export default function Founder({ backend, ws, onSignOut, onWorkspace }) {
+export default function Founder({ backend, ws, tab, onTab, onSignOut, onWorkspace }) {
   useState(() => applyTheme("founder"));
   const [data, setData] = useState(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [q, setQ] = useState(""); const [fs, setFs] = useState("All"); const [fe, setFe] = useState("All"); const [sort, setSort] = useState("created"); const [sel, setSel] = useState(null);
   const load = useCallback(async () => { setBusy(true); setErr(""); try { setData(await backend.founderOverview()); } catch (e) { setErr(e.message); } finally { setBusy(false); } }, [backend]);
   useEffect(() => { load(); }, [load]);
 
+  const [settings, setSettings] = useState(null); const [settingsErr, setSettingsErr] = useState("");
+  useEffect(() => { backend.founderSiteSettings().then(setSettings, e => setSettingsErr(e.message)); }, [backend]);
+
   const tenants = data?.tenants || [], members = data?.members || [];
+  const plans = useMemo(() => readPlans(settings?.private.plans), [settings]);
+  const planName = id => (id === "trial" ? "trial" : plans.find(p => p.id === id)?.name || id);
   const stats = useMemo(() => {
     const paying = tenants.filter(t => t.status === "active" && t.plan !== "trial");
     const weeks = Array.from({ length: 12 }, (_, i) => { const end = Date.now() - (11 - i) * 7 * DAY; return { k: new Date(end).toISOString().slice(5, 10), v: tenants.filter(t => { const c = new Date(t.created_at).getTime(); return c > end - 7 * DAY && c <= end; }).length }; });
-    return { total: tenants.length, paying: paying.length, trials: tenants.filter(isOpenTrial).length, expiring: tenants.filter(t => isOpenTrial(t) && daysLeft(t.trial_ends_at) <= 3).length, mrr: paying.reduce((s, t) => s + (PLAN_PRICE[t.plan] || 0), 0), new30: tenants.filter(t => Date.now() - new Date(t.created_at).getTime() < 30 * DAY).length, blocked: tenants.filter(t => t.status === "suspended" || t.status === "cancelled").length, users: members.length, weeks, active7: tenants.filter(t => t.last_seen_at && Date.now() - new Date(t.last_seen_at).getTime() < 7 * DAY).length, convRate: tenants.length ? Math.round(tenants.filter(t => t.status === "active" && t.plan !== "trial").length / tenants.length * 100) : 0 };
-  }, [tenants, members]);
+    return { total: tenants.length, paying: paying.length, trials: tenants.filter(isOpenTrial).length, expiring: tenants.filter(t => isOpenTrial(t) && daysLeft(t.trial_ends_at) <= 3).length, mrr: paying.reduce((s, t) => s + (plans.find(p => p.id === t.plan)?.price || 0), 0), new30: tenants.filter(t => Date.now() - new Date(t.created_at).getTime() < 30 * DAY).length, blocked: tenants.filter(t => t.status === "suspended" || t.status === "cancelled").length, users: members.length, weeks, active7: tenants.filter(t => t.last_seen_at && Date.now() - new Date(t.last_seen_at).getTime() < 7 * DAY).length, convRate: tenants.length ? Math.round(tenants.filter(t => t.status === "active" && t.plan !== "trial").length / tenants.length * 100) : 0 };
+  }, [tenants, members, plans]);
   const byEdition = VERTICAL_LIST.map(v => [v.label, tenants.filter(t => t.edition === v.key).length]).sort((a, b) => b[1] - a[1]);
   const needs = tenants.map(t => ({ t, why: attention(t) })).filter(x => x.why.length).slice(0, 7);
 
@@ -66,8 +71,16 @@ export default function Founder({ backend, ws, onSignOut, onWorkspace }) {
         <Btn sm v="secondary" onClick={onSignOut}><span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><LogOut size={12} /> Sign out</span></Btn>
       </div>
       <div style={{ maxWidth: 1320, margin: "0 auto", padding: 20 }}>
+        <div role="tablist" aria-label="Founder dashboard" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          {[["", "Customers"], ["settings", "Site settings"]].map(([k, l]) => <button key={k} role="tab" aria-selected={(tab || "") === k} onClick={() => onTab(k)} style={{ background: (tab || "") === k ? G.dark : G.card, color: (tab || "") === k ? "#fff" : G.ink, border: `1.5px solid ${(tab || "") === k ? G.dark : G.border}`, borderRadius: 20, padding: "7px 16px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{l}</button>)}
+        </div>
         {backend.mode === "local" && <div style={{ background: "#FFF8E1", border: `1.5px solid ${G.amber}`, borderRadius: 9, padding: "9px 14px", fontSize: 12, color: G.amber, fontWeight: 600, marginBottom: 14 }}>Demo mode: customers marked “demo” are fictional and everything is stored in this browser. Connect Supabase to see real sign-ups.</div>}
         {err && <div role="alert" style={{ background: G.pink, color: G.red, borderRadius: 9, padding: "10px 14px", fontSize: 13, fontWeight: 600, marginBottom: 14 }}>Could not load customers: {err}. {/not authorized/i.test(err) ? "This account is not in platform_admins." : ""}</div>}
+        <div hidden={tab !== "settings"}>
+          {settings ? <SiteSettings backend={backend} saved={settings} tenants={tenants} onSaved={setSettings} />
+            : <div style={{ padding: 40, textAlign: "center", color: G.muted }}>{!settingsErr ? "Loading site settings…" : /schema cache|does not exist/i.test(settingsErr) ? "Site settings are not in the database yet. Apply supabase/migrations/010_site_settings.sql first." : `Could not load the site settings: ${settingsErr}`}</div>}
+        </div>
+        <div hidden={tab === "settings"}>
         {!data && !err && <div style={{ padding: 40, textAlign: "center", color: G.muted }}>Loading customers…</div>}
         {data && <>
           <Grid cols={4}>
@@ -101,7 +114,7 @@ export default function Founder({ backend, ws, onSignOut, onWorkspace }) {
             <TblWrap compact heads={["Company", "Business type", "Plan", "Status", "Users", "Invoices", "Last active", "Joined", ""]} rows={rows.map(t => [
               <div style={{ minWidth: 190 }}><b style={{ fontSize: 12 }}>{t.name}</b>{t.demo && <span style={{ fontSize: 8, marginLeft: 6, color: G.muted, border: `1px solid ${G.border}`, borderRadius: 4, padding: "0 4px" }}>demo</span>}<div style={{ fontSize: 10, color: G.muted }}>{t.owner_name} · {t.owner_email}</div></div>,
               <span style={{ fontSize: 11 }}>{edLabel[t.edition] || t.edition}</span>,
-              <Pill text={t.plan} />,
+              <Pill text={planName(t.plan)} />,
               <StatusPill t={t} />,
               <b style={{ fontSize: 11 }}>{t.members}</b>,
               <span style={{ fontSize: 11 }}>{t.invoices.toLocaleString()}<span style={{ color: G.muted }}> · {t.customers} cust.</span></span>,
@@ -112,13 +125,14 @@ export default function Founder({ backend, ws, onSignOut, onWorkspace }) {
             {!rows.length && <div style={{ padding: 22, textAlign: "center", fontSize: 12, color: G.muted }}>{tenants.length ? "No customers match these filters." : "No customers yet. They appear here as soon as someone registers."}</div>}
           </Card>
         </>}
+        </div>
       </div>
-      {live && <TenantPanel key={live.id} t={live} members={members.filter(m => m.tenant_id === live.id)} backend={backend} onClose={() => setSel(null)} onSaved={load} />}
+      {live && <TenantPanel key={live.id} t={live} plans={plans} members={members.filter(m => m.tenant_id === live.id)} backend={backend} onClose={() => setSel(null)} onSaved={load} />}
     </div>
   );
 }
 
-function TenantPanel({ t, members, backend, onClose, onSaved }) {
+function TenantPanel({ t, plans, members, backend, onClose, onSaved }) {
   const [f, setF] = useState({ status: t.status, plan: t.plan, notes: t.notes || "", trial: t.trial_ends_at });
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
   const dirty = f.status !== t.status || f.plan !== t.plan || (f.notes || "") !== (t.notes || "") || f.trial !== t.trial_ends_at;
@@ -142,7 +156,7 @@ function TenantPanel({ t, members, backend, onClose, onSaved }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <Sel label="Status" value={f.status} onChange={e => setF(s => ({ ...s, status: e.target.value }))}>{STATUSES.map(s => <option key={s}>{s}</option>)}</Sel>
-            <Sel label="Plan" value={f.plan} onChange={e => setF(s => ({ ...s, plan: e.target.value }))}>{PLANS.map(p => <option key={p}>{p}</option>)}</Sel>
+            <Sel label="Plan" value={f.plan} onChange={e => setF(s => ({ ...s, plan: e.target.value }))}><option value="trial">trial</option>{plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel>
           </div>
           <div style={{ background: G.pale, borderRadius: 8, padding: "9px 12px", fontSize: 12 }}>Trial ends <b>{day(f.trial)}</b> ({daysLeft(f.trial) > 0 ? `${daysLeft(f.trial)} days left` : "ended"})<div style={{ display: "flex", gap: 6, marginTop: 6 }}>{[7, 14, 30].map(n => <Btn key={n} sm v="secondary" onClick={() => extend(n)}>+{n} days</Btn>)}</div></div>
           <div><label style={{ fontSize: 10, fontWeight: 700, color: G.muted, textTransform: "uppercase" }}>Private notes (never shown to the customer)</label><textarea value={f.notes} onChange={e => setF(s => ({ ...s, notes: e.target.value }))} rows={4} style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${G.border}`, borderRadius: 8, padding: 9, fontSize: 12, fontFamily: "inherit", marginTop: 4, background: G.bg }} /></div>

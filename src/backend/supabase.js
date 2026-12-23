@@ -30,8 +30,10 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
   return {
     mode: "supabase",
     async getWorkspace() {
-      const { data } = await sb.auth.getSession();
+      const { data, error } = await sb.auth.getSession();
       const session = data?.session;
+      // With no connection an hour-old login cannot be renewed. That is not the same as being signed out.
+      if (!session && error?.name === "AuthRetryableFetchError") throw new Error("No connection");
       if (!session) return null;
       const w = await rpc("my_workspace");
       const u = session.user;
@@ -90,6 +92,9 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     async removeMember(userId) { await rpc("remove_member", { p_user: userId }); },
     async setMemberRole(userId, role) { await rpc("set_member_role", { p_user: userId, p_role: role }); },
     async touch() { await rpc("touch_member"); },
+    async siteSettings() { return rpc("site_settings"); },
+    async founderSiteSettings() { return rpc("founder_site_settings"); },
+    async founderSaveSiteSettings(pub, priv) { await rpc("founder_save_site_settings", { p_public: pub, p_private: priv }); },
     async founderOverview() { return rpc("founder_overview"); },
     async founderSetTenant(id, p) { await rpc("founder_set_tenant", { p_tenant: id, p_status: p.status ?? null, p_plan: p.plan ?? null, p_trial_ends: p.trial_ends_at ?? null, p_notes: p.notes ?? null }); },
   };
