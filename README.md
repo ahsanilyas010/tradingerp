@@ -112,7 +112,7 @@ npm install
 npm run dev
 ```
 
-Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`). Use npm: Vercel and the tests install from `package-lock.json`.
+Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`). Vercel builds `main` (the live site) and `staging`; branches that start with `claude/` get no preview, because Vercel's free plan stops all updates, the live site's too, after 100 builds a day. Use npm: Vercel and the tests install from `package-lock.json`.
 
 ## Page addresses
 
