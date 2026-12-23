@@ -61,7 +61,7 @@ export async function createLocalBackend() {
       const m = read(K.members, []).find(x => x.user_id === u.id);
       const t = m ? read(K.tenants, []).find(x => x.id === m.tenant_id) : null;
       const { notes, stats, demo, last_seen_hours, ...pub } = t || {};
-      return { user: { id: u.id, email: u.email, name: m?.full_name || u.name || u.email }, tenant: t ? { ...pub, open: isOpen(t) } : null, role: m?.role || null, isFounder: read(K.founders, []).includes(u.id) };
+      return { user: { id: u.id, email: u.email, name: m?.full_name || u.name || u.email }, tenant: t ? { ...pub, open: isOpen(t) } : null, role: m?.role || null, isFounder: read(K.founders, []).includes(u.id), emailVerified: true };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       email = norm(email); const users = read(K.users, []);
@@ -90,6 +90,9 @@ export async function createLocalBackend() {
     async signOut() { localStorage.removeItem(K.session); emit("SIGNED_OUT"); },
     async resetPassword() { throw new Error("Password reset emails need the Supabase backend. In local demo mode, create a new account instead."); },
     async updatePassword() { throw new Error("Not available in local demo mode."); },
+    async openResetLink() { throw new Error("Not available in local demo mode."); },
+    async sendVerifyEmail() { throw new Error("Not available in local demo mode."); },
+    async confirmEmail() { return false; },
     onChange(cb) { subs.add(cb); return () => subs.delete(cb); },
     async loadSnapshot(tid) { return readData(tid); },
     async saveSnapshot(tid, snap, expected) {
