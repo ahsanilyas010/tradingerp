@@ -100,9 +100,17 @@ for (const { edition, orders } of [{ edition: "exporter" }, { edition: "wholesal
   await expect(form).toContainText("USD 1,050.00"); await expect(form).toContainText("PKR 294,000"); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/quote-${edition}.png` });
   await form.getByRole("button", { name: /Save Quotation/ }).click();
   const row = page.getByRole("row").filter({ hasText: "Dubai Foods" }).first(); await expect(row).toContainText("USD 1,050.00");
+  // The next form starts empty and knows the rate that was just entered.
+  const startsClean = async button => { await page.getByRole("button", { name: button }).click(); await expect(field("Buyer")).toHaveValue(""); await expect(form.getByPlaceholder("Rate", { exact: true })).toHaveValue("0"); await expect(form.getByLabel("Currency")).toHaveValue("PKR"); await form.getByLabel("Currency").selectOption("USD"); await expect(form.getByLabel("Rate", { exact: true })).toHaveValue("280.00"); await form.getByRole("button", { name: "Cancel" }).click(); };
+  await startsClean("+ New Quotation");
   await row.getByRole("button", { name: "View" }).click(); await expect(form).toContainText("USD 10.50");
   const popup = page.waitForEvent("popup"); await form.getByRole("button", { name: /Print/ }).click(); const paper = await popup; await expect(paper.locator("body")).toContainText("USD 1,050.00"); await expect(paper.locator("body")).not.toContainText("PKR"); await paper.close();
   await form.getByRole("button", { name: /Accept/ }).click();
-  if (orders) { await expect(row).toContainText("USD 1,050.00"); for (const step of ["Picking", "Dispatched", "Delivered", "Invoiced"]) await row.getByRole("button", { name: `→ ${step}` }).click(); }
+  if (orders) {   // an order typed in by itself, first
+    await page.getByRole("button", { name: "+ New Order" }).click(); await field("Buyer").selectOption({ label: "Dubai Foods" }); await form.locator("select").filter({ hasText: "— Product —" }).selectOption({ label: "Mangoes" }); await expect(form.getByPlaceholder("Rate", { exact: true })).toHaveValue("2800");
+    await form.getByLabel("Currency").selectOption("USD"); await expect(form.getByPlaceholder("Rate", { exact: true })).toHaveValue("10"); await form.getByRole("button", { name: /Confirm Order/ }).click();
+    await expect(page.getByRole("row").filter({ hasText: "USD 100.00" })).toBeVisible(); await startsClean("+ New Order");
+  }
+  if (orders) { const row = page.getByRole("row").filter({ hasText: "USD 1,050.00" }); await expect(row).toBeVisible(); for (const step of ["Picking", "Dispatched", "Delivered", "Invoiced"]) await row.getByRole("button", { name: `→ ${step}` }).click(); }
   await expect.poll(async () => (await db()).invoices?.[0]).toMatchObject({ currency: "USD", total_fc: 1050, fx_rate: 280, total: 294000, status: "Unpaid" });
 });
