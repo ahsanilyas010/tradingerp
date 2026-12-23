@@ -1,5 +1,5 @@
 -- TradeDesk ERP accounts inside a Supabase project that ALREADY runs other apps (the APT CRM project).
--- The end state of supabase/migrations 001 to 007 in one file. Do not run those files, or setup-accounts-database.sql, in a shared
+-- The end state of supabase/standalone 001 to 007 in one file. Do not run those files, or setup-accounts-database.sql, in a shared
 -- project: they would replace the other apps' handle_new_user() and on_auth_user_created.
 --
 -- This file only adds objects:
@@ -15,7 +15,7 @@ begin;
 
 do $$ begin
   if to_regclass('public.tenants') is not null then raise exception 'public.tenants already exists: TradeDesk may already be installed here.'; end if;
-  if to_regclass('public.user_roles') is null or to_regclass('public.profiles') is null then raise exception 'This is not the shared APT CRM project. Use the plain migrations instead.'; end if;
+  if to_regclass('public.user_roles') is null or to_regclass('public.profiles') is null then raise exception 'This is not the shared APT CRM project. Use supabase/standalone instead.'; end if;
 end $$;
 
 -- ───────────── tables ─────────────

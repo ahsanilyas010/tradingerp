@@ -14,8 +14,10 @@ import {
   ScrollText, HandCoins, Weight, Route, Calculator,
 } from "lucide-react";
 import { sbPost, initDb } from "../data/mockApi.js";
+import { costOf, isStocked, profitFigures } from "../data/stockRules.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
-import { CONFIG, fmt } from "../lib/config.js";
+import { balances } from "../data/settleRules.js";
+import { CONFIG, fmt, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
 import { canHide } from "../lib/prefs.js";
@@ -37,6 +39,7 @@ export const G = {
 
 // Colorful icon + accent per nav item (keyed by tab id).
 export const NAV_ICONS = {
+  products:      { Icon: Package,         color: "#10B981" },
   settings:      { Icon: Settings,        color: "#607D8B" },
   "my-settings": { Icon: Sliders,         color: "#0EA5E9" },
   users:         { Icon: ShieldCheck,     color: "#1565C0" },
@@ -120,7 +123,7 @@ export function useIsMobile(bp = 768) {
 }
 
 export const pct  = (a, b) => b ? ((a / b) * 100).toFixed(1) + "%" : "—";
-export const todayStr = () => new Date().toISOString().split("T")[0];
+export { todayStr };
 // Invoice aging: days outstanding since invoice date. Prefers the GAS-computed
 // ageDays field but falls back to computing locally from the date string.
 export const ageDaysOf = inv => {
@@ -178,7 +181,7 @@ export const Kpi = ({label,value,sub,color,trend,icon:Ico}) => (
   </div>
 );
 export const Modal = ({title,onClose,children,wide}) => (
-  <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:12}}>
+  <div role="dialog" aria-modal="true" aria-label={typeof title==="string"?title:undefined} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:12}}>
     <div style={{background:G.white,borderRadius:14,width:"100%",maxWidth:wide?720:480,maxHeight:"92vh",overflow:"auto",boxShadow:"0 24px 80px rgba(0,0,0,0.35)"}}>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 20px",background:G.dark,borderRadius:"14px 14px 0 0"}}>
         <h3 style={{margin:0,color:G.white,fontSize:15,fontWeight:700}}>{title}</h3>
@@ -200,10 +203,10 @@ export const TblWrap = ({heads,rows,compact}) => (
 // ── PDF Download Button ───────────────────────────────────────
 export const PdfBtn = ({ invId, pdfUrl, onGenerate, sm }) => {
   const [loading, setLoading] = useState(false);
-  const [url, setUrl] = useState(pdfUrl || "");
+  const [url, setUrl] = useState("");
 
   const handle = async () => {
-    if (url) { window.open(url, "_blank"); return; }
+    // Always built again: the invoice may have changed, and an old link stops working once the page is reloaded.
     setLoading(true);
     try {
       const result = await invoicePost(invId);
@@ -381,7 +384,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if (showSync) setSyncing(true); else setLoading(true);
     try {
       // All financial data loads from Supabase — fast, no GAS dependency
-      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts] = await Promise.all([
+      const [sbCustomers, sbVendors, sbInvoices, sbPurchases, sbPayments, sbExpenses, sbProducts, stockSummary] = await Promise.all([
         sbPost("customers"),
         sbPost("vendors"),
         sbPost("invoices"),
@@ -389,23 +392,23 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         sbPost("payments"),
         sbPost("expenses"),
         sbPost("products"),
+        sbPost("stock_summary"),
       ]);
       const vMap = Object.fromEntries((sbVendors || []).map(v => [v.id, v]));
       const normalizedPayments = (sbPayments || []).map(p => ({ ...p, partyId: p.party_id || p.partyId, refId: p.ref_id || p.refId }));
-      const paysByRef = {};
-      normalizedPayments.forEach(p => { if (p.refId && p.type === "Made") paysByRef[p.refId] = (paysByRef[p.refId] || 0) + Number(p.amount); });
       // Map Supabase products to CRM inventory format
       const sbProductList = sbProducts || [];
-      const products = sbProductList.map(p => ({ id: p.id, name: p.name, category: p.category, tradePrice: Number(p.trade_price) || 0, currentStock: p.current_stock ?? 0 }));
-      const inventory = sbProductList.map(p => ({ pid: p.id, pname: p.name, category: p.category, cost: Number(p.trade_price) || 0, stock: p.current_stock ?? 0, minStock: p.min_stock ?? 0, purchased: 0, sold: 0 }));
+      const products = sbProductList.map(p => ({ id: p.id, name: p.name, category: p.category, tradePrice: Number(p.trade_price) || 0, currentStock: p.current_stock ?? 0, cost: costOf(p), stocked: isStocked(p) }));
+      const inventory = sbProductList.map(p => ({ pid: p.id, pname: p.name, category: p.category, cost: costOf(p), stock: p.current_stock ?? 0, minStock: p.min_stock ?? 0, purchased: stockSummary.moved[p.id]?.in || 0, sold: stockSummary.moved[p.id]?.sold || 0 }));
       setData(prev => ({
         ...prev,
+        stock: stockSummary,
         products,
         inventory,
         customers: (sbCustomers || []).map(c => ({ ...c, phone: c.mobile || c.phone, contact: c.owner_name || c.contact, openBal: c.open_bal ?? c.openBal ?? 0 })),
         vendors: (sbVendors || []).map(v => ({ ...v, openBal: v.open_bal ?? v.openBal ?? 0 })),
-        invoices: (sbInvoices || []).map(i => ({ ...i, custId: i.cust_id || i.custId, custName: i.cust_name || i.custName, payTerms: i.pay_terms || i.payTerms, createdBy: i.created_by || i.createdBy, pdfUrl: i.pdf_url || i.pdfUrl || "" })),
-        purchases: (sbPurchases || []).map(p => ({ ...p, vendorId: p.vendor_id || p.vendorId, vendor: vMap[p.vendor_id]?.name || p.vendor || p.vendor_id || '', paid: paysByRef[p.id] || 0 })),
+        invoices: (sbInvoices || []).map(i => ({ ...i, custId: i.cust_id || i.custId, custName: i.cust_name || i.custName, payTerms: i.pay_terms || i.payTerms, createdBy: i.created_by || i.createdBy })),
+        purchases: (sbPurchases || []).map(p => ({ ...p, vendorId: p.vendor_id || p.vendorId, vendor: vMap[p.vendor_id]?.name || p.vendor || p.vendor_id || '' })),
         payments: normalizedPayments,
         expenses: sbExpenses || [],
       }));
@@ -433,50 +436,29 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const prodMap = useMemo(()=>Object.fromEntries(products.map(p=>[p.id,p])),[products]);
 
   // Dashboard stats computed from Supabase data
-  const totalRevenue    = useMemo(()=>invoices.filter(i=>i.status!=="VOIDED").reduce((s,i)=>s+Number(i.total)||0,0),[invoices]);
-  const totalReceived   = useMemo(()=>payments.filter(p=>p.type==="Received").reduce((s,p)=>s+Number(p.amount)||0,0),[payments]);
-  const totalPurchases  = useMemo(()=>purchases.reduce((s,p)=>s+Number(p.total)||0,0),[purchases]);
-  const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+Number(e.amount)||0,0),[expenses]);
-  const netProfit       = totalRevenue - totalPurchases - totalExpenses;
-  const totalAR         = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial").reduce((s,i)=>s+Number(i.total)||0,0),[invoices]);
-  const grossProfit     = totalRevenue - totalPurchases;
+  const totalRevenue    = useMemo(()=>invoices.filter(i=>i.status!=="VOIDED").reduce((s,i)=>s+(Number(i.total)||0),0),[invoices]);
+  const totalReceived   = useMemo(()=>payments.filter(p=>p.type==="Received").reduce((s,p)=>s+(Number(p.amount)||0),0),[payments]);
+  const totalPurchases  = useMemo(()=>purchases.reduce((s,p)=>s+(Number(p.total)||0),0),[purchases]);
+  const totalExpenses   = useMemo(()=>expenses.reduce((s,e)=>s+(Number(e.amount)||0),0),[expenses]);
+  // Only what was sold counts as cost. Goods still in stock are an asset until then (src/data/stockRules.js).
+  const profit          = useMemo(()=>profitFigures({invoices,purchases,expenses}),[invoices,purchases,expenses]);
+  const { costOfSales, gross: grossProfit, net: netProfit } = profit;
   const gpMargin        = totalRevenue ? ((grossProfit/totalRevenue)*100).toFixed(1) : 0;
   const npMargin        = totalRevenue ? ((netProfit/totalRevenue)*100).toFixed(1)   : 0;
   const unpaidInv       = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial"),[invoices]);
   const lowStock        = useMemo(()=>inventory.filter(p=>p.stock<=p.minStock&&p.stock>=0),[inventory]);
 
   // AR/AP ledgers computed client-side from Supabase data
-  const ar = useMemo(()=>{
-    const byC={};
-    customers.forEach(c=>{byC[c.id]={custId:c.id,custName:c.name,totalBilled:0,totalPaid:0,balance:0};});
-    invoices.forEach(i=>{if(i.status==="VOIDED")return;const r=byC[i.custId];if(r)r.totalBilled+=Number(i.total)||0;});
-    payments.filter(p=>p.type==="Received").forEach(p=>{const r=byC[p.partyId];if(r)r.totalPaid+=Number(p.amount)||0;});
-    Object.values(byC).forEach(r=>{r.balance=r.totalBilled-r.totalPaid;});
-    return Object.values(byC).filter(r=>r.totalBilled>0||r.balance!==0);
-  },[customers,invoices,payments]);
-
-  const ap = useMemo(()=>{
-    const byV={};
-    vendors.forEach(v=>{byV[v.id]={vendorId:v.id,vendorName:v.name,totalOrdered:0,totalPaid:0,balance:0};});
-    purchases.forEach(p=>{if(!p.vendorId)return;const r=byV[p.vendorId];if(r)r.totalOrdered+=Number(p.total)||0;});
-    payments.filter(p=>p.type==="Made").forEach(p=>{const r=byV[p.partyId];if(r)r.totalPaid+=Number(p.amount)||0;});
-    Object.values(byV).forEach(r=>{r.balance=r.totalOrdered-r.totalPaid;});
-    return Object.values(byV).filter(r=>r.totalOrdered>0||r.balance!==0);
-  },[vendors,purchases,payments]);
+  const ar = useMemo(()=>balances({parties:customers,documents:invoices,payments,type:"Received",docParty:"custId"})
+    .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[customers,invoices,payments]);
+  const ap = useMemo(()=>balances({parties:vendors,documents:purchases,payments,type:"Made",docParty:"vendorId"})
+    .map(r=>({vendorId:r.party.id,vendorName:r.party.name,totalOrdered:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[vendors,purchases,payments]);
+  // What customers owe in all, opening balances included; and what is open on the invoices alone.
+  const totalAR  = useMemo(()=>ar.reduce((s,r)=>s+Math.max(0,r.balance),0),[ar]);
+  const totalDue = useMemo(()=>unpaidInv.reduce((s,i)=>s+i.due,0),[unpaidInv]);
 
   // ── PDF cache handler ─────────────────────────────────────
-  // Pre-populate from Supabase pdf_url on invoice load
-  useEffect(() => {
-    const entries = {};
-    invoices.forEach(i => { if (i.pdfUrl) entries[i.id] = i.pdfUrl; });
-    if (Object.keys(entries).length) setPdfCache(c => ({ ...c, ...entries }));
-  }, [invoices]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const cachePdf = (invId, url) => {
-    setPdfCache(p => ({ ...p, [invId]: url }));
-    // Persist to Supabase so the URL survives page refresh
-    sbPost("save_pdf_url", { inv_id: invId, pdf_url: url }).catch(() => {});
-  };
+  const cachePdf = (invId, url) => setPdfCache(p => ({ ...p, [invId]: url }));
 
   const triggerPdfDownload = (url) => {
     if (!url) return;
@@ -491,12 +473,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if (!rows || !rows.length) { notify("Nothing to export", "err"); return; }
     const columns = cols || Object.keys(rows[0]).map(k=>[k,k]);
     const esc = (v) => {
-      const s = v===null||v===undefined ? "" : String(v);
+      let s = v===null||v===undefined ? "" : String(v);
+      if (typeof v==="string" && /^[=+\-@\t\r]/.test(v) && !/^[+-]?[\d\s().-]+$/.test(v)) s = "'"+s; // or Excel would run it as a formula
       return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
     };
     const lines = [columns.map(([,label])=>esc(label)).join(",")];
     rows.forEach(r => lines.push(columns.map(([key])=>esc(r[key])).join(",")));
-    const blob = new Blob([lines.join("\n")], {type:"text/csv;charset=utf-8;"});
+    const blob = new Blob(["\uFEFF"+lines.join("\r\n")], {type:"text/csv;charset=utf-8;"});
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = filename;
@@ -505,18 +488,18 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   };
 
   // ── API actions ───────────────────────────────────────────
+  // Records a payment for whatever is still owed; the invoice becomes Paid because of it.
   const markPaid = async (invId) => {
-    const prevStatus = invoices.find(i=>i.id===invId)?.status;
+    const inv = invoices.find(i=>i.id===invId), id = `PAY-${Date.now()}`;
+    if(!inv||!(inv.due>0)) return;
     try {
-      await sbPost("upsert_invoice", { invoice: { id: invId, status: "Paid" } });
-      notify(`✅ ${invId} marked as Paid`);
+      await sbPost("upsert_payment", { payment: { id, date: todayStr(), type: "Received", party_id: inv.custId, ref_id: invId, amount: inv.due, method: "Cash", notes: `Marked paid: ${invId}` } });
+      notify(`✅ ${invId} paid, ${fmt(inv.due)} recorded`);
       await loadData(true);
-      if(prevStatus&&prevStatus!=="Paid"){
-        pushUndo(`${invId} marked as Paid`, async () => {
-          await sbPost("upsert_invoice", { invoice: { id: invId, status: prevStatus } });
-          await loadData(true);
-        });
-      }
+      pushUndo(`${invId} marked as Paid`, async () => {
+        await sbPost("delete_payment", { id });
+        await loadData(true);
+      });
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
 
@@ -547,6 +530,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
 
+  const nextInvoiceId = () => `INV-${String(Math.max(999, ...invoices.map(i => Number(/^INV-(\d+)$/.exec(i.id)?.[1]) || 0)) + 1).padStart(4, "0")}`;
   const saveInvoice = async (formData) => {
   try {
     const cust = customers.find(c => c.id === formData.custId);
@@ -562,7 +546,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         notes: item.notes || "",
       };
     });
-    const invId = formData.invId || formData.id || (() => { const ids = invoices.map(i=>i.id).filter(id=>/^INV-\d+$/.test(id)); const max = ids.length ? Math.max(...ids.map(id=>parseInt(id.split('-')[1],10))) : 999; return `INV-${String(max+1).padStart(4,'0')}`; })();
+    const invId = formData.invId || formData.id || nextInvoiceId();
     const invTotal = enrichedItems.reduce((s,i)=>s+i.total,0);
     await sbPost("upsert_invoice", {
       invoice: {
@@ -633,7 +617,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const updateCustomer = async (d) => {
     try {
-      await sbPost("upsert_customer", { customer: { id: d.id, name: d.name, city: d.city, area: d.area, owner_name: d.contact || d.owner_name, mobile: d.phone || d.mobile, open_bal: d.openBal ?? d.open_bal ?? 0, notes: d.notes } });
+      await sbPost("upsert_customer", { customer: { id: d.id, name: d.name, city: d.city, area: d.area, owner_name: d.contact || d.owner_name, mobile: d.phone || d.mobile, open_bal: d.openBal==null ? undefined : Number(d.openBal) || 0, notes: d.notes } });
       notify(`✅ ${d.id} updated`);
       closeModal();
       await loadData(true);
@@ -642,7 +626,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const updateVendor = async (d) => {
     try {
-      await sbPost("upsert_vendor", { vendor: { id: d.id, name: d.name, category: d.category, contact: d.contact, mobile: d.mobile || d.phone, open_bal: d.openBal ?? d.open_bal ?? 0, notes: d.notes } });
+      await sbPost("upsert_vendor", { vendor: { id: d.id, name: d.name, category: d.category, contact: d.contact, mobile: d.mobile || d.phone, open_bal: d.openBal==null ? undefined : Number(d.openBal) || 0, notes: d.notes } });
       notify(`✅ ${d.id} updated`);
       closeModal();
       await loadData(true);
@@ -660,7 +644,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const adjustStock = async (d) => {
     try {
-      const r = await sbPost("adjust_stock", { pid: d.pid, delta: d.delta });
+      const r = await sbPost("adjust_stock", { pid: d.pid, delta: d.delta, reason: d.reason });
       notify(`✅ ${d.pid} stock → ${r.stock}`);
       closeModal();
       await loadData(true);
@@ -669,7 +653,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const savePayment = async (d) => {
     try {
-      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, notes: d.notes } });
+      await sbPost("upsert_payment", { payment: { id: d.id || `PAY-${Date.now()}`, date: d.date, type: d.type || "Received", party_id: d.partyId || d.custId || d.vendorId, ref_id: d.refId || d.invId, amount: Number(d.amount) || 0, method: d.method, notes: d.notes } });
       notify("✅ Payment recorded");
       closeModal();
       await loadData(true);
@@ -680,9 +664,24 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     try {
       const poId = d.id || `PO-${Date.now()}`;
       const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, total: (Number(it.qty) || 0) * (Number(it.rate) || 0), notes: it.notes || "" }));
-      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, items } });
-      notify("✅ Purchase saved");
+      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, total: Number(d.total) || items.reduce((s,i)=>s+i.total,0), notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), items } });
+      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}` } });
+      notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
+      await loadData(true);
+    } catch(e) { notify("❌ "+e.message,"err"); }
+  };
+  // Takes back an entry made by mistake. `what` names it in the question; `rows` are the documents that would be left behind.
+  const deleteEntry = async (action, id, what, rows = []) => {
+    if (rows.length) { notify(`${what} has ${rows.length} document${rows.length===1?"":"s"} and cannot be deleted`, "err"); return; }
+    if (!confirm(`Delete ${what}? This cannot be undone.`)) return;
+    try { await sbPost(action, { id }); notify(`✅ ${what} deleted`); closeModal(); await loadData(true); }
+    catch(e) { notify("❌ "+e.message,"err"); }
+  };
+  const receivePurchase = async (p) => {
+    try {
+      await sbPost("upsert_purchase", { purchase: { id: p.id, status: "Received", moves_stock: true } });
+      notify(`📦 ${p.id} received, goods added to stock`);
       await loadData(true);
     } catch(e) { notify("❌ "+e.message,"err"); }
   };
@@ -690,7 +689,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const addCustomer = async (d) => {
     try {
       const id = d.id || `CUST-${Date.now()}`;
-      await sbPost("upsert_customer", { customer: { id, name: d.name, city: d.city, area: d.area, owner_name: d.contact || d.owner_name, mobile: d.phone || d.mobile, open_bal: d.openBal ?? 0, notes: d.notes } });
+      await sbPost("upsert_customer", { customer: { id, name: d.name, city: d.city, area: d.area, owner_name: d.contact || d.owner_name, mobile: d.phone || d.mobile, open_bal: Number(d.openBal) || 0, notes: d.notes } });
       notify(`✅ ${id} added`);
       closeModal();
       await loadData(true);
@@ -781,7 +780,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   ];
   // Shared context handed to TradeDesk extension pages
   const ctx = { company: CONFIG.company, allScreens: NAV_FLAT, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
-    totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, unpaidInv, lowStock,
+    totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, profit, stock: data?.stock, unpaidInv, lowStock,
     notify, setTab, setModal, closeModal, exportCsv, loadData, loadSupabase, pushUndo, dataVersion, bump:()=>setDataVersion(v=>v+1), resetDemo, isMobile, search, setSearch, markPaid, savePayment, saveExpense, savePurchase, addCustomer, pdfCache, cachePdf };
 
   // ── DASHBOARD ─────────────────────────────────────────────
@@ -843,7 +842,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         {showFin&&<div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>P&L Snapshot</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
-            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods",v:-totalPurchases,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
+            {[{l:"Gross Revenue",v:totalRevenue,c:G.mid,bold:true},{l:"Cost of Goods Sold",v:-costOfSales,c:G.red},{l:"GROSS PROFIT",v:grossProfit,c:grossProfit>0?G.mid:G.red,bold:true,border:true},{l:"Operating Exp.",v:-totalExpenses,c:G.red},{l:"NET PROFIT",v:netProfit,c:netProfit>0?G.mid:G.red,bold:true,border:true,big:true}].map((r,i)=>(
               <div key={i} style={{display:"flex",justifyContent:"space-between",paddingTop:r.border?"7px":0,borderTop:r.border?`2px solid ${G.pale}`:"none"}}>
                 <span style={{fontSize:r.big?13:11,fontWeight:r.bold?700:400,color:G.ink}}>{r.l}</span>
                 <span style={{fontSize:r.big?14:11,fontWeight:r.bold?800:500,color:r.c}}>{r.v<0?`(${fmt(-r.v)})`:fmt(r.v)}</span>
@@ -854,12 +853,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       </div>
       {showSales&&unpaidInv.length>0&&(
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <div style={{background:"#B71C1C",padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>⚠ Outstanding AR — {fmt(totalAR)}</span></div>
-          <TblWrap compact heads={["Invoice","Customer","Total","Status","PDF","Action"]}
+          <div style={{background:"#B71C1C",padding:"11px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:13}}>⚠ Outstanding Invoices — {fmt(totalDue)}</span></div>
+          <TblWrap compact heads={["Invoice","Customer","Total","Still Due","Status","PDF","Action"]}
             rows={unpaidInv.slice(0,8).map(inv=>[
               <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{inv.id}</span>,
               <span style={{fontSize:11,fontWeight:600}}>{inv.custName}</span>,
               <span style={{fontWeight:700,fontSize:11}}>{fmt(inv.total)}</span>,
+              <span style={{fontWeight:800,color:G.red,fontSize:11}}>{fmt(inv.due)}</span>,
               <Badge text={inv.status}/>,
               <PdfBtn invId={inv.id} pdfUrl={pdfCache[inv.id]} onGenerate={u=>cachePdf(inv.id,u)} sm/>,
               <Btn sm v="success" onClick={()=>markPaid(inv.id)}>✓ Paid</Btn>,
@@ -891,10 +891,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           <Btn sm onClick={()=>setModal({t:"newInvoice"})}>+ New Invoice</Btn>
           <Btn sm v="secondary" onClick={()=>setModal({t:"recordPayment"})}>💳 Payment</Btn>
           <Btn sm v="secondary" onClick={()=>setModal({t:"agingReport"})}>📊 Aging Report</Btn>
-          <Btn sm v="secondary" onClick={()=>exportCsv("invoices.csv",fil.map(i=>({...i,ageDays:ageDaysOf(i)??''})),[["id","Invoice"],["date","Date"],["custName","Customer"],["total","Total"],["status","Status"],["payTerms","Terms"],["ageDays","Age (days)"]])}>⬇ Export</Btn>
+          <Btn sm v="secondary" onClick={()=>exportCsv("invoices.csv",fil.map(i=>({...i,ageDays:ageDaysOf(i)??''})),[["id","Invoice"],["date","Date"],["custName","Customer"],["total","Total"],["paid","Paid"],["due","Due"],["status","Status"],["payTerms","Terms"],["ageDays","Age (days)"]])}>⬇ Export</Btn>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:12}}>
-          {[{l:"Total Invoiced",v:fmt(totalRevenue),c:G.mid},{l:"Collected",v:fmt(totalReceived),c:G.light},{l:"Outstanding",v:fmt(totalAR),c:G.amber},{l:"Invoices",v:invoices.length,c:G.dark}].map(s=>(
+          {[{l:"Total Invoiced",v:fmt(totalRevenue),c:G.mid},{l:"Collected",v:fmt(totalReceived),c:G.light},{l:"Outstanding",v:fmt(totalDue),c:G.amber},{l:"Invoices",v:invoices.length,c:G.dark}].map(s=>(
             <div key={s.l} style={{background:G.card,borderRadius:9,padding:"11px 14px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
               <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
               <div style={{fontSize:16,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -905,7 +905,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           const open=invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial");
           if(!open.length) return null;
           const buckets=[{l:"Current (0–15d)",c:G.light,v:0},{l:"Caution (16–30d)",c:G.blue,v:0},{l:"Overdue (31–45d)",c:G.amber,v:0},{l:"Critical (45+d)",c:G.red,v:0}];
-          open.forEach(i=>{const a=ageDaysOf(i)||0; if(a<=15)buckets[0].v+=i.total; else if(a<=30)buckets[1].v+=i.total; else if(a<=45)buckets[2].v+=i.total; else buckets[3].v+=i.total;});
+          open.forEach(i=>{const a=ageDaysOf(i)||0; if(a<=15)buckets[0].v+=i.due; else if(a<=30)buckets[1].v+=i.due; else if(a<=45)buckets[2].v+=i.due; else buckets[3].v+=i.due;});
           return(
             <div style={{marginBottom:12}}>
               <div style={{fontSize:9,color:G.muted,fontWeight:800,textTransform:"uppercase",marginBottom:6,letterSpacing:0.5}}>Outstanding by Age</div>
@@ -921,12 +921,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           );
         })()}
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <TblWrap compact heads={["Invoice","Date","Customer","Total","Status","Terms","Age","PDF","Actions"]}
+          <TblWrap compact heads={["Invoice","Date","Customer","Total","Due","Status","Terms","Age","PDF","Actions"]}
             rows={fil.map(inv=>[
               <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{inv.id}</span>,
               <span style={{fontSize:10,color:G.muted}}>{inv.date}</span>,
               <span style={{fontWeight:600,fontSize:11}}>{inv.custName}</span>,
               <span style={{fontWeight:700,fontSize:11}}>{fmt(inv.total)}</span>,
+              <span style={{fontWeight:700,fontSize:11,color:inv.due>0?G.red:G.muted}}>{inv.due>0?fmt(inv.due):"—"}</span>,
               <Badge text={inv.status}/>,
               <span style={{fontSize:10,color:G.muted}}>{inv.payTerms}</span>,
               (inv.status==="Paid"||inv.status==="VOIDED"||ageDaysOf(inv)==null)
@@ -1063,7 +1064,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>
           {fil.map(c=>{
             const cinv=invoices.filter(i=>i.custId===c.id);
-            const out=cinv.reduce((s,i)=>i.status!=="Paid"?s+i.total:s,0);
+            const out=Math.max(0,ar.find(r=>r.custId===c.id)?.balance||0);
             return (
               <div key={c.id} onClick={()=>setModal({t:"viewCustomer",d:c})} style={{background:G.card,borderRadius:11,padding:16,boxShadow:"0 2px 10px rgba(15,23,42,0.07)",borderTop:`3px solid ${G.mid}`,cursor:"pointer"}}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
@@ -1072,7 +1073,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 </div>
                 <div style={{fontSize:10,color:G.muted,marginBottom:10}}>📞 {c.phone||"—"}</div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}}>
-                  {[{l:"Orders",v:cinv.length},{l:"Revenue",v:fmt(cinv.reduce((s,i)=>s+i.total,0))},{l:"Due",v:fmt(out),red:out>0}].map(x=>(
+                  {[{l:"Orders",v:cinv.length},{l:"Revenue",v:fmt(cinv.reduce((s,i)=>s+(i.status==="VOIDED"?0:i.total),0))},{l:"Due",v:fmt(out),red:out>0}].map(x=>(
                     <div key={x.l} style={{background:G.pale,borderRadius:6,padding:"6px 5px",textAlign:"center"}}>
                       <div style={{fontSize:10,fontWeight:700,color:x.red&&out>0?G.red:G.dark,lineHeight:1.2}}>{x.v}</div>
                       <div style={{fontSize:8,color:G.muted,marginTop:1}}>{x.l}</div>
@@ -1117,7 +1118,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <Btn sm v="secondary" onClick={()=>exportCsv("purchases.csv",purchases,[["id","PO ID"],["date","Date"],["vendor","Vendor"],["total","Total"],...(showFin?[["paid","Paid"]]:[]),["notes","Notes"]])}>⬇ Export</Btn>
       </div>
       <div style={{display:"grid",gridTemplateColumns:`repeat(${showFin?3:2},1fr)`,gap:10,marginBottom:12}}>
-        {[{l:"Total Purchases",v:fmt(totalPurchases),c:G.dark},...(showFin?[{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+r.balance,0)),c:G.red}]:[]),{l:"POs Raised",v:purchases.length,c:G.mid}].map(s=>(
+        {[{l:"Total Purchases",v:fmt(totalPurchases),c:G.dark},...(showFin?[{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+Math.max(0,r.balance),0)),c:G.red}]:[]),{l:"POs Raised",v:purchases.length,c:G.mid}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:9,padding:"11px 14px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:16,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1125,7 +1126,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         ))}
       </div>
       <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-        <TblWrap compact heads={["PO ID","Date","Vendor","Total",...(showFin?["Paid","Balance"]:[]),"Notes"]}
+        <TblWrap compact heads={["PO ID","Date","Vendor","Total",...(showFin?["Paid","Balance"]:[]),"Goods","Notes",""]}
           rows={purchases.map(p=>[
             <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.id}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.date}</span>,
@@ -1133,7 +1134,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
             <span style={{fontWeight:700,fontSize:11}}>{fmt(p.total)}</span>,
             ...(showFin?[<span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(p.paid)}</span>,
             <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{fmt(p.total-p.paid)}</span>]:[]),
+            <span style={{fontSize:10,fontWeight:700,color:p.status==="Ordered"?G.amber:G.mid}}>{p.status==="Ordered"?"On order":p.goods_value?"Received":"—"}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.notes}</span>,
+            // Purchases in a foreign currency are kept under Vendors, and their goods arrive by consignment.
+            p.total_fc?null:<div style={{display:"flex",gap:4}}>
+              {p.status==="Ordered"&&<Btn sm v="success" onClick={()=>receivePurchase(p)}>Receive goods</Btn>}
+              <Btn sm v="ghost" onClick={()=>setModal({t:"editPurchase",d:p})}>✏️</Btn>
+              <Btn sm v="ghost" onClick={()=>deleteEntry("delete_purchase",p.id,`Purchase ${p.id} (${fmt(p.total)})`)}>🗑️</Btn>
+            </div>,
           ])}
         />
       </div>
@@ -1159,7 +1167,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           );})}
         </div>
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <TblWrap compact heads={["Exp ID","Date","Category","Amount","Notes","By"]}
+          <TblWrap compact heads={["Exp ID","Date","Category","Amount","Notes","By",""]}
             rows={expenses.map(e=>[
               <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{e.id}</span>,
               <span style={{fontSize:10,color:G.muted}}>{e.date}</span>,
@@ -1167,6 +1175,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <span style={{fontWeight:700,color:G.red,fontSize:11}}>{fmt(e.amount)}</span>,
               <span style={{fontSize:10,color:G.muted}}>{e.notes}</span>,
               <span style={{fontSize:9,color:G.muted}}>{e.by?.split("@")[0]}</span>,
+              <div style={{display:"flex",gap:4}}><Btn sm v="ghost" onClick={()=>setModal({t:"addExpense",d:e})}>✏️</Btn><Btn sm v="ghost" onClick={()=>deleteEntry("delete_expense",e.id,`Expense of ${fmt(e.amount)}`)}>🗑️</Btn></div>,
             ])}
           />
         </div>
@@ -1176,8 +1185,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
 
   const PnL = () => (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {profit.uncosted.length>0&&<div style={{background:"#FFF8E1",borderRadius:9,padding:"10px 14px",border:`1.5px solid ${G.amber}`,fontSize:12,fontWeight:600,color:G.ink}}>⚠️ Profit is shown too high: {profit.uncosted.length===1?"a product was":`${profit.uncosted.length} products were`} sold with no cost recorded ({profit.uncosted.slice(0,3).join(", ")}{profit.uncosted.length>3?" and more":""}). Record the purchase, or enter the cost under Products.</div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
-        {[{l:"Revenue",v:fmt(totalRevenue),c:G.mid},{l:"COGS",v:fmt(totalPurchases),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
+        {[{l:"Revenue",v:fmt(totalRevenue),c:G.mid},{l:"COGS",v:fmt(costOfSales),c:G.purple},{l:"Gross Profit",v:fmt(grossProfit),c:G.light},{l:"Net Profit",v:fmt(netProfit),c:netProfit>=0?G.mid:G.red}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:10,padding:"12px 15px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:18,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1188,7 +1198,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.dark,padding:"12px 20px"}}><span style={{color:G.white,fontWeight:800,fontSize:14}}>{CONFIG.company.name} — Profit & Loss Statement</span></div>
           <div style={{padding:"12px 20px 20px"}}>
-            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Total Purchases",v:-totalPurchases,indent:true,neg:true},{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
+            {[{h:"REVENUE"},{l:"Gross Sales",v:totalRevenue,indent:true},{l:"Total Revenue",v:totalRevenue,bold:true,border:true},{h:"COST OF GOODS"},{l:"Cost of goods sold",v:-profit.cogs,indent:true,neg:true},...(Math.round(profit.direct)?[{l:"Purchases without a stock product",v:-profit.direct,indent:true,neg:true}]:[]),{l:"GROSS PROFIT",v:grossProfit,bold:true,border:true,bg:grossProfit>0?G.pale:G.pink},{note:`GP Margin: ${gpMargin}%`},{h:"EXPENSES"},{l:"Total Expenses",v:-totalExpenses,indent:true,neg:true},{l:"NET PROFIT / (LOSS)",v:netProfit,bold:true,border:true,big:true,bg:netProfit>0?G.pale:G.pink},{note:`NP Margin: ${npMargin}%`}
             ].map((r,i)=>{
               if(r.h) return <div key={i} style={{fontSize:9,fontWeight:800,color:G.dark,textTransform:"uppercase",letterSpacing:"0.12em",marginTop:12,marginBottom:6,paddingBottom:4,borderBottom:`1px solid ${G.pale}`}}>{r.h}</div>;
               if(r.note) return <div key={i} style={{fontSize:10,color:G.muted,fontStyle:"italic",marginBottom:3}}>{r.note}</div>;
@@ -1202,7 +1212,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
           <div style={{background:G.mid,padding:"10px 16px"}}><span style={{color:G.white,fontWeight:700,fontSize:12}}>Revenue vs Cost</span></div>
           <div style={{padding:"14px 16px",display:"flex",flexDirection:"column",gap:10}}>
-            {[{l:"Revenue",v:totalRevenue,max:totalRevenue,c:G.mid},{l:"COGS",v:totalPurchases,max:totalRevenue,c:G.purple},{l:"Gross Profit",v:grossProfit,max:totalRevenue,c:G.light},{l:"Expenses",v:totalExpenses,max:totalRevenue,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:totalRevenue,c:netProfit>=0?G.mid:G.red}].map(row=>(
+            {[{l:"Revenue",v:totalRevenue,max:totalRevenue,c:G.mid},{l:"COGS",v:costOfSales,max:totalRevenue,c:G.purple},{l:"Gross Profit",v:grossProfit,max:totalRevenue,c:G.light},{l:"Expenses",v:totalExpenses,max:totalRevenue,c:G.amber},{l:"Net Profit",v:Math.abs(netProfit),max:totalRevenue,c:netProfit>=0?G.mid:G.red}].map(row=>(
               <div key={row.l}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}><span style={{fontSize:10,fontWeight:600,color:G.ink}}>{row.l}</span><span style={{fontSize:10,fontWeight:700,color:row.c}}>{fmt(row.v)}</span></div>
                 <div style={{height:7,background:G.pale,borderRadius:4}}><div style={{height:"100%",width:`${Math.min(100,Math.max(0,(row.v/row.max)*100)).toFixed(1)}%`,background:row.c,borderRadius:4}}/></div>
@@ -1217,7 +1227,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const ARAp = () => (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
-        {[{l:"AR Billed",v:fmt(totalRevenue),c:G.mid},{l:"AR Outstanding",v:fmt(totalAR),c:G.amber},{l:"AP Ordered",v:fmt(totalPurchases),c:G.purple},{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+r.balance,0)),c:G.red}].map(s=>(
+        {[{l:"AR Billed",v:fmt(totalRevenue),c:G.mid},{l:"AR Outstanding",v:fmt(totalAR),c:G.amber},{l:"AP Ordered",v:fmt(totalPurchases),c:G.purple},{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+Math.max(0,r.balance),0)),c:G.red}].map(s=>(
           <div key={s.l} style={{background:G.card,borderRadius:9,padding:"11px 14px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderBottom:`3px solid ${s.c}`}}>
             <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{s.l}</div>
             <div style={{fontSize:16,fontWeight:800,color:G.ink}}>{s.v}</div>
@@ -1232,12 +1242,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
             <span style={{color:G.white,fontWeight:700,fontSize:12}}>📋 Outstanding Invoices ({unpaidInv.length})</span>
             <Btn sm onClick={()=>setModal({t:"recordPayment"})} style={{background:"rgba(255,255,255,0.2)",color:G.white,border:"none"}}>💳 Collect Payment</Btn>
           </div>
-          <TblWrap compact heads={["Invoice","Date","Customer","Total","Status","Action"]}
+          <TblWrap compact heads={["Invoice","Date","Customer","Total","Still Due","Status","Action"]}
             rows={unpaidInv.map(inv=>[
               <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{inv.id}</span>,
               <span style={{fontSize:10,color:G.muted}}>{inv.date}</span>,
               <span style={{fontWeight:600,fontSize:11}}>{inv.custName}</span>,
-              <span style={{fontWeight:800,color:G.red,fontSize:11}}>{fmt(inv.total)}</span>,
+              <span style={{fontWeight:600,fontSize:11}}>{fmt(inv.total)}</span>,
+              <span style={{fontWeight:800,color:G.red,fontSize:11}}>{fmt(inv.due)}</span>,
               <Badge text={inv.status}/>,
               <Btn sm v="success" onClick={()=>setModal({t:"recordPayment",d:{custId:inv.custId,invId:inv.id}})}>Collect</Btn>,
             ])}
@@ -1252,9 +1263,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
             <span style={{color:G.white,fontWeight:700,fontSize:12}}>AR Ledger (by Customer)</span>
             <Btn sm onClick={()=>setModal({t:"recordPayment"})} style={{background:"rgba(255,255,255,0.15)",color:G.white,border:"none",fontSize:10}}>💳 Collect</Btn>
           </div>
-          <TblWrap compact heads={["Customer","Billed","Paid","Balance","Status"]}
-            rows={ar.filter(r=>r.totalBilled>0).map(r=>[
+          <TblWrap compact heads={["Customer","Opening","Billed","Paid","Balance","Status"]}
+            rows={ar.map(r=>[
               <div><div style={{fontWeight:700,fontSize:11}}>{r.custName}</div><div style={{fontSize:9,color:G.muted}}>{r.custId}</div></div>,
+              <span style={{fontSize:11}}>{fmt(r.opening)}</span>,
               <span style={{fontSize:11,fontWeight:600}}>{fmt(r.totalBilled)}</span>,
               <span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(r.totalPaid)}</span>,
               <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}</span>,
@@ -1269,9 +1281,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
             <span style={{color:G.white,fontWeight:700,fontSize:12}}>AP Ledger (by Vendor)</span>
             <Btn sm onClick={()=>setModal({t:"vendorPayment"})} style={{background:"rgba(255,255,255,0.15)",color:G.white,border:"none",fontSize:10}}>💳 Pay</Btn>
           </div>
-          <TblWrap compact heads={["Vendor","Ordered","Paid","Outstanding","Action"]}
-            rows={ap.filter(r=>r.totalOrdered>0).map(r=>[
+          <TblWrap compact heads={["Vendor","Opening","Ordered","Paid","Outstanding","Action"]}
+            rows={ap.map(r=>[
               <div><div style={{fontWeight:700,fontSize:11}}>{r.vendorName}</div><div style={{fontSize:9,color:G.muted}}>{r.vendorId}</div></div>,
+              <span style={{fontSize:11}}>{fmt(r.opening)}</span>,
               <span style={{fontWeight:600,fontSize:11}}>{fmt(r.totalOrdered)}</span>,
               <span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(r.totalPaid)}</span>,
               <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}</span>,
@@ -1303,7 +1316,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   };
 
   const Reports = () => {
-    const topCust=[...customers].map(c=>({...c,rev:invoices.filter(i=>i.custId===c.id).reduce((s,i)=>s+i.total,0)})).sort((a,b)=>b.rev-a.rev).slice(0,8);
+    const topCust=[...customers].map(c=>({...c,rev:invoices.filter(i=>i.custId===c.id&&i.status!=="VOIDED").reduce((s,i)=>s+i.total,0)})).sort((a,b)=>b.rev-a.rev).slice(0,8);
     return(
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
@@ -1376,10 +1389,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       const editing = modal.t==="editInvoice" ? modal.d : null;
       const prefill = modal.t==="newInvoice" ? modal.prefill : null;
       const InvForm=stable("InvForm",()=>()=>{
-        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||"COD",notes:prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
+        const [f,setF]=useState({custId:editing?.custId||prefill?.custId||"",date:editing?.date||todayStr(),payTerms:editing?.payTerms||prefill?.payTerms||"COD",notes:editing?.notes||prefill?.notes||"",items:(prefill?.items&&prefill.items.length)?prefill.items:[{pid:"",qty:1,rate:0}]});
         const [loading, setLoading] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(!!editing);
         const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const short=products.filter(p=>p.stocked&&f.items.reduce((s,i)=>s+(i.pid===p.id?+i.qty||0:0),0)>p.currentStock);
 
         useEffect(()=>{
           if(!editing) return;
@@ -1420,15 +1434,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           }
           return{...p,items:it};
         });
-        const nextInvId = (() => {
-          const ids = invoices.map(i=>i.id).filter(id=>/^INV-\d+$/.test(id));
-          const max = ids.length ? Math.max(...ids.map(id=>parseInt(id.split('-')[1],10))) : 9;
-          return `INV-${String(Math.max(max+1,10)).padStart(4,'0')}`;
-        })();
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{background:G.pale,borderRadius:8,padding:"7px 12px",fontSize:11,color:G.dark,fontWeight:600,marginBottom:2}}>
-              Invoice # <span style={{color:G.mid,fontWeight:800}}>{editing?editing.id:nextInvId}</span> {!editing&&<span style={{color:G.muted,fontWeight:400}}>(auto-assigned on save)</span>}
+              Invoice # <span style={{color:G.mid,fontWeight:800}}>{editing?editing.id:nextInvoiceId()}</span> {!editing&&<span style={{color:G.muted,fontWeight:400}}>(auto-assigned on save)</span>}
             </div>
             {itemsLoading&&<div style={{fontSize:11,color:G.muted}}>⏳ Loading invoice items…</div>}
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -1456,6 +1465,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 <button onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==idx)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
               </div>
             ))}
+            {!editing&&short.length>0&&<div style={{fontSize:11,fontWeight:700,color:G.amber}}>⚠ More than you have in stock: {short.map(p=>`${p.name} (${p.currentStock} left)`).join(", ")}. You can still save; stock will go below zero.</div>}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:4}}>
               <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,{pid:"",qty:1,rate:0}]}))}>+ Line</Btn>
               <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
@@ -1481,7 +1491,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       return(
         <Modal title={`Invoice — ${inv.id}`} onClose={closeModal} wide>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:14}}>
-            {[{l:"Invoice #",v:inv.id},{l:"Customer",v:inv.custName},{l:"Date",v:inv.date},{l:"Status",v:inv.status},{l:"Total",v:fmt(inv.total)},{l:"Terms",v:inv.payTerms||"COD"},{l:"Age",v:(inv.status==="Paid"||inv.status==="VOIDED"||ageDaysOf(inv)==null)?"—":`${ageDaysOf(inv)} days`},{l:"Created By",v:(inv.createdBy||"").split("@")[0]}].map(r=>(
+            {[{l:"Invoice #",v:inv.id},{l:"Customer",v:inv.custName},{l:"Date",v:inv.date},{l:"Status",v:inv.status},{l:"Total",v:fmt(inv.total)},{l:"Still Due",v:fmt(inv.due)},{l:"Terms",v:inv.payTerms||"COD"},{l:"Age",v:(inv.status==="Paid"||inv.status==="VOIDED"||ageDaysOf(inv)==null)?"—":`${ageDaysOf(inv)} days`},{l:"Created By",v:(inv.createdBy||"").split("@")[0]}].map(r=>(
               <div key={r.l} style={{background:G.pale,borderRadius:7,padding:"8px 11px"}}>
                 <div style={{fontSize:8,fontWeight:700,color:G.muted,textTransform:"uppercase",marginBottom:2}}>{r.l}</div>
                 <div style={{fontSize:12,fontWeight:600,color:G.ink}}>{r.v}</div>
@@ -1523,7 +1533,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         {label:"Caution — 16–30 days", c:G.blue,  items:sorted.filter(i=>{const a=ageDaysOf(i)||0;return a>15&&a<=30;})},
         {label:"Current — 0–15 days",  c:G.light, items:sorted.filter(i=>(ageDaysOf(i)||0)<=15)},
       ];
-      const totalOpen=open.reduce((s,i)=>s+i.total,0);
+      const totalOpen=open.reduce((s,i)=>s+i.due,0);
       return(
         <Modal title="📊 AR Aging Report" onClose={closeModal} wide>
           <div style={{marginBottom:14}}>
@@ -1531,7 +1541,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               {ageBuckets.map(b=>(
                 <div key={b.label} style={{background:G.card,borderRadius:9,padding:"10px 14px",boxShadow:"0 1px 8px rgba(15,23,42,0.07)",borderLeft:`4px solid ${b.c}`}}>
                   <div style={{fontSize:9,color:G.muted,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>{b.label}</div>
-                  <div style={{fontSize:15,fontWeight:800,color:b.c}}>{fmt(b.items.reduce((s,i)=>s+i.total,0))}</div>
+                  <div style={{fontSize:15,fontWeight:800,color:b.c}}>{fmt(b.items.reduce((s,i)=>s+i.due,0))}</div>
                   <div style={{fontSize:9,color:G.muted,marginTop:2}}>{b.items.length} invoice{b.items.length!==1?"s":""}</div>
                 </div>
               ))}
@@ -1541,14 +1551,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <div key={b.label} style={{marginBottom:16}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
                   <div style={{fontSize:10,fontWeight:800,color:b.c,textTransform:"uppercase",letterSpacing:0.5}}>{b.label}</div>
-                  <div style={{fontSize:10,fontWeight:700,color:b.c}}>{fmt(b.items.reduce((s,i)=>s+i.total,0))}</div>
+                  <div style={{fontSize:10,fontWeight:700,color:b.c}}>{fmt(b.items.reduce((s,i)=>s+i.due,0))}</div>
                 </div>
-                <TblWrap compact heads={["Invoice","Customer","Date","Total","Status","Days"]}
+                <TblWrap compact heads={["Invoice","Customer","Date","Still Due","Status","Days"]}
                   rows={b.items.map(inv=>[
                     <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{inv.id}</span>,
                     <span style={{fontSize:11}}>{inv.custName}</span>,
                     <span style={{fontSize:10,color:G.muted}}>{inv.date}</span>,
-                    <span style={{fontWeight:700,fontSize:11}}>{fmt(inv.total)}</span>,
+                    <span style={{fontWeight:700,fontSize:11}}>{fmt(inv.due)}</span>,
                     <Badge text={inv.status}/>,
                     <span style={{fontSize:11,fontWeight:800,color:b.c}}>{ageDaysOf(inv)}d</span>,
                   ])}
@@ -1559,7 +1569,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           </div>
           <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
             <Btn v="secondary" onClick={closeModal}>Close</Btn>
-            <Btn v="secondary" onClick={()=>exportCsv("aging_report.csv",sorted.map(i=>({...i,ageDays:ageDaysOf(i)??''})),[["id","Invoice"],["date","Date"],["custName","Customer"],["total","Total"],["status","Status"],["ageDays","Age (days)"]])}>⬇ Export</Btn>
+            <Btn v="secondary" onClick={()=>exportCsv("aging_report.csv",sorted.map(i=>({...i,ageDays:ageDaysOf(i)??''})),[["id","Invoice"],["date","Date"],["custName","Customer"],["total","Total"],["paid","Paid"],["due","Due"],["status","Status"],["ageDays","Age (days)"]])}>⬇ Export</Btn>
           </div>
         </Modal>
       );
@@ -1569,7 +1579,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if(modal.t==="recordPayment"){
       const PayForm=stable("PayForm",()=>()=>{
         const init=modal.d||{};
-        const [f,setF]=useState({date:todayStr(),type:"Received",custId:init.custId||"",invId:init.invId||"",amount:"",method:"Cash",notes:""});
+        const [f,setF]=useState({date:todayStr(),type:"Received",custId:init.custId||"",invId:init.invId||"",amount:String(Math.round((init.invId?invoices.find(i=>i.id===init.invId)?.due:ar.find(r=>r.custId===init.custId)?.balance>0&&ar.find(r=>r.custId===init.custId).balance)||0)||""),method:"Cash",notes:""});
         const outstanding = ar.find(r=>r.custId===f.custId)?.balance || 0;
         const remaining   = Math.max(0, outstanding - parseFloat(f.amount||0));
         const overpaid    = parseFloat(f.amount||0) > outstanding && outstanding > 0;
@@ -1590,9 +1600,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 {f.amount&&outstanding>0&&<span style={{marginLeft:14,color:remaining>0?G.amber:G.mid,fontWeight:600}}> → After payment: {fmt(remaining)}</span>}
                 {overpaid&&<span style={{marginLeft:10,color:G.red,fontWeight:700}}>⚠ Overpayment of {fmt(parseFloat(f.amount||0)-outstanding)}</span>}
               </div>}
-              <Sel label="Against Invoice (optional)" value={f.invId} onChange={e=>setF(p=>({...p,invId:e.target.value}))}>
-                <option value="">— No specific invoice —</option>
-                {invoices.filter(i=>i.custId===f.custId&&i.status!=="Paid").map(i=><option key={i.id} value={i.id}>{i.id} — {fmt(i.total)} ({i.status})</option>)}
+              <Sel label="Against Invoice (optional)" value={f.invId} onChange={e=>{const due=invoices.find(i=>i.id===e.target.value)?.due;setF(p=>({...p,invId:e.target.value,amount:due>0?String(Math.round(due)):p.amount}));}}>
+                <option value="">Oldest first (opening balance, then invoices)</option>
+                {invoices.filter(i=>i.custId===f.custId&&(i.due>0||i.id===f.invId)).map(i=><option key={i.id} value={i.id}>{i.id} — {fmt(i.due)} due</option>)}
               </Sel>
               <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
@@ -1654,13 +1664,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     // ── Add Expense ───────────────────────────────────────────
     if(modal.t==="addExpense"){
       const ExpForm=stable("ExpForm",()=>()=>{
-        const [f,setF]=useState({date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
+        const old=modal.d;
+        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||""}:{date:todayStr(),category:(vertical.expenseCats||["Salaries"])[0],amount:"",notes:""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
               <Sel label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))}>
-                {(vertical.expenseCats||["Salaries","Utilities","Marketing","Misc"]).map(c=><option key={c}>{c}</option>)}
+                {[...new Set([...(vertical.expenseCats||["Salaries","Utilities","Marketing","Misc"]),f.category])].map(c=><option key={c}>{c}</option>)}
               </Sel>
             </div>
             <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
@@ -1672,7 +1683,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
           </div>
         );
       });
-      return <Modal title="💸 Add Expense" onClose={closeModal}><ExpForm/></Modal>;
+      return <Modal title={modal.d?"✏️ Edit Expense":"💸 Add Expense"} onClose={closeModal}><ExpForm/></Modal>;
     }
 
     // ── Adjust Stock (goods receipt / correction) ─────────────
@@ -1709,35 +1720,91 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     }
 
     // ── New Purchase ──────────────────────────────────────────
-    if(modal.t==="newPurchase"){
+    if(modal.t==="newPurchase"||modal.t==="editPurchase"){
+      const editing = modal.t==="editPurchase" ? modal.d : null;
       const PurForm=stable("PurForm",()=>()=>{
-        const [f,setF]=useState({vendorId:"",date:todayStr(),total:"",paid:"0",notes:""});
+        const blank={pid:"",pname:"",qty:1,rate:""};
+        const [f,setF]=useState({vendorId:editing?.vendorId||"",date:editing?.date||todayStr(),paid:"",notes:editing?.notes||"",received:editing?editing.status!=="Ordered":true,items:editing?[]:[blank]});
+        const [ready,setReady]=useState(!editing); const [old,setOld]=useState(false); const [busy,setBusy]=useState(false);
+        useEffect(()=>{
+          if(!editing) return;
+          let on=true;
+          sbPost("purchase_items",{purchase_id:editing.id}).then(d=>{
+            if(!on) return;
+            // A purchase from before stock was tracked: its goods are already in the stock count, so leave stock alone.
+            setOld(!editing.moves_stock&&editing.status!=="Ordered"&&d.some(i=>i.product_id));
+            setF(p=>({...p,items:d.length?d.map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:editing.total}]}));
+            setReady(true);
+          }).catch(e=>{ if(on) notify("❌ Could not load items: "+e.message,"err"); });
+          return ()=>{on=false;};
+        },[]);
+        const total=f.items.reduce((s,i)=>s+(+i.qty||0)*(+i.rate||0),0);
+        const setLine=(i,patch)=>setF(p=>({...p,items:p.items.map((x,j)=>j===i?{...x,...patch}:x)}));
+        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,pr?{pid:v,pname:pr.name,rate:pr.cost||""}:{pid:v,pname:"",rate:""});};
+        const save=async()=>{
+          if(!f.vendorId){notify("Select a vendor","err");return;}
+          if(!f.items.length||f.items.some(i=>!i.pid)){notify("Select a product on every line","err");return;}
+          if(f.items.some(i=>i.pid==="other"&&!i.pname.trim())){notify("Describe what you bought","err");return;}
+          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||!validNum(i.rate)||+i.rate<0)){notify("Enter a quantity and a cost on every line","err");return;}
+          if(total<=0){notify("Enter the cost","err");return;}
+          if(f.paid!==""&&(!validNum(f.paid)||+f.paid<0)){notify("Paid amount is invalid","err");return;}
+          if(+f.paid>total){notify("Paid cannot exceed total","err");return;}
+          setBusy(true);
+          await savePurchase({...f,id:editing?.id,total,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
+          setBusy(false);
+        };
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
-            <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,vendorId:e.target.value}))}>
-              <option value="">— Select Vendor —</option>
-              {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
-            </Sel>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,vendorId:e.target.value}))}>
+                <option value="">— Select Vendor —</option>
+                {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
+              </Sel>
               <Inp label="PO Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
-              <Inp label={`Total Amount (${CONFIG.currency})`} type="number" value={f.total} onChange={e=>setF(p=>({...p,total:e.target.value}))} placeholder="0"/>
-              <Inp label="Amount Paid" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>
+              {!editing&&showFin&&<Inp label="Amount Paid Now" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
               <Inp label="Notes / Vendor Invoice Ref" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Invoice #"/>
             </div>
+            <div style={{fontWeight:700,color:G.dark,fontSize:10,textTransform:"uppercase",letterSpacing:"0.07em"}}>What you bought (quantity, cost of one)</div>
+            {!ready&&<div style={{fontSize:11,color:G.muted}}>⏳ Loading…</div>}
+            {f.items.map((it,i)=>(
+              <div key={i} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 1fr 1fr auto",gap:8,alignItems:"flex-end"}}>
+                <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                  <Sel value={it.pid} onChange={e=>pick(i,e.target.value)}>
+                    <option value="">— Product —</option>
+                    {products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                    <option value="other">Something else (not kept in stock)</option>
+                    {it.pid&&it.pid!=="other"&&!prodMap[it.pid]&&<option value={it.pid}>{it.pname} (deleted)</option>}
+                  </Sel>
+                  {it.pid==="other"&&<Inp value={it.pname} onChange={e=>setLine(i,{pname:e.target.value})} placeholder="What was it?"/>}
+                </div>
+                <Inp type="number" value={it.qty} onChange={e=>setLine(i,{qty:e.target.value})} placeholder="Qty"/>
+                <Inp type="number" value={it.rate} onChange={e=>setLine(i,{rate:e.target.value})} placeholder="Cost each"/>
+                <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark}}>{fmt((+it.qty||0)*(+it.rate||0))}</div>
+                <button aria-label="Remove line" onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==i)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
+              </div>
+            ))}
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <Btn v="ghost" sm onClick={()=>setF(p=>({...p,items:[...p.items,blank]}))}>+ Line</Btn>
+              <span style={{fontWeight:800,fontSize:15,color:G.ink}}>Total: {fmt(total)}</span>
+            </div>
+            {old?<div style={{fontSize:11,color:G.muted}}>This purchase is from before stock was tracked, so changing it does not change stock.</div>
+              :<label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
+                <input type="checkbox" checked={f.received} onChange={e=>setF(p=>({...p,received:e.target.checked}))}/> Goods received (adds them to stock)
+              </label>}
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
-              <Btn onClick={()=>{if(!f.vendorId){notify("Select a vendor","err");return;}if(!validNum(f.total)||+f.total<=0){notify("Enter a valid total","err");return;}if(!validNum(f.paid)){notify("Paid amount is invalid","err");return;}if(+f.paid>+f.total){notify("Paid cannot exceed total","err");return;}savePurchase(f);}}>💾 Save Purchase</Btn>
+              <Btn onClick={save} disabled={!ready||busy}>💾 Save Purchase</Btn>
             </div>
           </div>
         );
       });
-      return <Modal title="🛒 New Purchase" onClose={closeModal}><PurForm/></Modal>;
+      return <Modal title={editing?`✏️ Edit Purchase — ${editing.id}`:"🛒 New Purchase"} onClose={closeModal} wide><PurForm/></Modal>;
     }
 
     // ── Add Customer ──────────────────────────────────────────
     if(modal.t==="addCustomer"){
       const CustForm=stable("CustForm",()=>()=>{
-        const [f,setF]=useState({name:"",city:vertical.defaultCity||"",area:"",contact:"",phone:"",notes:""});
+        const [f,setF]=useState({name:"",city:CONFIG.tenant?"":vertical.defaultCity||"",area:"",contact:"",phone:"",openBal:"0",notes:""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))} placeholder="Business name"/>
@@ -1746,6 +1813,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
               <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
@@ -1791,7 +1859,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if(modal.t==="editCustomer"){
       const c=modal.d;
       const EditCustForm=stable("EditCustForm",()=>()=>{
-        const [f,setF]=useState({name:c.name||"",city:c.city||"",area:c.area||"",contact:c.contact||"",phone:c.phone||"",notes:c.notes||""});
+        const [f,setF]=useState({name:c.name||"",city:c.city||"",area:c.area||"",contact:c.contact||"",phone:c.phone||"",openBal:String(c.openBal||0),notes:c.notes||""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))}/>
@@ -1800,9 +1868,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
               <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
+              <Btn v="danger" onClick={()=>deleteEntry("delete_customer",c.id,c.name,[...invoices.filter(i=>i.custId===c.id),...payments.filter(p=>p.partyId===c.id)])}>Delete</Btn>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
               <Btn onClick={()=>{if(!f.name){notify("Enter a name","err");return;}updateCustomer({...f,id:c.id});}}>💾 Update</Btn>
             </div>
@@ -1816,7 +1886,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
     if(modal.t==="editVendor"){
       const v=modal.d;
       const EditVenForm=stable("EditVenForm",()=>()=>{
-        const [f,setF]=useState({name:v.name||"",category:v.category||"",contact:v.contact||"",phone:v.phone||"",notes:v.notes||""});
+        const [f,setF]=useState({name:v.name||"",category:v.category||"",contact:v.contact||"",phone:v.mobile||v.phone||"",openBal:String(v.openBal||0),notes:v.notes||""});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label="Vendor Name" value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))}/>
@@ -1824,9 +1894,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
               <Inp label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))}/>
               <Inp label="Contact Person" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
               <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
+              <Btn v="danger" onClick={()=>deleteEntry("delete_vendor",v.id,v.name,[...purchases.filter(p=>p.vendorId===v.id),...payments.filter(p=>p.partyId===v.id)])}>Delete</Btn>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
               <Btn onClick={()=>{if(!f.name){notify("Enter vendor name","err");return;}updateVendor({...f,id:v.id});}}>💾 Update</Btn>
             </div>
@@ -2357,7 +2429,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
       setBusy(true);
       try {
         // Whitelist real product columns (the products table has no sale_price or unit column).
-        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
+        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),cost_price:Number(form.cost_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
         if(pModal==="add"){await sbPost("insert_product",{product:prod});notify("✅ Product added");}
         else{await sbPost("update_product",{id:form.id,...prod});notify("✅ Product updated");}
         setPModal(null); await loadSupabase(true);
@@ -2397,6 +2469,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                 <Inp label="Name *" value={form.name||""} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/>
                 <Inp label="Category" value={form.category||""} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/>
                 <Inp label="Trade Price" type="number" value={form.trade_price||0} onChange={e=>setForm(f=>({...f,trade_price:e.target.value}))}/>
+                <Inp label="Cost Price" type="number" value={form.cost_price||0} onChange={e=>setForm(f=>({...f,cost_price:e.target.value}))}/>
                 <Inp label="Current Stock" type="number" value={form.current_stock||0} onChange={e=>setForm(f=>({...f,current_stock:e.target.value}))}/>
                 <Inp label="Min Stock" type="number" value={form.min_stock||0} onChange={e=>setForm(f=>({...f,min_stock:e.target.value}))}/>
               </div>
@@ -3038,16 +3111,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
         notes:[c.payment_method,c.notes].filter(Boolean).join(" · ")||null,
         _sortKey:c.collected_at||"",
       }));
-      const allPays = [...payments.map(p=>({...p,_sortKey:p.date||"",_isRider:false})),...riderCols]
+      const allPays = [...payments.map(p=>({...p,partyName:custMap[p.partyId]?.name||vendMap[p.partyId]?.name||(p.partyId==="WALKIN"?"Walk-in Customer":p.partyId),_sortKey:p.date||"",_isRider:false})),...riderCols]
         .sort((a,b)=>b._sortKey.localeCompare(a._sortKey));
       return (
         <div>
           <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12,gap:8}}>
             <Btn sm onClick={()=>setModal({t:"recordPayment"})}>+ Record Payment</Btn>
-            <Btn sm v="secondary" onClick={()=>exportCsv("payments.csv",allPays,[["id","Pay ID"],["date","Date"],["type","Type"],["partyName","Party"],["refId","Invoice"],["amount","Amount"],["notes","Notes"]])}>⬇ Export</Btn>
+            <Btn sm v="secondary" onClick={()=>exportCsv("payments.csv",allPays,[["id","Pay ID"],["date","Date"],["type","Type"],["partyName","Party"],["refId","Invoice"],["amount","Amount"],["method","Method"],["notes","Notes"]])}>⬇ Export</Btn>
           </div>
           <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-            <TblWrap compact heads={["Pay ID","Date","Type","Party","Invoice","Amount","Notes"]}
+            <TblWrap compact heads={["Pay ID","Date","Type","Party","For","Amount","Method","Notes",""]}
               rows={allPays.map(p=>[
                 <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.id}</span>,
                 <span style={{fontSize:10,color:G.muted}}>{p.date}</span>,
@@ -3055,9 +3128,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
                   ? <span style={{background:"#E3F2FD",color:"#1565C0",borderRadius:6,padding:"2px 7px",fontSize:10,fontWeight:700}}>Rider Collection</span>
                   : <Badge text={p.type}/>,
                 <span style={{fontWeight:600,fontSize:11}}>{p.partyName||p.partyId}</span>,
-                <span style={{fontSize:10,color:G.muted}}>{p.refId||"—"}</span>,
+                <span style={{fontSize:10,color:G.muted}}>{p.refId||p.allocations?.map(a=>a.ref).join(", ")||"On account"}</span>,
                 <span style={{fontWeight:800,color:p._isRider?"#1565C0":p.type==="Received"?G.mid:G.red,fontSize:11}}>{fmt(p.amount)}</span>,
+                <span style={{fontSize:10,color:G.muted}}>{p.method||"—"}</span>,
                 <span style={{fontSize:10,color:G.muted}}>{p.notes||"—"}</span>,
+                p._isRider?null:<Btn sm v="ghost" onClick={()=>deleteEntry("delete_payment",p.id,`Payment of ${fmt(p.amount)}`)}>🗑️</Btn>,
               ])}
             />
           </div>

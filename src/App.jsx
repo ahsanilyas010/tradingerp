@@ -41,6 +41,14 @@ function PublicDemo({ vkey, screen, onExit }) {
   return <CrmApp key={vkey} user={DEMO_USER} vertical={vertical} base={`/demo/${vkey}`} screen={screen} onLogout={onExit} />;
 }
 
+// The sample edition's address and tax numbers must never appear on a real business's invoices, so they are left empty
+// until the business fills in its own (also in workspaces that saved the sample ones before this was fixed).
+function ownCompany(sample, saved, name) {
+  const own = { name: saved?.name || name };
+  for (const k of Object.keys(sample)) if (k !== "name") own[k] = saved?.[k] && saved[k] !== sample[k] ? saved[k] : "";
+  return own;
+}
+
 // A customer's own workspace: loads their saved data (or creates it on first visit), saves changes back.
 function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
   const [state, setState] = useState({ phase: "loading" });
@@ -60,7 +68,7 @@ function TenantApp({ backend, ws, screen, onProfileSaved, onSignOut }) {
         const base = buildBlank(profile, owner);
         const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
         const db = snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample();
-        const company = { ...profile.company, name: t.name, ...(snap?.company || {}) };
+        const company = ownCompany(profile.company, snap?.company, t.name);
         if (dead) return;
         loadDb(db, t.edition);
         setCompany(company);

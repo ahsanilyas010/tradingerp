@@ -225,7 +225,7 @@ export function buildSeed(profile) {
 
   // ── Vertical-specific tables ──
   db.shipments = []; db.lcs = []; db.fx_rates = []; db.branches = []; db.pos_sales = []; db.pos_sale_items = []; db.shifts = []; db.loyalty = [];
-  db.quotes = []; db.sales_orders = []; db.price_lists = []; db.projects = []; db.timesheets = []; db.retainers = []; db.boms = []; db.production_orders = []; db.work_centers = [];
+  db.quotes = []; db.sales_orders = []; db.price_lists = []; db.projects = []; db.timesheets = []; db.retainers = []; db.staff = []; db.boms = []; db.production_orders = []; db.work_centers = [];
 
   if (profile.key === "importer") {
     db.fx_rates = [{ code: "USD", name: "US Dollar", rate: 278.5, prev: 277.9 }, { code: "EUR", name: "Euro", rate: 302.1, prev: 303.4 }, { code: "AED", name: "UAE Dirham", rate: 75.8, prev: 75.7 }, { code: "CNY", name: "Chinese Yuan", rate: 38.4, prev: 38.2 }, { code: "GBP", name: "British Pound", rate: 352.6, prev: 350.9 }, { code: "SAR", name: "Saudi Riyal", rate: 74.2, prev: 74.1 }];
@@ -267,6 +267,7 @@ export function buildSeed(profile) {
 
   if (profile.key === "services") {
     const staff = ["Sara Khan", "Omer Siddiqui", "Hira Malik", "Zain Abbas", "Mahnoor Ali", "Daniyal Rauf"];
+    db.staff = staff.map((name, i) => ({ id: `STF-${pad(i + 1, 3)}`, name, role: ["Senior Developer", "Account Manager", "Designer", "Developer", "Bookkeeper", "Call Center Lead"][i], cost: [250000, 180000, 160000, 150000, 120000, 140000][i] }));
     for (let i = 0; i < 18; i++) { const c = customers[i % customers.length]; const budget = int(80, 900) * 1000; const age = int(5, 120); const pct = Math.min(100, Math.round(age * int(1, 3))); db.projects.push({ id: `PRJ-${pad(i + 1, 3)}`, name: pick(["Website Redesign", "Call Center Setup", "Brand Refresh", "Monthly Bookkeeping", "Lead Gen Campaign", "Mobile App MVP", "SEO Programme", "Payroll Outsourcing", "CRM Implementation"]) + ` — ${c.name.split(" ")[0]}`, cust_id: c.id, cust_name: c.name, manager: pick(staff), budget, billed: Math.round(budget * pct / 100 * 0.8), hours_est: int(40, 600), hours_logged: int(10, 500), start: ymd(daysAgo(age)), due: ymd(daysAgo(age - int(30, 120))), status: pct >= 100 ? "Completed" : age < 10 ? "Planning" : pick(["In Progress", "In Progress", "On Hold"]), progress: Math.min(100, pct) }); }
     for (let i = 0; i < 80; i++) { const p = pick(db.projects); db.timesheets.push({ id: `TS-${pad(i + 1, 3)}`, date: ymd(daysAgo(int(0, 30))), staff: pick(staff), project_id: p.id, project_name: p.name, hours: pick([2, 3, 4, 6, 8]), task: pick(["Development", "Design", "Client call", "QA", "Reporting", "Research", "Support tickets"]), billable: chance(0.8), rate: 3500 }); }
     db.retainers = customers.slice(0, 9).map((c, i) => ({ id: `RET-${pad(i + 1, 3)}`, cust_id: c.id, cust_name: c.name, service: pick(["SEO Retainer", "Bookkeeping", "Social Media Mgmt", "Call Center 3 Seats", "Paid Ads Mgmt"]), monthly_fee: int(35, 250) * 1000, start: ymd(daysAgo(int(60, 400))), next_invoice: ymd(daysAgo(-int(1, 28))), status: i === 7 ? "Paused" : "Active", hours_included: pick([20, 40, 60, 0]) }));
@@ -318,6 +319,7 @@ const KEEP_TABLES = new Set(["fx_rates", "fx_history", "app_settings"]);
 export function buildBlank(profile, owner) {
   const db = buildSeed(profile);
   for (const k of Object.keys(db)) if (Array.isArray(db[k]) && !KEEP_TABLES.has(k)) db[k] = [];
+  if (db.fx_history?.length) db.fx_history = [db.fx_history.reduce((a, b) => (a.date > b.date ? a : b))]; // a starting rate, without the made-up history
   const email = owner?.email || "";
   db.users = owner ? [{ id: "U-1", name: owner.name || email, email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }] : [];
   db.app_settings = db.app_settings.map(s => (s.key === "email_notification_recipients" ? { ...s, value: JSON.stringify(email ? [email] : []) } : s));
