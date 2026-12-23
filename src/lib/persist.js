@@ -86,14 +86,22 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       loadDb({ ...old, ...theirs.db }, old._profile);
       const edition = old._profile, c = theirs.config || {};
       putAll({ company: theirs.company || {}, currency: c.currency || CONFIG.currency, taxRate: c.taxRate ?? CONFIG.taxRate, settings: cleanSettings(c.settings, edition) });
-      // The books change currency only while nothing is recorded in them. If one person changed it while another recorded
-      // the first entry, that amount would silently count in the wrong currency, so the change or the entry is left out.
-      const lost = [], switched = log.filter(e => e.settings?.some(([path]) => path === "currency")).map(e => e.group);
-      if (switched.length && currencyUse(getDb()).locked) { log = log.filter(e => !switched.includes(e.group)); lost.push({ kind: "skipped", text: `A colleague recorded an entry in ${CONFIG.currency} at the same time, so the currency of your books was not changed. The other settings you saved with it were not kept either.` }); }
-      const clean = exportDb();
+      // The books change currency only while nothing is recorded in them. When two people do both at once, an amount
+      // could silently count in the wrong currency. So a change that cannot hold is left out with its whole click, and
+      // so is what was typed in a currency the books do not have in the end. Exchange rates belong to one currency too.
+      const ours = oldSettings.get("currency"), base = CONFIG.currency, lost = [], skip = text => lost.push({ kind: "skipped", text });
+      const change = e => e.settings?.find(([path]) => path === "currency"), switched = log.filter(change), moves = switched.length > 0 && ours !== base;
+      const taken = currencyUse(getDb()).locked, holds = moves && !taken && change(switched[0])[1] === base, groups = switched.map(e => e.group);
+      if (moves && !holds) { log = log.filter(e => !groups.includes(e.group)); skip(`${taken ? `A colleague recorded an entry in ${base}` : `A colleague changed the currency of your books to ${base}`} at the same time, so the currency of your books was not changed to ${ours}. The other settings you saved with it were not kept either.`); }
+      const clean = exportDb(), amounts = db => currencyUse(db).documents.reduce((n, x) => n + x.count, 0), isRate = e => ["fx_rates", "fx_history"].includes(e.params?.table);
       result = replay(log.filter(e => !e.settings));
-      if (CONFIG.currency !== oldSettings.get("currency") && !switched.length && currencyUse(getDb()).locked) {
-        loadDb(clean, edition); result = { entries: [], notes: [{ kind: "skipped", text: `A colleague changed the currency of your books from ${oldSettings.get("currency")} to ${CONFIG.currency} at the same time, so what you had just entered was not saved. Please enter it again in ${CONFIG.currency}.` }], names: new Map() };
+      if (ours !== base && !holds && (amounts(getDb()) > amounts(clean) || log.some(isRate))) {
+        loadDb(clean, edition); result = { entries: [], notes: [] };
+        skip(moves ? `What you had just entered in ${ours} was not saved, because your books are in ${base}. Please enter it again in ${base}.` : `A colleague changed the currency of your books from ${ours} to ${base} at the same time, so what you had just entered was not saved. Please enter it again in ${base}.`);
+      }
+      if (holds) {
+        const db = getDb(), old = (clean.fx_rates || []).filter(r => db.fx_rates?.some(x => json(x) === json(r))).map(r => r.code);
+        if (old.length) { db.fx_rates = db.fx_rates.filter(r => !old.includes(r.code)); db.fx_history = (db.fx_history || []).filter(r => !old.includes(r.code)); skip(`A colleague entered exchange rates in ${base} at the same time (${old.join(", ")}). They were removed, because your books are now in ${ours}. Please enter them again.`); }
       }
       notes = [...lost, ...result.notes];
       const now = settingsNow(), mine = log.filter(e => e.settings), put = [];
