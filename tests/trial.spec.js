@@ -12,7 +12,7 @@ test("given an ended trial, the client is locked out with their data kept, until
   await signIn(page, email);
   for (const address of ["/app/dashboard", "/app/expenses"]) {
     await page.goto(address);
-    await expect(page.getByRole("heading", { name: "Your 14-day free trial has ended." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your free trial has ended." })).toBeVisible();
   }
   expect((await client.api.from("tenant_data").select("*")).data, "the database refuses too, not only the screen").toEqual([]);
   expect((await client.api.rpc("save_snapshot", { p_tenant: id, p_snapshot: {}, p_expected: 1 })).error.code).toBe("42501");

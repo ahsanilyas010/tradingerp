@@ -24,6 +24,7 @@ import { applyTheme } from "./lib/theme.js";
 import { getBackend } from "./backend/index.js";
 import { useRoute, navigate } from "./lib/router.js";
 import { readPrefs } from "./lib/prefs.js";
+import { useSite, setSite } from "./lib/site.js";
 import MySettings from "./settings/MySettings.jsx";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -126,7 +127,7 @@ function VerifyReminder({ backend, email }) {
 export default function App() {
   const [backend, setBackend] = useState(null);
   const [ws, setWs] = useState(undefined);          // undefined = checking, null = signed out
-  const route = useRoute();
+  const route = useRoute(), site = useSite();
   const [recovery, setRecovery] = useState(false);
   const [bootErr, setBootErr] = useState("");
   const [loadErr, setLoadErr] = useState("");      // last workspace refresh failed (we keep what we have and retry)
@@ -149,6 +150,7 @@ export default function App() {
     getBackend().then(b => {
       if (dead) return;
       setBackend(b); refresh(b);
+      b.siteSettings().then(setSite).catch(() => {});      // the built-in values stay in use
       off = b.onChange(ev => { if (ev === "PASSWORD_RECOVERY") setRecovery(true); setTimeout(() => refresh(b), 0); });
     }).catch(e => { setBootErr(e.message); setWs(null); });
     return () => { dead = true; off(); };
@@ -184,12 +186,12 @@ export default function App() {
   }
 
   const t = ws.tenant;
-  if (route.page === "founder") return ws.isFounder ? <Founder backend={backend} ws={ws} onSignOut={signOut} onWorkspace={() => navigate("/app")} />
+  if (route.page === "founder") return ws.isFounder ? <Founder backend={backend} ws={ws} tab={route.screen} onTab={s => navigate(`/founder${s ? `/${s}` : ""}`)} onSignOut={signOut} onWorkspace={() => navigate("/app")} />
     : <Notice title="You cannot open this page" actions={<><NoticeBtn primary onClick={home}>Open my workspace</NoticeBtn><NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>It is only for the people who run TradeDesk. You are signed in as {ws.user.email}.</Notice>;
   if (!t) return <Notice title="No workspace on this account" actions={<NoticeBtn onClick={signOut}>Sign out</NoticeBtn>}>This login is not linked to a business. If you were removed from a team, ask the owner to invite you again, then open the new link.</Notice>;
   if (!t.open) {
-    const why = t.status === "trial" ? "Your 14-day free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
-    return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => navigate("/founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
+    const why = t.status === "trial" ? "Your free trial has ended." : t.status === "suspended" ? "Your workspace is suspended." : t.status === "cancelled" ? "This subscription was cancelled." : "Your workspace is not available.";
+    return <Notice title={why} actions={<>{ws.isFounder && <NoticeBtn primary onClick={() => navigate("/founder")}>Founder dashboard</NoticeBtn>}<NoticeBtn onClick={signOut}>Sign out</NoticeBtn></>}>Your data is safe and has not been deleted. Contact us on <a href={`https://wa.me/${site.whatsapp}?text=${encodeURIComponent(`Hi, I would like to choose a plan for ${t.name}.`)}`} target="_blank" rel="noreferrer" style={{ color: "#67E8F9" }}>WhatsApp</a> or at <a href={`mailto:${site.email}`} style={{ color: "#67E8F9" }}>{site.email}</a> to choose a plan{t.status === "trial" ? " and carry on where you left off" : ""}.</Notice>;
   }
   return <>{loadErr ? <div role="status" style={{ position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 3100, background: "#FFF4E5", border: "1.5px solid #E07B00", color: "#9A5200", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 800, boxShadow: "0 2px 10px rgba(15,23,42,0.15)" }}>Connection problem. Your work stays on screen and we are retrying…</div> : null}<TenantApp key={t.id} backend={backend} ws={ws} screen={route.screen} onProfileSaved={onProfileSaved} onSignOut={signOut} /></>;
 }
