@@ -4,6 +4,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import confetti from "canvas-confetti";
+import { linkTo } from "../lib/router.js";
 import { Search, Plus, Bell, ChevronDown, Command, X, Sparkles, FileText, CreditCard, Receipt, UserPlus, ShoppingCart } from "lucide-react";
 
 export const celebrate = () => {
@@ -37,7 +38,7 @@ export const PageTransition = ({ id, children }) => {
   return <motion.div key={id} initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>{children}</motion.div>;
 };
 
-export const NavGroup = ({ section, tab, G, NAV_ICONS, onPick }) => {
+export const NavGroup = ({ section, base, tab, G, NAV_ICONS, onPick }) => {
   const [open, setOpen] = useState(true);
   const hasActive = section.items.some(n => n.id === tab);
   useEffect(() => { if (hasActive) setOpen(true); }, [hasActive]);
@@ -49,11 +50,11 @@ export const NavGroup = ({ section, tab, G, NAV_ICONS, onPick }) => {
       </button>
       <AnimatePresence initial={false}>{open && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22 }} style={{ overflow: "hidden" }}>
         {section.items.map(n => { const active = tab === n.id; const ic = NAV_ICONS[n.id]; return (
-          <motion.button key={n.id} whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} onClick={() => onPick(n.id)} style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 9px", borderRadius: 8, border: "none", cursor: "pointer", background: active ? "rgba(255,255,255,0.14)" : "transparent", color: active ? "#fff" : "rgba(255,255,255,0.62)", fontWeight: active ? 700 : 500, fontSize: 12, width: "100%", textAlign: "left", transition: "background .15s" }}>
+          <motion.a key={n.id} {...linkTo(`${base}/${n.id}`, () => onPick(n.id))} aria-current={active ? "page" : undefined} whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} style={{ textDecoration: "none", position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 9px", borderRadius: 8, border: "none", cursor: "pointer", background: active ? "rgba(255,255,255,0.14)" : "transparent", color: active ? "#fff" : "rgba(255,255,255,0.62)", fontWeight: active ? 700 : 500, fontSize: 12, width: "100%", textAlign: "left", transition: "background .15s" }}>
             {active && <motion.span layoutId="td-nav-active" style={{ position: "absolute", left: 0, top: 6, bottom: 6, width: 3, borderRadius: 3, background: G.accent, boxShadow: `0 0 10px ${G.accent}` }} />}
             <span style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>{ic && <ic.Icon size={15} color={active ? G.accent : ic.color} style={{ flexShrink: 0 }} />}<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.label}</span></span>
-            {n.badge && <span style={{ background: typeof n.badge === "number" && n.badge > 10 ? G.blue : G.red, color: "#fff", borderRadius: 9, padding: "1px 6px", fontSize: 8, fontWeight: 800, flexShrink: 0 }}>{n.badge}</span>}
-          </motion.button>); })}
+            {n.badge ? <span style={{ background: typeof n.badge === "number" && n.badge > 10 ? G.blue : G.red, color: "#fff", borderRadius: 9, padding: "1px 6px", fontSize: 8, fontWeight: 800, flexShrink: 0 }}>{n.badge}</span> : null}
+          </motion.a>); })}
       </motion.div>}</AnimatePresence>
     </div>
   );

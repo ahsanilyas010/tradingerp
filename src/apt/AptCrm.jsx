@@ -17,6 +17,8 @@ import { sbPost, initDb } from "../data/mockApi.js";
 import { invoicePost } from "../lib/invoiceDoc.js";
 import { CONFIG, fmt } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
+import { navigate } from "../lib/router.js";
+import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
 
@@ -36,6 +38,7 @@ export const G = {
 // Colorful icon + accent per nav item (keyed by tab id).
 export const NAV_ICONS = {
   settings:      { Icon: Settings,        color: "#607D8B" },
+  "my-settings": { Icon: Sliders,         color: "#0EA5E9" },
   users:         { Icon: ShieldCheck,     color: "#1565C0" },
   audit:         { Icon: History,         color: "#6A1B9A" },
   alerts:        { Icon: Bell,            color: "#E07B00" },
@@ -306,10 +309,15 @@ export const LoadingScreen = ({msg}) => (
 // ═══════════════════════════════════════════════════════════════
 //  MAIN CRM
 // ═══════════════════════════════════════════════════════════════
-function CrmApp({ user, onLogout, vertical }) {
+const PageTitle = ({ children }) => { useEffect(() => { document.title = `${children} · TradeDesk ERP`; }, [children]); return null; };
+
+function CrmApp({ user, onLogout, vertical, base, screen, prefs }) {
   const CW = vertical.customerWord || "Customer";
   const CWP = vertical.customerWordPlural || "Customers";
-  const [tab, setTab]         = useState("dashboard");
+  // The address says which screen is open, so refresh, Back, bookmarks and shared links all work.
+  const tab = screen || "dashboard";
+  const setTab = useCallback(id => navigate(`${base}/${id}`), [base]);
+  const mainRef = useRef(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showWelcome, setShowWelcome] = useState(!CONFIG.tenant);
@@ -361,6 +369,7 @@ function CrmApp({ user, onLogout, vertical }) {
   const pushUndo = useCallback((label, run, ttl=8000) => { undoRef.current?.push(label, run, ttl); }, []);
 
   const closeModal = () => setModal(null);
+  useEffect(() => { setModal(null); mainRef.current?.scrollTo(0, 0); }, [tab]);   // a form never stays open over another screen
   // Modal forms are defined inline inside renderModal(), so they get a new component identity
   // on every shell render (which remounts them and wipes typed input). Cache each form
   // component for the lifetime of the open modal object instead.
@@ -746,11 +755,15 @@ function CrmApp({ user, onLogout, vertical }) {
       {id:"users",     label:"Users & Roles"},
       ...(CONFIG.tenant?[{id:"team",label:"Team"}]:[]),
       {id:"audit",     label:"Audit Log"},
-      {id:"settings",  label:"Settings"},
+      {id:"settings",  label:CONFIG.tenant?"Company Settings":"Settings"},
+      ...(CONFIG.tenant?[{id:"my-settings",label:"My Settings"}]:[]),
     ]},
   ];
   // Only the screens this role may open (see lib/access.js).
-  const NAV_GROUPS = NAV_ALL.map(g => ({ ...g, items: g.items.filter(n => canOpen(role, n.id)) })).filter(g => g.items.length);
+  const NAV_OPEN = NAV_ALL.map(g => ({ ...g, items: g.items.filter(n => canOpen(role, n.id)) })).filter(g => g.items.length);
+  // Minus the ones this person took off their own menu (My Settings). Those stay reachable by search and by address.
+  const NAV_GROUPS = NAV_OPEN.map(g => ({ ...g, items: g.items.filter(n => !canHide(n.id) || !prefs?.hidden.includes(n.id)) })).filter(g => g.items.length);
+  const here = NAV_ALL.flatMap(g => g.items).find(n => n.id === tab);      // undefined: this edition has no such screen
   const QUICK_ACTIONS = [
     { cat: "sales", label: "New invoice", icon: QUICK_ICONS.invoice, color: G.dark, run: () => setModal({ t: "newInvoice" }) },
     { cat: "sales", label: "Collect payment", icon: QUICK_ICONS.payment, color: G.mid, run: () => setModal({ t: "recordPayment" }) },
@@ -758,7 +771,7 @@ function CrmApp({ user, onLogout, vertical }) {
     { cat: "sales", label: `Add ${CW.toLowerCase()}`, icon: QUICK_ICONS.customer, color: G.blue, run: () => setModal({ t: "addCustomer" }) },
     { cat: "purchasing", label: "New purchase", icon: QUICK_ICONS.purchase, color: G.purple, run: () => setModal({ t: "newPurchase" }) },
   ].filter(a => canDo(role, a.cat));
-  const NAV_FLAT = NAV_GROUPS.flatMap(g => g.items.map(n => ({ ...n, group: g.group })));
+  const NAV_FLAT = NAV_OPEN.flatMap(g => g.items.map(n => ({ ...n, group: g.group })));
   const alertCount = (canDo(role, "stock") ? lowStock.length : 0) + (showSales ? unpaidInv.filter(i => (ageDaysOf(i) || 0) > 30).length : 0);
   const trendMonths = (() => { const o = []; const d = new Date(); for (let i = 5; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); o.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); } return o; })();
   const trendSeries = [
@@ -767,7 +780,7 @@ function CrmApp({ user, onLogout, vertical }) {
     { label: "Expenses", color: G.amber, values: trendMonths.map(k => expenses.filter(e => String(e.date).slice(0, 7) === k).reduce((s, e) => s + Number(e.amount || 0), 0)) },
   ];
   // Shared context handed to TradeDesk extension pages
-  const ctx = { company: CONFIG.company, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
+  const ctx = { company: CONFIG.company, allScreens: NAV_FLAT, vertical, user, customers, vendors, products, invoices, purchases, payments, expenses, inventory, sbData, ar, ap, custMap, vendMap, prodMap,
     totalRevenue, totalReceived, totalPurchases, totalExpenses, netProfit, totalAR, grossProfit, unpaidInv, lowStock,
     notify, setTab, setModal, closeModal, exportCsv, loadData, loadSupabase, pushUndo, dataVersion, bump:()=>setDataVersion(v=>v+1), resetDemo, isMobile, search, setSearch, markPaid, savePayment, saveExpense, savePurchase, addCustomer, pdfCache, cachePdf };
 
@@ -3059,13 +3072,14 @@ function CrmApp({ user, onLogout, vertical }) {
     ...Object.fromEntries(Object.entries(vertical.pages||{}).map(([id,Comp])=>[id,<Comp key={id} ctx={ctx}/>])),
   };
 
+  const zoom = prefs?.zoom || 1, fullHeight = `calc(100vh / ${zoom})`;     // the person's text size
   return (
-    <div className="crm-root" style={{display:"flex",height:"100vh",overflow:"hidden",fontFamily:"'DM Sans',system-ui,sans-serif",background:G.bg}}>
+    <div className="crm-root" style={{display:"flex",zoom,height:fullHeight,overflow:"hidden",fontFamily:"'DM Sans',system-ui,sans-serif",background:G.bg}}>
       {/* MOBILE BACKDROP */}
       {isMobile&&sidebarOpen&&<div onClick={()=>setSidebarOpen(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:1090}}/>}
       {/* SIDEBAR */}
       <div style={isMobile
-        ? {width:240,background:`linear-gradient(180deg,${G.sidebar} 0%,${G.sidebar2||G.sidebar} 100%)`,display:"flex",flexDirection:"column",position:"fixed",top:0,left:0,height:"100vh",zIndex:1100,transform:sidebarOpen?"translateX(0)":"translateX(-100%)",transition:"transform .25s ease",boxShadow:sidebarOpen?"0 0 40px rgba(0,0,0,0.5)":"none"}
+        ? {width:240,background:`linear-gradient(180deg,${G.sidebar} 0%,${G.sidebar2||G.sidebar} 100%)`,display:"flex",flexDirection:"column",position:"fixed",top:0,left:0,height:fullHeight,zIndex:1100,transform:sidebarOpen?"translateX(0)":"translateX(-100%)",transition:"transform .25s ease",boxShadow:sidebarOpen?"0 0 40px rgba(0,0,0,0.5)":"none"}
         : {width:210,background:`linear-gradient(180deg,${G.sidebar} 0%,${G.sidebar2||G.sidebar} 100%)`,display:"flex",flexDirection:"column",flexShrink:0,overflow:"hidden"}}>
         <div style={{padding:"16px 14px 12px",borderBottom:"1px solid rgba(255,255,255,0.07)"}}>
           <div style={{display:"flex",alignItems:"center",gap:9}}>
@@ -3080,10 +3094,10 @@ function CrmApp({ user, onLogout, vertical }) {
           </div>
         </div>
         <nav style={{flex:1,padding:"8px 6px",overflowY:"auto",display:"flex",flexDirection:"column",gap:0}}>
-          {NAV_GROUPS.map(section=><NavGroup key={section.group} section={section} tab={tab} G={G} NAV_ICONS={NAV_ICONS} onPick={id=>{setTab(id);setSearch("");if(isMobile)setSidebarOpen(false);}}/>)}
+          {NAV_GROUPS.map(section=><NavGroup key={section.group} section={section} base={base} tab={tab} G={G} NAV_ICONS={NAV_ICONS} onPick={id=>{setTab(id);setSearch("");if(isMobile)setSidebarOpen(false);}}/>)}
         </nav>
         <div style={{padding:"10px 12px",borderTop:"1px solid rgba(255,255,255,0.07)"}}>
-          <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:7}}>
+          <div {...(CONFIG.tenant?{role:"button",tabIndex:0,title:"My settings",onClick:()=>{setTab("my-settings");setSidebarOpen(false);},onKeyDown:e=>e.key==="Enter"&&setTab("my-settings")}:{})} style={{display:"flex",alignItems:"center",gap:7,marginBottom:7,cursor:CONFIG.tenant?"pointer":"default"}}>
             <div style={{width:26,height:26,borderRadius:"50%",background:G.mid,display:"flex",alignItems:"center",justifyContent:"center",color:G.white,fontWeight:800,fontSize:10,flexShrink:0}}>{(user.displayName||"A").charAt(0)}</div>
             <div style={{flex:1,overflow:"hidden"}}>
               <div style={{fontSize:10,color:"rgba(255,255,255,0.65)",fontWeight:700}}>{user.displayName?.split(" ")[0]||"User"}</div>
@@ -3100,7 +3114,7 @@ function CrmApp({ user, onLogout, vertical }) {
         <div style={{background:G.white,borderBottom:`1px solid ${G.border}`,borderTop:`3px solid ${G.dark}`,padding:isMobile?"0 14px":"0 22px",height:56,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0,boxShadow:"0 1px 4px rgba(15,23,42,0.06)"}}>
           <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
             {isMobile&&<button onClick={()=>setSidebarOpen(true)} aria-label="Open menu" style={{display:"flex",alignItems:"center",justifyContent:"center",background:G.pale,border:`1px solid ${G.border}`,borderRadius:8,width:34,height:34,cursor:"pointer",color:G.dark,flexShrink:0}}><Menu size={18}/></button>}
-            <h1 style={{margin:0,fontSize:isMobile?15:17,fontWeight:800,color:G.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{NAV_GROUPS.flatMap(g=>g.items).find(n=>n.id===tab)?.label}</h1>
+            <h1 style={{margin:0,fontSize:isMobile?15:17,fontWeight:800,color:G.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{here?.label||"Page not found"}</h1><PageTitle>{here?.label||"Page not found"}</PageTitle>
           </div>
           <div style={{display:"flex",gap:8,alignItems:"center",flexShrink:0}}>
             {vertical.TopBarExtra&&<vertical.TopBarExtra ctx={ctx}/>}
@@ -3118,7 +3132,7 @@ function CrmApp({ user, onLogout, vertical }) {
         <UndoHost ref={undoRef} notify={notify}/>
 
 
-        <div style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{canOpen(role,tab)?PAGES[tab]:<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>Your role cannot open this screen</div><div style={{fontSize:12}}>You are signed in as <b>{roleInfo(role)?.label||role}</b>. Ask the owner or an admin if you need access.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>}</PageTransition></div>
+        <div ref={mainRef} style={{flex:1,overflow:"auto",padding:isMobile?12:18}}><PageTransition id={tab}>{!here?<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>We could not find this page</div><div style={{fontSize:12}}>The address may be mistyped, or this page belongs to another business type.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>:canOpen(role,tab)?PAGES[tab]:<div style={{padding:40,textAlign:"center",color:G.muted}}><div style={{fontSize:16,fontWeight:800,color:G.ink,marginBottom:6}}>Your role cannot open this screen</div><div style={{fontSize:12}}>You are signed in as <b>{roleInfo(role)?.label||role}</b>. Ask the owner or an admin if you need access.</div><div style={{marginTop:14}}><Btn onClick={()=>setTab("dashboard")}>Go to Dashboard</Btn></div></div>}</PageTransition></div>
         <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={showSales?customers:[]} invoices={showSales?invoices:[]} products={showSales||canDo(role,"stock")?products:[]} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
       </div>
 

@@ -1,0 +1,59 @@
+// My settings: personal, saved to the person's login, and never able to change more than their own preferences.
+import { test, expect, newEmail, signIn, signOut, createAccount, apiAs, sql, PASSWORD } from "./helpers.js";
+
+const link = (page, name) => page.getByRole("link", { name, exact: true });
+
+test("given a client's own choices, they are kept after signing in again and a colleague does not get them", async ({ page, otherPage }) => {
+  const email = newEmail("prefs"), mate = newEmail("mate");
+  const { tenant } = await createAccount({ email, company: "Prefs Co" }); const other = await createAccount({ email: mate, company: "Temp Co" });
+  sql(`update public.tenant_members set tenant_id = '${tenant.id}', role = 'member' where user_id = '${other.userId}'`);
+  await signIn(page, email);
+  await page.getByTitle("My settings").click();
+  await expect(page).toHaveURL("/app/my-settings");
+  await page.getByLabel("Your name").fill("Renamed Owner");
+  await page.getByRole("radio", { name: /Exporter/ }).click();
+  await page.getByLabel("Text size").selectOption("large");
+  await page.getByLabel("Page to open when you sign in").selectOption({ label: "Expenses" });
+  await page.getByRole("checkbox", { name: "Audit Log" }).uncheck();
+  await page.getByRole("button", { name: "Save my settings" }).click();
+  await expect(page.getByText("Your settings are saved")).toBeVisible();
+  await expect(link(page, "Audit Log")).toHaveCount(0);
+
+  await signOut(page); await signIn(page, email);
+  await expect(page).toHaveURL("/app/expenses");
+  await expect(link(page, "Expenses")).toBeVisible();
+  await expect(link(page, "Audit Log")).toHaveCount(0);
+  expect(await page.locator(".crm-root").evaluate(e => getComputedStyle(e).zoom)).toBe("1.12");
+  await page.goto("/app/audit");                                        // hidden from the menu, not taken away
+  await expect(page.getByRole("heading", { level: 1, name: "Audit Log" })).toBeVisible();
+  await page.goto("/app/my-settings");
+  await expect(page.getByLabel("Your name")).toHaveValue("Renamed Owner");
+
+  await signIn(otherPage, mate);
+  await expect(otherPage).toHaveURL("/app/dashboard");
+  await expect(link(otherPage, "My Settings")).toBeVisible();
+  expect(await otherPage.locator(".crm-root").evaluate(e => getComputedStyle(e).zoom)).toBe("1");
+});
+
+test("given the right current password, a client can change it, and the old one stops working", async ({ page }) => {
+  const email = newEmail("pw"); await createAccount({ email, company: "Password Co" }); await signIn(page, email);
+  await page.goto("/app/my-settings");
+  const change = async (now, next) => { await page.getByLabel("Current password").fill(now); await page.getByLabel("New password").fill(next); await page.getByRole("button", { name: "Change password" }).click(); };
+  await change("not-my-password", "second-password-2");
+  await expect(page.getByText("Your current password is not correct.")).toBeVisible();
+  await change(PASSWORD, "second-password-2");
+  await expect(page.getByText("Your password is changed")).toBeVisible();
+  await expect(apiAs(email, PASSWORD)).rejects.toThrow();
+  await apiAs(email, "second-password-2");
+});
+
+test("given a direct call, saving settings cannot change a role, another person or store junk", async () => {
+  const a = await createAccount({ email: newEmail("a"), company: "A Co" }), b = await createAccount({ email: newEmail("b"), company: "B Co" });
+  expect((await a.api.rpc("save_my_profile", { p_name: "Someone", p_settings: { role: "founder" } })).error).toBeNull();
+  const row = id => JSON.parse(sql(`select row_to_json(m) from public.tenant_members m where user_id = '${id}'`));
+  expect(row(a.userId)).toMatchObject({ full_name: "Someone", role: "owner", tenant_id: a.tenant.id });
+  expect(row(b.userId)).toMatchObject({ full_name: "Test Owner", settings: {} });
+  for (const args of [{ p_name: "x", p_settings: {} }, { p_name: "Someone", p_settings: [] }, { p_name: "Someone", p_settings: { junk: "x".repeat(9000) } }]) expect((await a.api.rpc("save_my_profile", args)).error.code).toBe("P0001");
+  await a.api.from("tenant_members").update({ role: "viewer" }).eq("user_id", b.userId);
+  expect(row(b.userId).role).toBe("owner");
+});

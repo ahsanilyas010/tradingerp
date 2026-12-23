@@ -1,4 +1,4 @@
-// Terms of service (#terms) and privacy policy (#privacy). Plain statements of how the service works today: when the
+// Terms of service (/terms) and privacy policy (/privacy). Plain statements of how the service works today: when the
 // service changes (hosting, email provider, trial length, what the founder can see), change these too.
 import { ArrowLeft } from "lucide-react";
 import { CONTACT } from "../Landing.jsx";

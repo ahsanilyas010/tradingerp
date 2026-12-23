@@ -13,7 +13,7 @@ const bomCost = (b, prodMap) => { const mat = b.components.reduce((s, c) => s + 
 const BomsPage = ({ ctx }) => {
   const [rows, reload] = useTable("boms", [ctx.dataVersion]); const [view, setView] = useState(null); const [add, setAdd] = useState(false);
   const raw = ctx.products.filter(p => ctx.prodMap[p.id] && (p.category === "Raw Material")); const fin = ctx.products.filter(p => p.category !== "Raw Material");
-  const [f, setF] = useState({ product_id: "", labour_cost: 800, overhead_cost: 500, scrap_pct: 2 }); const [comps, setComps] = useState([{ product_id: "", qty: 1 }]);
+  const [f, setF] = useState({ product_id: "", labour_cost: 0, overhead_cost: 0, scrap_pct: 0 }); const [comps, setComps] = useState([{ product_id: "", qty: 1 }]);
   const save = async () => { if (!f.product_id || comps.some(c => !c.product_id)) return ctx.notify("Select product and components", "err"); await sbPost("upsert", { table: "boms", prefix: "BOM", label: "BOM", row: { ...f, product_name: ctx.prodMap[f.product_id]?.name, output_qty: 1, labour_cost: +f.labour_cost, overhead_cost: +f.overhead_cost, scrap_pct: +f.scrap_pct, components: comps.map(c => ({ product_id: c.product_id, product_name: ctx.prodMap[c.product_id]?.name, qty: +c.qty })) } }); ctx.notify("✅ BOM saved"); setAdd(false); reload(); };
   return (
     <div>
@@ -70,9 +70,21 @@ const RawMaterialsPage = ({ ctx }) => {
 const WorkCentersPage = ({ ctx }) => {
   const [wcs, reload] = useTable("work_centers", [ctx.dataVersion]); const [mos] = useTable("production_orders", [ctx.dataVersion]);
   const toggle = async w => { await sbPost("upsert", { table: "work_centers", label: "Work centre", row: { ...w, status: w.status === "Running" ? "Maintenance" : "Running" } }); reload(); };
+  const [f, setF] = useState(null);
+  const save = async () => {
+    const name = f.name.trim();
+    if (!name) return ctx.notify("Enter the work centre name", "err"); if (wcs.some(w => w.name.toLowerCase() === name.toLowerCase())) return ctx.notify(`${name} already exists`, "err");
+    if (!validNum(f.capacity_hrs) || +f.capacity_hrs <= 0 || +f.capacity_hrs > 24) return ctx.notify("Hours per day must be between 1 and 24", "err");
+    await sbPost("upsert", { table: "work_centers", prefix: "WC", label: "Work centre", row: { name, capacity_hrs: +f.capacity_hrs, status: "Running" } }); ctx.notify("✅ Work centre added"); setF(null); reload();
+  };
   return (
+    <div>
+    <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setF({ name: "", capacity_hrs: 8 })}>+ Add Work Centre</Btn></Toolbar>
+    {!wcs.length && <Card><div style={{ padding: 28, textAlign: "center", fontSize: 12, color: G.muted }}>No work centres yet. Add each machine or line that production orders run on.</div></Card>}
+    {f && <Modal title="Add Work Centre" onClose={() => setF(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}><Inp label="Name" value={f.name} onChange={e => setF(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Injection Moulding 1" /><Inp label="Working hours per day" type="number" value={f.capacity_hrs} onChange={e => setF(p => ({ ...p, capacity_hrs: e.target.value }))} /><div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setF(null)}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 12 }}>
       {wcs.map(w => { const load = mos.filter(m => m.work_center === w.name && m.status !== "Completed"); const hrs = load.reduce((s, m) => s + m.qty * 0.05, 0); return <div key={w.id} style={{ background: G.card, borderRadius: 12, padding: 16, boxShadow: "0 2px 10px rgba(15,59,76,0.07)", borderTop: `4px solid ${w.status === "Running" ? G.mid : G.amber}` }}><div style={{ display: "flex", justifyContent: "space-between" }}><div style={{ fontWeight: 800, fontSize: 14 }}>{w.name}</div><SPill s={w.status} /></div><div style={{ fontSize: 10, color: G.muted, margin: "2px 0 10px" }}>{w.capacity_hrs}h/day capacity</div><div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: G.muted }}><span>Load (open MOs)</span><b>{hrs.toFixed(0)}h ≈ {(hrs / w.capacity_hrs).toFixed(1)} days</b></div><div style={{ height: 8, background: G.pale, borderRadius: 4, margin: "4px 0 10px" }}><div style={{ height: "100%", width: `${Math.min(100, hrs / (w.capacity_hrs * 5) * 100)}%`, background: hrs / (w.capacity_hrs * 5) > 0.9 ? G.red : G.mid, borderRadius: 4 }} /></div><div style={{ fontSize: 11, color: G.ink }}>{load.length} open order(s): {load.map(m => m.id).join(", ") || "—"}</div><div style={{ marginTop: 10 }}><Btn sm v={w.status === "Running" ? "amber" : "success"} onClick={() => toggle(w)}>{w.status === "Running" ? "🔧 Schedule maintenance" : "▶ Back to running"}</Btn></div></div>; })}
+    </div>
     </div>
   );
 };

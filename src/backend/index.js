@@ -8,10 +8,11 @@
 //
 // Every backend exposes the same interface:
 //   mode                          "supabase" | "local" | "unconfigured"
-//   getWorkspace()                -> { user, tenant, role, isFounder, emailVerified } | null when signed out
+//   getWorkspace()                -> { user, tenant, role, isFounder, emailVerified, settings } | null when signed out
 //   signUp({email,password,fullName,company,edition,phone,country,seedMode,inviteToken}) -> { needsConfirm }
 //   signIn(email,password) · signOut() · resetPassword(email) · openResetLink(token) · updatePassword(pw)
 //   sendVerifyEmail() · confirmEmail(token) -> true when the address is now confirmed
+//   saveProfile(name, settings) · changePassword(email, current, next)   the signed-in person's own (My settings)
 //   onChange(cb(event))           -> unsubscribe
 //   loadSnapshot(tenantId) -> { snapshot, version } | null · saveSnapshot(tenantId, snapshot, expectedVersion) -> version
 //   snapshotVersion(tenantId) · touch()

@@ -191,7 +191,7 @@ export default function Landing({ onPick, onSignIn, onRegister }) {
             <motion.a whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.97 }} href={waLink("Hi, I would like a TradeDesk ERP walkthrough.")} target="_blank" rel="noreferrer" style={{ background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.4)", color: "#fff", fontWeight: 800, fontSize: 15, padding: "14px 22px", borderRadius: 12, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} /> WhatsApp us</motion.a>
           </div>
         </div></Reveal>
-        <div style={{ textAlign: "center", fontSize: 11, opacity: 0.5, marginTop: 28, lineHeight: 1.7 }}>TradeDesk ERP · {CONTACT.email} · All demo data is fictional and resets when you reload the page.<br /><a href="#terms" style={{ color: "inherit" }}>Terms of service</a> · <a href="#privacy" style={{ color: "inherit" }}>Privacy policy</a></div>
+        <div style={{ textAlign: "center", fontSize: 11, opacity: 0.5, marginTop: 28, lineHeight: 1.7 }}>TradeDesk ERP · {CONTACT.email} · All demo data is fictional and resets when you reload the page.<br /><a href="/terms" style={{ color: "inherit" }}>Terms of service</a> · <a href="/privacy" style={{ color: "inherit" }}>Privacy policy</a></div>
       </Section>
     </div>
   );

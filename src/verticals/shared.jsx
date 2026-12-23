@@ -66,6 +66,12 @@ export const BankPage = ({ ctx }) => {
   const [txs, reloadT] = useTable("bank_transactions", [ctx.dataVersion]);
   const [modal, setModal] = useState(null);
   const [f, setF] = useState({ account_id: "", date: todayStr(), type: "Deposit", amount: "", ref: "", notes: "" });
+  const [af, setAf] = useState({ name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" });
+  const saveAccount = async () => {
+    if (!af.name.trim()) return ctx.notify("Enter the account name", "err"); if (af.opening_balance !== "" && !validNum(af.opening_balance)) return ctx.notify("Enter a valid opening balance", "err");
+    await sbPost("upsert", { table: "bank_accounts", prefix: "BA", label: "Bank account", row: { ...af, name: af.name.trim(), bank: af.bank || "—", account_no: af.account_no || "—", opening_balance: +af.opening_balance || 0, currency: CONFIG.currency } });
+    ctx.notify("✅ Account added"); setModal(null); setAf({ name: "", type: "Bank", bank: "", account_no: "", opening_balance: "" }); reloadA();
+  };
   const [tf, setTf] = useState({ from: "", to: "", amount: "", date: todayStr(), notes: "" });
   const balance = a => a.opening_balance + txs.filter(t => t.account_id === a.id).reduce((s, t) => s + (t.type === "Deposit" ? t.amount : -t.amount), 0);
   const total = accounts.filter(a => a.currency === CONFIG.currency).reduce((s, a) => s + balance(a), 0);
@@ -81,7 +87,7 @@ export const BankPage = ({ ctx }) => {
   };
   return (
     <div>
-      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", txs, [["id", "ID"], ["date", "Date"], ["account_id", "Account"], ["type", "Type"], ["amount", "Amount"], ["ref", "Reference"]])}>⬇ Export</Btn></Toolbar>
+      <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setModal("tx")}>+ Deposit / Withdrawal</Btn><Btn sm v="secondary" onClick={() => setModal("transfer")}>⇄ Transfer</Btn><Btn sm v="secondary" onClick={() => setModal("account")}>+ Add Account</Btn><Btn sm v="secondary" onClick={() => ctx.exportCsv("bank_transactions.csv", txs, [["id", "ID"], ["date", "Date"], ["account_id", "Account"], ["type", "Type"], ["amount", "Amount"], ["ref", "Reference"]])}>⬇ Export</Btn></Toolbar>
       <Grid cols={4}><Stat l="Total Cash & Bank" v={fmt(total)} c={G.mid} /><Stat l="Accounts" v={accounts.length} /><Stat l="Deposits (all)" v={fmt(txs.filter(t => t.type === "Deposit").reduce((s, t) => s + t.amount, 0))} c={G.light} /><Stat l="Withdrawals (all)" v={fmt(txs.filter(t => t.type !== "Deposit").reduce((s, t) => s + t.amount, 0))} c={G.red} /></Grid>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 12, marginBottom: 14 }}>
         {accounts.map(a => <div key={a.id} style={{ background: G.card, borderRadius: 11, padding: 14, boxShadow: "0 2px 10px rgba(15,59,76,0.07)", borderTop: `3px solid ${a.type === "Cash" ? G.amber : a.type === "Wallet" ? G.purple : G.mid}` }}>
@@ -93,6 +99,14 @@ export const BankPage = ({ ctx }) => {
       <Card title="Recent Transactions">
         <TblWrap compact heads={["ID", "Date", "Account", "Type", "Amount", "Reference"]} rows={txs.slice(0, 60).map(t => [<b style={{ fontSize: 11, color: G.dark }}>{t.id}</b>, <span style={{ fontSize: 10, color: G.muted }}>{t.date}</span>, <span style={{ fontSize: 11 }}>{accounts.find(a => a.id === t.account_id)?.name || t.account_id}</span>, <Pill text={t.type} color={t.type === "Deposit" ? G.mid : G.red} bg={t.type === "Deposit" ? G.pale : G.pink} />, <b style={{ fontSize: 11, color: t.type === "Deposit" ? G.mid : G.red }}>{fmt(t.amount)}</b>, <span style={{ fontSize: 10, color: G.muted }}>{t.ref}</span>])} />
       </Card>
+      {modal === "account" && <Modal title="🏦 Add Bank or Cash Account" onClose={() => setModal(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <Inp label="Account Name" value={af.name} onChange={e => setAf(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Main Current Account" />
+          <Sel label="Type" value={af.type} onChange={e => setAf(p => ({ ...p, type: e.target.value }))}><option>Bank</option><option>Cash</option><option>Wallet</option></Sel>
+          <Inp label="Bank" value={af.bank} onChange={e => setAf(p => ({ ...p, bank: e.target.value }))} /><Inp label="Account Number" value={af.account_no} onChange={e => setAf(p => ({ ...p, account_no: e.target.value }))} />
+          <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={af.opening_balance} onChange={e => setAf(p => ({ ...p, opening_balance: e.target.value }))} />
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(null)}>Cancel</Btn><Btn onClick={saveAccount}>💾 Save</Btn></div></div></Modal>}
       {modal === "tx" && <Modal title="🏦 Record Bank / Cash Transaction" onClose={() => setModal(null)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Account" value={f.account_id} onChange={e => setF(p => ({ ...p, account_id: e.target.value }))}><option value="">— Select —</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</Sel>
@@ -168,7 +182,7 @@ export const CashFlowPage = ({ ctx }) => {
 
 // ── General ledger: journal derived from documents + trial balance + balance sheet ──
 export const LedgerPage = ({ ctx }) => {
-  const [view, setView] = useState("journal");
+  const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]);
   const journal = useMemo(() => {
     const j = [];
     ctx.invoices.filter(i => i.status !== "VOIDED").forEach(i => j.push({ date: i.date, ref: i.id, desc: `Sale to ${i.custName}`, dr: "Accounts Receivable", cr: "Sales Revenue", amount: Number(i.total) }));
@@ -179,7 +193,7 @@ export const LedgerPage = ({ ctx }) => {
   }, [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses]); // eslint-disable-line
   const tb = useMemo(() => { const m = {}; journal.forEach(e => { m[e.dr] = m[e.dr] || { dr: 0, cr: 0 }; m[e.cr] = m[e.cr] || { dr: 0, cr: 0 }; m[e.dr].dr += e.amount; m[e.cr].cr += e.amount; }); return Object.entries(m).map(([acc, v]) => ({ acc, ...v, bal: v.dr - v.cr })).sort((a, b) => a.acc.localeCompare(b.acc)); }, [journal]);
   const get = a => tb.find(r => r.acc === a)?.bal || 0;
-  const opening = 2450000 + 880000 + 125000 + 64000;
+  const opening = accounts.filter(a => a.currency === CONFIG.currency).reduce((s, a) => s + (Number(a.opening_balance) || 0), 0);
   const cash = opening + get("Cash & Bank"), ar = get("Accounts Receivable"), inv = get("Inventory / COGS"), ap = -get("Accounts Payable"), rev = -get("Sales Revenue"), exp = tb.filter(r => r.acc.startsWith("Expense")).reduce((s, r) => s + r.bal, 0);
   const profit = rev - inv - exp; const equity = opening + profit;
   const printTb = () => openPrintable("Trial Balance", `<table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr>${tb.map(r => `<tr><td>${r.acc}</td><td class="r">${fmt(r.dr)}</td><td class="r">${fmt(r.cr)}</td><td class="r">${fmt(r.bal)}</td></tr>`).join("")}</table>`);
@@ -281,7 +295,7 @@ export const AuditPage = ({ ctx }) => {
 export const SettingsPage = ({ ctx }) => {
   const [c, setC] = useState({ ...CONFIG.company });
   const [cur, setCur] = useState(CONFIG.currency); const [tax, setTax] = useState(CONFIG.taxRate);
-  const save = () => { setCompany(c); setConfig({ currency: cur, taxRate: Number(tax) || 0 }); ctx.bump(); ctx.notify("✅ Settings saved for this session"); };
+  const save = () => { setCompany(c); setConfig({ currency: cur, taxRate: Number(tax) || 0 }); ctx.bump(); ctx.notify(CONFIG.tenant ? "✅ Company settings saved" : "✅ Settings saved for this session"); };
   const F = (k, label, ph) => <Inp label={label} value={c[k] || ""} placeholder={ph} onChange={e => setC(p => ({ ...p, [k]: e.target.value }))} />;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 820 }}>
@@ -292,7 +306,7 @@ export const SettingsPage = ({ ctx }) => {
         <Inp label="Invoice Prefix" value={CONFIG.invoicePrefix} readOnly /><Inp label="Fiscal Year Start" value="1 July" readOnly />
       </div></Card>
       {CONFIG.tenant ? <Card title="Your workspace" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</div><Btn onClick={save}>💾 Save Settings</Btn></div></Card> : <Card title="Demo Data" color={G.amber}><div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><div style={{ fontSize: 12, color: G.muted }}>All data in this demo is fictional and lives in your browser session. Nothing is sent to a server.</div><div style={{ display: "flex", gap: 8 }}><Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn><Btn onClick={save}>💾 Save Settings</Btn></div></div></Card>}
-      <Card title="Integrations (available in production)" color={G.muted}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 10 }}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>
+      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={{ padding: 16, display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 10 }}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
     </div>
   );
 };

@@ -35,7 +35,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
       if (!session) return null;
       const w = await rpc("my_workspace");
       const u = session.user;
-      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder, emailVerified: w?.email_verified !== false };
+      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder, emailVerified: w?.email_verified !== false, settings: w?.settings || {} };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { app: "tradedesk", full_name: fullName, company, edition, phone, country, seed_mode: seedMode, invite_token: inviteToken || undefined } } });
@@ -52,6 +52,13 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     async openResetLink(token) { const { error } = await sb.auth.verifyOtp({ type: "recovery", token_hash: token }); if (error) throw new Error(/expired|invalid/i.test(error.message) ? "This link has expired or was already used. Please ask for a new one." : friendly(error)); },
     async sendVerifyEmail() { await callMail({ action: "verify" }); },
     async confirmEmail(token) { return rpc("confirm_email", { p_token: token }); },
+    async saveProfile(name, settings) { await rpc("save_my_profile", { p_name: name, p_settings: settings }); },
+    // Asks for the current password, so an unlocked computer is not enough to take over a login.
+    async changePassword(email, current, next) {
+      const { error } = await sb.auth.signInWithPassword({ email, password: current });
+      if (error) throw new Error(/invalid login credentials/i.test(error.message) ? "Your current password is not correct." : friendly(error));
+      await this.updatePassword(next);
+    },
     async updatePassword(password) { const { error } = await sb.auth.updateUser({ password }); if (error) throw new Error(friendly(error)); },
     // Do not call back into Supabase from inside this callback; the app defers its work.
     onChange(cb) { const { data } = sb.auth.onAuthStateChange((event) => cb(event)); return () => data.subscription.unsubscribe(); },

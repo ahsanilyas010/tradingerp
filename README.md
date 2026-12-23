@@ -19,11 +19,11 @@ Everything runs in the browser with fictional sample data: **no backend, no envi
 Every edition shares the same finance core (ported from the APT CRM): customers & vendors, invoices with printable PDF,
 payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Treasury (bank & cash, cheques, cash-flow
 forecast, general ledger with trial balance and balance sheet, sales tax) and Administration (alerts, users & roles,
-audit log, settings).
+audit log, company settings). Everyone also has My Settings: name, password, colours, text size, start page and menu.
 
 ## Accounts, tenants and the founder dashboard
 
-Customers register at `#register` and each gets a private workspace (their own business type and their own data). You, the founder, get a dashboard at `#founder` listing every customer: plan, status, trial days left, users, invoices, last activity, sign-ups per week, needs-attention list, and controls to suspend, change plan, extend a trial and keep private notes.
+Customers register at `/register` and each gets a private workspace (their own business type and their own data). You, the founder, get a dashboard at `/founder` listing every customer: plan, status, trial days left, users, invoices, last activity, sign-ups per week, needs-attention list, and controls to suspend, change plan, extend a trial and keep private notes.
 
 | Mode | When | Notes |
 |---|---|---|
@@ -36,7 +36,7 @@ If you already deploy previews (for example on Vercel) without Supabase settings
 Set up Supabase:
 
 1. Create a project at supabase.com. Under Authentication > Providers keep Email on; Authentication > URL configuration: set Site URL to your deployed address (needed for confirmation and reset emails).
-2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, then `008_auth_mail_and_copies.sql`, in the SQL editor (in that order).
+2. Run `supabase/migrations/001_multitenant.sql`, then `002_staff_invites.sql`, then `003_roles.sql`, then `004_invite_email.sql`, then `005_invite_privacy.sql`, then `006_pending_invites.sql`, then `007_review_fixes.sql`, then `008_auth_mail_and_copies.sql`, then `009_my_settings.sql`, in the SQL editor (in that order).
 3. Copy `.env.example` to `.env.local` (and add the same two variables in Vercel) with your project URL and anon key.
 4. Register in the app with your own email, then in the SQL editor make yourself the founder:
    `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
@@ -46,7 +46,7 @@ Set up Supabase:
 The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run migrations 001 to 007 there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role. Use these instead:
 
 - `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
-- `supabase/migrations/008_auth_mail_and_copies.sql` is written to be safe there too. Run it after the shared file.
+- `supabase/migrations/008_auth_mail_and_copies.sql` and `009_my_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
 
 From 008 on, write each migration so that it is safe in the shared project (touch only TradeDesk's own tables and functions), and add anything new to the undo file. If you add an APT CRM table that every signed-in user can read, give it the same `not for tradedesk logins` policy. Logins are shared by all apps in the project, so an email already used in APT CRM or Kamai cannot register again, and the auth settings (email templates, redirect addresses, confirmation) are shared too.
@@ -100,7 +100,23 @@ npm install
 npm run dev
 ```
 
-Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`).
+Build with `npm run build`; output goes to `dist/`. Deploys to Vercel as a static Vite site (`vercel.json` rewrites all routes to `index.html`). Vercel and the tests install with npm from `package-lock.json`; `pnpm-lock.yaml` is not used for either.
+
+## Page addresses
+
+Every screen has its own address (`src/lib/router.js`): `/login`, `/register`, `/forgot`, `/founder`, `/terms`, `/privacy`, `/app/<screen>` for a customer's workspace and `/demo/<edition>/<screen>` for the public demo. A signed-out visitor who opens an `/app/…` or `/founder` address signs in first and then continues to it. Screens outside a person's role stay closed (`src/lib/access.js`). Join, reset and confirm links carry their one-use token after a `#` (`/reset#TOKEN`) on purpose: browsers never send that part to a server, so it cannot end up in access logs. Addresses from before December 2026 (`/#login`, `/#reset=TOKEN`) still work.
+
+## Tests
+
+```bash
+npm test                   # needs Docker, and once: npx playwright install chromium
+npx playwright test pages  # only tests/pages.spec.js, once the test copy is running
+npm run test:stop          # removes the test copy
+```
+
+`npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, and one customer never reaching another's data.
+
+GitHub runs them on every pull request (`.github/workflows/tests.yml`). Pushes to working branches and `staging` are never held up; only a merge into `main` needs them to pass. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
 
 ## Structure
 
@@ -112,7 +128,9 @@ src/
   data/seed.js            deterministic dummy-data generator
   data/seedExporter.js    Exporter edition sample data (Rupiah invoices, rate cards, consignments)
   backend/                Supabase backend + local demo backend (same interface)
+  lib/router.js           page addresses
   auth/AuthPage.jsx       sign in, register, reset password, confirm email
+  settings/MySettings.jsx each person's own settings
   legal/Legal.jsx         terms of service and privacy policy
   founder/Founder.jsx     founder dashboard
   lib/persist.js          saves a tenant's workspace after each change
