@@ -14,7 +14,7 @@ const { setConfig } = await import("../lib/config.js");
 const { openWorkspace } = await import("../lib/workspace.js");
 const { addEntry, sendWaiting } = await import("./sync.js");
 const { readBook, readOutbox, makeBook } = await import("./store.js");
-const { amountOf, problemWith, blankEntry, shareText, withSeenTaxes } = await import("./entries.js");
+const { amountOf, bookedAmount, problemWith, blankEntry, shareText, withSeenTaxes } = await import("./entries.js");
 
 const ws = { user: { id: "u1", name: "Owner", email: "o@x.pk" }, role: "owner", settings: {}, tenant: { id: "t1", name: "Co", edition: "manufacturing", seed_mode: "blank", status: "active", open: true } };
 let saved, backend, fail;
@@ -110,6 +110,35 @@ test("an amount typed before the books changed currency goes back to the person,
   assert.deepEqual([online().expenses.length, stock()], [0, 110]);
   addEntry(ws, "expense", { ...e.data, amount: "1.80" }, e.id, "USD"); await sendWaiting(backend, ws); assert.deepEqual(online().expenses.map(x => x.amount), [1.8]);
 });
+// ── Billing abroad ──
+const abroadInv = (more = {}, kind = "invoice") => addEntry(ws, kind, { ...blankEntry(kind), party: { id: "C1", name: "Ali Traders" }, items: [{ product_id: "P-001", name: "Bolt", qty: "3", rate: "10.55" }], currency: "USD", fx_rate: 280, ...more }, undefined, "PKR");
+test("a foreign invoice and its payment keep both amounts and the rate", async () => {
+  const e = abroadInv(); assert.deepEqual([amountOf(e), bookedAmount(e)], [31.65, 8862]);
+  await sendWaiting(backend, ws); const i = online().invoices[0];
+  assert.deepEqual([i.currency, i.fx_rate, i.total_fc, i.total, i.fc.total, stock()], ["USD", 280, 31.65, 8862, 31.65, 97]);
+  assert.deepEqual([online().invoice_items[0].rate_fc, online().invoice_items[0].total_fc, online().invoice_items[0].rate], [10.55, 31.65, 2954]);
+  assert.match(shareText(e, "INV-1", "Co", n => `USD ${n}`), /3 x USD 10.55 = USD 31.65\n\nTotal: USD 31.65/);
+  const b = readBook(ws); assert.deepEqual([b.customers[0].currency, b.rates.USD, b.currencies.includes("USD")], ["USD", 280, true]); assert.equal(online().fx_history.length, 1);
+  addEntry(ws, "payment", { ...blankEntry("payment"), party: { id: "C1", name: "Ali Traders" }, amount: "31.65", currency: "USD", fx_rate: 285 }, undefined, "PKR"); await sendWaiting(backend, ws);
+  assert.deepEqual([online().payments[0].currency, online().payments[0].amount_fc, online().payments[0].fx_rate, online().invoices[0].status, online().fx_rates[0].rate], ["USD", 31.65, 285, "Paid", 280]);
+});
+test("a foreign quotation is saved like a foreign invoice, with the taxes the person saw", async () => {
+  saved.snapshot.config.settings = { taxes: [{ id: "v", name: "VAT", rate: 10, kind: "percent", on: "both", auto: true, claim: true }, { id: "l", name: "Levy", rate: 28, kind: "unit", on: "both", auto: true, claim: true }] };
+  await sendWaiting(backend, ws); const book = readBook(ws);
+  const d = withSeenTaxes({ ...blankEntry("quote"), party: { id: "C1", name: "Ali Traders" }, items: [{ product_id: "P-001", name: "Bolt", qty: "10", rate: "10" }], currency: "USD", fx_rate: 280 }, book);
+  const e = addEntry(ws, "quote", d, undefined, "PKR"); assert.equal(amountOf(e), 111); assert.equal(amountOf({ ...e, data: { ...d, fx_rate: "" } }), 110, "no rate yet");
+  await sendWaiting(backend, ws); const q = online().quotes[0];
+  assert.deepEqual([q.currency, q.fx_rate, q.total_fc, q.total, q.tax_total, q.fc.tax_total, q.items[0].rate_fc], ["USD", 280, 111, 31080, 3080, 11, 10]);
+});
+test("a foreign entry needs a rate, and small amounts count", () => {
+  const p = { ...blankEntry("payment"), party: { id: "C1", name: "Ali Traders" }, amount: "0.40", currency: "USD" };
+  assert.equal(problemWith("payment", p), "Enter the exchange rate for USD"); assert.equal(problemWith("payment", { ...p, fx_rate: 280 }), ""); assert.equal(problemWith("payment", { ...p, currency: undefined }), "Enter the amount");
+});
+test("money paid out stays in the books' currency", async () => {
+  await sbPost("upsert_vendor", { vendor: { id: "V1", name: "Steel Co" } }); saved.snapshot.db = exportDb();
+  addEntry(ws, "payment", { ...blankEntry("payment"), type: "Made", party: { id: "V1", name: "Steel Co" }, amount: "500", currency: "USD", fx_rate: 280 }, undefined, "PKR"); await sendWaiting(backend, ws);
+  assert.deepEqual([online().payments[0].amount, online().payments[0].amount_fc], [500, undefined]);
+});
 test("an older app on the phone does not erase what a newer one saved", async () => {
   saved.snapshot.later = 1; saved.snapshot.config.fromLater = { a: 1 }; saved.snapshot.db.later_table = [{ id: 1 }];
   inv(); await sendWaiting(backend, ws);
@@ -161,6 +190,12 @@ test("a computer that was typing when the phone saved keeps both", async () => {
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer();
   land(); await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle(); p.stop();
   assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([online().customers.length, online().invoices.length, stock(), saved.version], [2, 1, 95, 3]);
+});
+test("a foreign phone entry keeps its currency on a computer that was typing, and an older version does not misread it", async () => {
+  const land = await phoneSaves(() => abroadInv()); const { p, seen } = await computer();
+  land(); await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([online().customers.length, online().invoices[0].currency, online().invoices[0].total_fc, online().invoices[0].total], [2, "USD", 31.65, 8862]);
+  assert.equal(online().quick_entries[0].kind, "invoice-fx");       // unknown to the version before, which then stops and asks
 });
 test("the same number on both, or another colleague's change, still stops and asks", async () => {
   const land = await phoneSaves(() => inv()); let c = await computer();

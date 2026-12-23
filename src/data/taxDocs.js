@@ -34,7 +34,11 @@ const exact = x => Math.round((Number(x) || 0) * 1e6) / 1e6;
  */
 export function invoiceSums(items, { currency, rate, before } = {}) {
   if (!currency || currency === CONFIG.currency) return { ...withTaxes("sales", items, { before }), ...(before?.total_fc != null ? { currency: null, fx_rate: null, total_fc: null, fc: null } : {}) };
-  const { items: lines, ...fc } = withTaxes("sales", items, { before, currency, rate }), base = x => roundMoney(x * rate), total = base(fc.total);
+  return bookedAt(withTaxes("sales", items, { before, currency, rate }), currency, rate);
+}
+/** A document worked out in a foreign currency, with its amounts booked in the books' own currency at `rate`. */
+export function bookedAt({ items: lines, ...fc }, currency, rate) {
+  const base = x => roundMoney(x * rate), total = base(fc.total);
   const taxes = fc.taxes?.map(t => ({ ...t, base: base(t.base), amount: base(t.amount) })), tax_total = taxes?.reduce((s, t) => s + t.amount, 0);
   return {
     items: lines.map(i => ({ ...i, rate_fc: Number(i.rate), total_fc: i.total, rate: exact(i.rate * rate), total: exact(i.total * rate), ...(fc.taxes ? { net: exact(i.net * rate), gross: exact(i.gross * rate), cost_total: exact(i.cost_total * rate) } : {}) })),

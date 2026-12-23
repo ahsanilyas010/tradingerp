@@ -5,7 +5,7 @@ import { getDb } from "../data/mockApi.js";
 import { isStocked } from "../data/stockRules.js";
 import { canDo } from "../lib/access.js";
 import { CONFIG } from "../lib/config.js";
-import { listOf } from "../lib/settings.js";
+import { listOf, tradeCurrencies } from "../lib/settings.js";
 import { pricesInclude, taxesFor, taxesOn } from "../lib/taxes.js";
 
 const WS = "td.quick.workspace", BOOK = "td.quick.book";
@@ -29,10 +29,14 @@ export const readBook = ws => { const b = read(BOOK, null); return b?.tenant ===
 export function makeBook(ws) {
   const db = getDb(), can = c => canDo(ws.role, c), byName = (a, b) => String(a.name).localeCompare(String(b.name));
   const used = db.expenses.map(e => e.category).filter(Boolean);
+  // Each customer is billed in the currency of their last invoice, as on the full screens.
+  const last = {}; for (const i of db.invoices) if (i.status !== "VOIDED" && !(last[i.cust_id]?.date >= i.date)) last[i.cust_id] = i;
+  const billed = c => last[c.id] && (last[c.id].total_fc != null ? last[c.id].currency : CONFIG.currency), rates = can("sales") ? db.fx_rates.filter(r => r.code !== CONFIG.currency && Number(r.rate) > 0) : [];
   const book = {
     tenant: ws.tenant.id, user: ws.user.id, currency: CONFIG.currency, company: CONFIG.company.name,
     tax: taxesOn() ? { taxes: taxesFor("sales"), included: pricesInclude("sales") } : null,
-    customers: can("sales") ? db.customers.map(c => ({ id: c.id, name: c.name, mobile: c.mobile || "" })).sort(byName) : [],
+    currencies: can("sales") ? [...new Set([...tradeCurrencies(), ...rates.map(r => r.code)])] : [], rates: Object.fromEntries(rates.map(r => [r.code, Number(r.rate)])),
+    customers: can("sales") ? db.customers.map(c => ({ id: c.id, name: c.name, mobile: c.mobile || "", currency: billed(c) })).sort(byName) : [],
     vendors: can("finance") ? db.vendors.map(v => ({ id: v.id, name: v.name })).sort(byName) : [],
     products: can("sales") || can("stock") ? db.products.filter(p => p.active !== false).map(p => ({ id: p.id, name: p.name, unit: p.unit || "", price: Number(p.trade_price) || 0, tax_ids: p.tax_ids, stock: isStocked(p) ? Number(p.current_stock) || 0 : null })).sort(byName) : [],
     categories: can("finance") ? [...new Set([...listOf("expenseCats"), ...used])] : [],
