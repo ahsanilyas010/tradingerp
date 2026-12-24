@@ -95,3 +95,25 @@ test("addresses are read strictly", () => {
   for (const bad of ["https://evil.example", "//evil.example", "/app/../x", "/app/x?y=//z", "javascript:alert(1)", "/login", ""]) expect(safeNext(bad), bad).toBe("");
   expect(safeNext("/app/ledger")).toBe("/app/ledger");
 });
+
+const LOCAL = /pakistan|\bPKR\b|jazzcash|easypaisa|karachi|lahore|islamabad|\bNTN\b|\bSTRN\b|godown|🇵🇰/i;
+test("given a visitor from any country, the public pages and every demo name none as the default", async ({ page }) => {
+  test.setTimeout(120_000);
+  const text = () => page.locator("body").innerText();
+  for (const address of ["/", "/terms", "/privacy", "/register"]) { await page.goto(address); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); expect(await text(), address).not.toMatch(LOCAL); }
+  await page.goto("/terms"); await expect(page.getByText("TradeDesk ERP is run by Assorted Business LLC")).toBeVisible();
+  for (const edition of ["distribution", "importer", "retail", "wholesale", "services", "manufacturing", "automotive", "exporter"]) for (const screen of ["dashboard", "invoices", "bank", "settings"]) {
+    await page.goto(`/demo/${edition}/${screen}`); await expect(page.getByText("USD").first()).toBeAttached();
+    expect(await text(), `${edition} ${screen}`).not.toMatch(LOCAL);
+  }
+});
+
+test("given a client from before December 2026, their workspace keeps its rupees, lists and tax labels", async ({ page }) => {
+  const email = newEmail("older"), { api } = await createAccount({ email, company: "Older Co", books: "PKR" });
+  await signIn(page, email); await page.goto("/app/settings");
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("PKR"); await expect(page.getByLabel("Payment methods", { exact: true })).toHaveValue(/JazzCash/);
+  const saved = page.waitForResponse(r => r.url().includes("/rpc/save_snapshot") && r.ok());
+  await page.getByLabel("Invoice Prefix").fill("OLD"); await page.getByRole("button", { name: "Save Settings" }).first().click(); await saved;
+  const { config } = (await api.from("tenant_data").select("snapshot").single()).data.snapshot;
+  expect([config.currency, config.taxRate, config.settings]).toEqual(["PKR", 18, { lists: {}, fiscalMonth: 7, invoicePrefix: "OLD" }]);
+});

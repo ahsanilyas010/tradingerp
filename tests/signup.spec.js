@@ -10,6 +10,7 @@ for (const { edition, word, plural } of [{ edition: "manufacturing", word: "cust
     await expect(page).toHaveURL("/app/dashboard");
     await expect(page.getByText(company).first()).toBeVisible();
     await expectSaved(page);
+    expect(sql(`select d.snapshot->'config'->>'currency' from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`)).toBe("USD");
     expect(sql(`select t.edition || ',' || t.status || ',' || m.role from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = '${email}'`)).toBe(`${edition},trial,owner`);
 
     await addCustomer(page, name, word);

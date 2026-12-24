@@ -75,11 +75,15 @@ export async function apiAs(email, password = PASSWORD) {
   if (error) throw error;
   return api;
 }
-/** Creates an account straight through the sign-up service. Without a company it is a sign-up from another app. */
-export async function createAccount({ email, company, edition = "manufacturing" }) {
+/**
+ * Creates an account straight through the sign-up service. Without a company it is a sign-up from another app.
+ * With `books` it is a client from before December 2026, who already has a saved workspace in that currency.
+ */
+export async function createAccount({ email, company, edition = "manufacturing", books }) {
   const api = createClient(SITE, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data, error } = await api.auth.signUp({ email, password: PASSWORD, options: { data: company ? { app: "tradedesk", full_name: "Test Owner", company, edition, seed_mode: "blank" } : { full_name: "Other App Person" } } });
   if (error) throw error;
   const tenant = company ? (await api.rpc("my_workspace")).data.tenant : null;
+  if (books) { const { error: refused } = await api.rpc("save_snapshot", { p_tenant: tenant.id, p_snapshot: { v: 1, db: {}, company: { name: company }, config: { currency: books, taxRate: 18, settings: { lists: {} } } }, p_expected: 0 }); if (refused) throw refused; }
   return { api, userId: data.user.id, tenant };
 }

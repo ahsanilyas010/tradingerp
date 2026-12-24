@@ -1,6 +1,7 @@
+import { taxNumberLabel } from "./lib/settings.js";
 import { fmtNum } from "./lib/config.js";
 
-const words = f => { const s = f.replace(/_(id|fc)$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").trim().toLowerCase(); return { "open bal": "Opening balance", "pay terms": "Payment terms", "cust name": "Customer", "trade price": "Price", cust: "Customer", ntn: "NTN", strn: "STRN" }[s] || s[0].toUpperCase() + s.slice(1); };
+const words = f => { const s = f.replace(/_(id|fc)$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").trim().toLowerCase(); return { "open bal": "Opening balance", "pay terms": "Payment terms", "cust name": "Customer", "trade price": "Price", cust: "Customer", ntn: taxNumberLabel("taxNumberLabel"), strn: taxNumberLabel("salesTaxNumberLabel") }[s] || s[0].toUpperCase() + s.slice(1); };
 const value = v => (/^-?\d{4,}(\.\d+)?$/.test(v) && !v.startsWith("0") ? fmtNum(v, v.includes(".") ? 2 : 0) : v);
 
 /** Tells the person what happened to their changes when a colleague saved at the same time. Stays until they close it. */

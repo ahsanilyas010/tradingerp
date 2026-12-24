@@ -27,7 +27,7 @@ import { moveLine } from "../lib/exportCalc.js";
 import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate } from "../lib/router.js";
-import { options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
+import { isWorld, options, smallMoney, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
@@ -1858,10 +1858,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))} placeholder="Business name"/>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder="F-7 Markaz"/>
+              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder={isWorld()?"Downtown":"F-7 Markaz"}/>
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1890,7 +1890,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))} placeholder="e.g. Skincare, Food"/>
               <Inp label="Contact Person" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1913,10 +1913,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))}/>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder="F-7 Markaz"/>
+              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder={isWorld()?"Downtown":"F-7 Markaz"}/>
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1942,7 +1942,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))}/>
               <Inp label="Contact Person" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -2363,11 +2363,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     return (
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
-          <Btn sm v="secondary" onClick={()=>exportCsv("riders.csv",sbData.riders,[["full_name","Name"],["mobile","Mobile"],["cnic","CNIC"],["city","City"],["area","Area"],["bike_available","Bike Available"]])}>⬇ Export</Btn>
+          <Btn sm v="secondary" onClick={()=>exportCsv("riders.csv",sbData.riders,[["full_name","Name"],["mobile","Mobile"],["cnic",isWorld()?"ID number":"CNIC"],["city","City"],["area","Area"],["bike_available","Bike Available"]])}>⬇ Export</Btn>
           <Btn sm v="secondary" onClick={()=>loadSupabase()}>↻ Refresh</Btn>
         </div>
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <TblWrap compact heads={["Name","Mobile","CNIC","City","Area","Bike","Pay Perm","Actions"]}
+          <TblWrap compact heads={["Name","Mobile",isWorld()?"ID number":"CNIC","City","Area","Bike","Pay Perm","Actions"]}
             rows={sbData.riders.map(r=>{
               const perm = permMap[r.id];
               return [
@@ -2393,7 +2393,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
                 <Inp label="Full Name" value={form.full_name||""} onChange={e=>setForm(f=>({...f,full_name:e.target.value}))}/>
                 <Inp label="Mobile" value={form.mobile||""} onChange={e=>setForm(f=>({...f,mobile:e.target.value}))}/>
-                <Inp label="CNIC" value={form.cnic||""} onChange={e=>setForm(f=>({...f,cnic:e.target.value}))}/>
+                <Inp label={isWorld()?"ID number":"CNIC"} value={form.cnic||""} onChange={e=>setForm(f=>({...f,cnic:e.target.value}))}/>
                 <Inp label="City" value={form.city||""} onChange={e=>setForm(f=>({...f,city:e.target.value}))}/>
                 <Inp label="Area" value={form.area||""} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/>
               </div>
@@ -3027,15 +3027,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   };
 
   // ── COMMISSION CALCULATOR ─────────────────────────────────
+  const [FIRST, LARGE, SMALL, LARGE_FROM] = [1000, 500, 250, 10000].map(smallMoney), largeFrom = isWorld() ? fmt(LARGE_FROM) : "10k";
   const COMMISSION_TIERS = [
-    { label: "First store order",      amount: 1000, color: "#2E7D32", bg: "#E8F5E9" },
-    { label: "Repeat order ≥ 10k",  amount: 500,  color: "#1565C0", bg: "#E3F2FD" },
-    { label: "Repeat order < 10k",  amount: 250,  color: "#FF8F00", bg: "#FFF8E1" },
+    { label: "First store order",      amount: FIRST, color: "#2E7D32", bg: "#E8F5E9" },
+    { label: `Repeat order ≥ ${largeFrom}`,  amount: LARGE,  color: "#1565C0", bg: "#E3F2FD" },
+    { label: `Repeat order < ${largeFrom}`,  amount: SMALL,  color: "#FF8F00", bg: "#FFF8E1" },
   ];
 
   function calcOrderCommission(order, firstOrderIdByStore) {
-    if (firstOrderIdByStore[order.store_id] === order.id) return 1000;
-    return Number(order.total_value || 0) >= 10000 ? 500 : 250;
+    if (firstOrderIdByStore[order.store_id] === order.id) return FIRST;
+    return Number(order.total_value || 0) >= LARGE_FROM ? LARGE : SMALL;
   }
 
   const RiderCommissionTab = () => {
@@ -3068,8 +3069,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         const comm = calcOrderCommission(o, firstOrderIdByStore);
         m[name].orders.push({ ...o, _comm: comm });
         m[name].total += comm;
-        if (comm === 1000) m[name].t1++;
-        else if (comm === 500) m[name].t2++;
+        if (comm === FIRST) m[name].t1++;
+        else if (comm === LARGE) m[name].t2++;
         else m[name].t3++;
       });
       return Object.values(m).sort((a,b) => b.total - a.total);
@@ -3110,9 +3111,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
           <Kpi label="Total Commission" value={fmt(grandTotal)} color={G.dark} icon={Banknote}/>
           <Kpi label="Orders" value={filtered.length} color={G.mid} icon={ClipboardList}/>
-          <Kpi label="First-Store Bonuses" value={`${tierCounts.t1} × ${fmt(1000)}`} color="#2E7D32" sub={fmt(tierCounts.t1*1000)} icon={Store}/>
-          <Kpi label="Repeat ≥10k" value={`${tierCounts.t2} × ${fmt(500)}`} color={G.blue} sub={fmt(tierCounts.t2*500)}/>
-          <Kpi label="Repeat <10k" value={`${tierCounts.t3} × ${fmt(250)}`} color={G.amber} sub={fmt(tierCounts.t3*250)}/>
+          <Kpi label="First-Store Bonuses" value={`${tierCounts.t1} × ${fmt(FIRST)}`} color="#2E7D32" sub={fmt(tierCounts.t1*FIRST)} icon={Store}/>
+          <Kpi label={`Repeat ≥ ${largeFrom}`} value={`${tierCounts.t2} × ${fmt(LARGE)}`} color={G.blue} sub={fmt(tierCounts.t2*LARGE)}/>
+          <Kpi label={`Repeat < ${largeFrom}`} value={`${tierCounts.t3} × ${fmt(SMALL)}`} color={G.amber} sub={fmt(tierCounts.t3*SMALL)}/>
         </div>
 
         {/* Per-rider breakdown */}
@@ -3146,8 +3147,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                       <span style={{fontSize:10,color:G.muted}}>{(o.created_at||"").slice(0,10)}</span>,
                       <span style={{fontWeight:600,fontSize:11}}>{o.stores?.name||"—"}</span>,
                       <span style={{fontSize:11}}>{fmt(o.total_value||0)}</span>,
-                      <span style={{fontSize:10,fontWeight:700,color:o._comm===1000?"#2E7D32":o._comm===500?G.blue:G.amber}}>
-                        {o._comm===1000?"First store":o._comm===500?"Repeat ≥10k":"Repeat <10k"}
+                      <span style={{fontSize:10,fontWeight:700,color:o._comm===FIRST?"#2E7D32":o._comm===LARGE?G.blue:G.amber}}>
+                        {o._comm===FIRST?"First store":o._comm===LARGE?`Repeat ≥ ${largeFrom}`:`Repeat < ${largeFrom}`}
                       </span>,
                       <span style={{fontWeight:800,fontSize:12,color:G.dark}}>{fmt(o._comm)}</span>,
                     ])}

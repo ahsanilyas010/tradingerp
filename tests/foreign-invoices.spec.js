@@ -11,7 +11,7 @@ const screen = page => {
 
 test("given a buyer abroad, they are billed and pay in dollars, and the books stay in rupees", async ({ page }) => {
   test.setTimeout(60_000); page.setDefaultTimeout(10_000);
-  const email = newEmail("dollar"), { api } = await createAccount({ email, company: "Dollar Exports", edition: "exporter" });
+  const email = newEmail("dollar"), { api } = await createAccount({ email, company: "Dollar Exports", edition: "exporter", books: "PKR" });
   const saved = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot || {};
   const { open, form, field } = screen(page);
   const shot = name => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : null);
@@ -68,7 +68,7 @@ test("given a buyer abroad, they are billed and pay in dollars, and the books st
 
 test("given any edition, a dollar account follows the rate the client enters", async ({ page }) => {
   page.setDefaultTimeout(10_000);
-  const email = newEmail("rates"); await createAccount({ email, company: "Rate Traders", edition: "distribution" });
+  const email = newEmail("rates"); await createAccount({ email, company: "Rate Traders", edition: "distribution", books: "PKR" });
   const { open, form, field } = screen(page);
   await signIn(page, email); await expectSaved(page);
   await open("Bank & Cash"); await page.getByRole("button", { name: "+ Add Account" }).click();
@@ -86,7 +86,7 @@ test("given any edition, a dollar account follows the rate the client enters", a
 
 for (const { edition, orders } of [{ edition: "exporter" }, { edition: "wholesale", orders: true }]) test(`given a quotation in dollars (${edition}), its invoice is in dollars too`, async ({ page }) => {
   test.setTimeout(60_000); page.setDefaultTimeout(10_000);
-  const email = newEmail("quote"), { api } = await createAccount({ email, company: "Quote Traders", edition });
+  const email = newEmail("quote"), { api } = await createAccount({ email, company: "Quote Traders", edition, books: "PKR" });
   const { open, form, field } = screen(page), db = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot?.db || {};
   await signIn(page, email); await expectSaved(page);
   await open("Products"); await page.getByRole("button", { name: /Add Product/ }).first().click();
