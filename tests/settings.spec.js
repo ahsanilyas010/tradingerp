@@ -1,5 +1,5 @@
 // My settings: personal, saved to the person's login, and never able to change more than their own preferences.
-import { test, expect, newEmail, signIn, signOut, createAccount, apiAs, sql, PASSWORD } from "./helpers.js";
+import { test, expect, expectSaved, newEmail, signIn, signOut, createAccount, apiAs, sql, PASSWORD } from "./helpers.js";
 
 const link = (page, name) => page.getByRole("link", { name, exact: true });
 
@@ -72,4 +72,52 @@ test("given a client's own lists and invoice prefix, they are kept with the work
   await expect(page.getByRole("dialog").locator("option", { hasText: "Salaries" })).toHaveCount(0);
   await page.goto("/app/settings");
   await expect(page.getByText("AB-27-1000")).toBeVisible();
+});
+
+test("given a manufacturer's own steps and stock costing, production follows them and they are kept", async ({ page }) => {
+  const email = newEmail("steps"), a = await createAccount({ email, company: "Own Steps Co" });
+  await signIn(page, email); await expectSaved(page); await page.goto("/app/settings");
+  await page.getByText("First in, first out (FIFO)").click();
+  await page.getByLabel("Name of step 2").fill("Stitching"); await page.getByRole("button", { name: "Remove QC" }).click();
+  await page.getByRole("button", { name: "+ Add step" }).click(); await page.getByRole("button", { name: "Save Settings" }).first().click(); await expect(page.getByText(/Check the steps/)).toBeVisible();
+  await page.getByLabel("Name of step 4").fill("Packed"); await page.getByRole("button", { name: "Save Settings" }).first().click();
+  await expect.poll(async () => { const s = (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot.config.settings; return [s.costing, s.flows?.production?.map(x => x.name || x.id)]; }).toEqual(["fifo", ["Planned", "Stitching", "Completed", "Packed"]]);
+  await page.reload(); await expect(page.getByLabel("First in, first out (FIFO)")).toBeChecked(); await expect(page.getByLabel("Name of step 2")).toHaveValue("Stitching");
+  await page.goto("/app/production"); for (const s of ["Planned", "Stitching", "Completed", "Packed"]) await expect(page.getByRole("button", { name: s, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "QC", exact: true })).toHaveCount(0);
+});
+
+test("given an importer's and an exporter's own steps, goods follow them and come into stock once", async ({ page, otherPage }) => {
+  const product = { id: "P1", name: "Lamp", unit: "Pcs", current_stock: 0 };
+  const goods = async (who, edition, table, row, open, last) => {
+    const email = newEmail(edition), a = await createAccount({ email, company: `${edition} steps`, edition }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
+    await signIn(who, email); await expectSaved(who); await who.goto("/app/settings");
+    await who.getByRole("button", { name: "+ Add step" }).click();
+    const names = who.getByLabel(/^Name of step/); await names.last().fill("Papers filed"); await names.nth(await names.count() - 2).fill("At our store");
+    await who.getByRole("button", { name: "Save Settings" }).first().click(); await expect.poll(() => stored("snapshot->'config'->'settings'->'flows'")).toContain("At our store"); await expectSaved(who);
+    await who.goto("about:blank");
+    sql(`update public.tenant_data set snapshot = jsonb_set(jsonb_set(snapshot, '{db,products}', '${JSON.stringify([product])}'), '{db,${table}}', '${JSON.stringify([row])}') where tenant_id = '${a.tenant.id}'`);
+    await who.goto(open); who.on("dialog", d => d.accept("GD-1"));
+    for (const step of last) { await who.getByRole("button", { name: `→ ${step}` }).first().click(); await expect(who.getByRole("button", { name: `→ ${step}` })).toHaveCount(0); }
+    await expect.poll(() => stored(`concat(snapshot->'db'->'products'->0->>'current_stock', ' ', snapshot->'db'->'${table}'->0->>'did', ' ', snapshot->'db'->'${table}'->0->>'step_name')`)).toBe('6 ["stock_in"] Papers filed');
+    return stored;
+  };
+  const shipment = await goods(page, "importer", "shipments", { id: "SHP-1", ref: "A/1", vendor_name: "Far Co", stage: "Customs", currency: "USD", fx_rate: 280, fob_value: 60, eta: "2026-01-01", total_qty: 6, items: [{ product_id: "P1", product_name: "Lamp", qty: 6, unit_price_fc: 10 }] }, "/app/shipments", ["Cleared", "At our store", "Papers filed"]);
+  expect(shipment("snapshot->'db'->'shipments'->0->>'gd_no'")).toBe("GD-1");
+  await goods(otherPage, "exporter", "consignments", { id: "CSG-1", ref: "B/1", mode: "Air", origin: "Jakarta", arrival_city: "Karachi", status: "Local Delivery", booked_on: "2026-01-01", eta: "2026-01-06", currency: "USD", fx_rate: 280, charges: [], lines: [{ product_id: "P1", product_name: "Lamp", qty: 6, unit_weight_kg: 1, per_carton: 6, unit_price_fc: 10, carrier_id: "x", deliver_to: "Karachi" }] }, "/app/consignments", ["At our store", "Papers filed"]);
+});
+
+test("given a distributor's own rider steps and commission, orders follow them and riders earn the new amounts", async ({ page }) => {
+  const email = newEmail("riders"), a = await createAccount({ email, company: "Rider Co", edition: "distribution", books: "PKR" }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
+  await signIn(page, email); await expectSaved(page); await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Remove Packed" }).click(); await page.getByRole("button", { name: "+ Add step" }).click(); await page.getByLabel(/^Name of step/).last().fill("Cash collected");
+  await page.getByLabel("A store's first order", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save Settings" }).first().click(); await expect.poll(() => stored("snapshot->'config'->'settings'->'riderRates'->0->>'first'")).toBe("70"); await expectSaved(page);
+  await page.goto("about:blank");
+  const order = { id: "11111111-aaaa", order_no: 1, store_id: "S1", rider_id: "R1", status: "Approved", total_value: 500, created_at: new Date().toISOString() };
+  sql(`update public.tenant_data set snapshot = jsonb_set(jsonb_set(jsonb_set(snapshot, '{db,orders}', '${JSON.stringify([order])}'), '{db,stores}', '[{"id":"S1","name":"Corner Shop"}]'), '{db,profiles}', '[{"id":"R1","full_name":"Rider One","role":"rider"}]') where tenant_id = '${a.tenant.id}'`);
+  await page.goto("/app/rider-orders"); page.on("dialog", d => d.accept());
+  for (const step of ["Dispatched", "Delivered", "Cash collected"]) { await page.getByRole("button", { name: `→ ${step}` }).first().click(); await expect(page.getByRole("button", { name: `→ ${step}` })).toHaveCount(0); }
+  await expect.poll(() => stored("concat(snapshot->'db'->'orders'->0->>'did', ' ', snapshot->'db'->'orders'->0->>'step_name')")).toBe('["approve", "deliver"] Cash collected');
+  await page.goto("/app/rider-commission"); await expect(page.getByText("Rider One")).toBeVisible(); await expect(page.getByText("PKR 70").first()).toBeVisible();
 });

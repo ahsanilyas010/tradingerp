@@ -9,7 +9,7 @@
 // credit settles another invoice with a different rate, what it takes off the debt in the books (`credit`) differs from the
 // value of the return, and the difference is an exchange gain or loss (`creditLoss` in stockRules.js).
 
-import { costOf, isStocked, moveStock } from "./stockRules.js";
+import { soldAt, costOf, isStocked, moveStock } from "./stockRules.js";
 import { roundMoney } from "../lib/config.js";
 import { taxDocument, taxesOn } from "../lib/taxes.js";
 import { taxChoices, usualTaxes } from "./taxDocs.js";
@@ -41,12 +41,12 @@ export function saveReturn(db, ret, items) {
       const left = qtyOf(sold, p.id) - num(back[p.id]);
       if (qtyOf(items, p.id) > left) throw new Error(left > 0 ? `Only ${left} of ${p.name} can still be returned from ${inv.id}` : `${p.name} is not on ${inv.id}, or all of it was already returned`);
     }
-    const unit_cost = ret.restocked && isStocked(p) ? num(sold.find(l => l.product_id === p.id)?.unit_cost) || costOf(p) : 0;
+    const unit_cost = ret.restocked && isStocked(p) ? soldAt(sold.filter(l => l.product_id === p.id)) || costOf(p) : 0;
     total += qty * price; cost += qty * unit_cost;
     return { return_id: ret.id, product_id: p.id, product_name: p.name, qty, trade_price: price, unit_cost };
   });
   if (!(total > 0)) throw new Error("The return has no value. Enter a price");
-  if (ret.restocked) rows.forEach(r => { const p = db.products.find(x => x.id === r.product_id); if (isStocked(p)) moveStock(p, r.qty, r.unit_cost); });
+  if (ret.restocked) rows.forEach(r => { const p = db.products.find(x => x.id === r.product_id); if (!isStocked(p)) return; const at = moveStock(p, r.qty, r.unit_cost, { back: true }); cost += r.qty * (at - r.unit_cost); r.unit_cost = at; });   // with standard costs, what they are worth now
   // The customer gets back what they paid, tax included, so the tax on the sale is taken back with it: at the rates of
   // the invoice, or at today's when the return names none.
   if (inv ? inv.taxes : taxesOn()) {

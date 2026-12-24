@@ -7,6 +7,7 @@ import { buildSeed } from "../data/seed.js";
 import { readFileSync } from "node:fs";
 import { openWorkspace } from "./workspace.js";
 import { clearSamples, loadEarlierSamples, planClear, withoutSamples } from "./samples.js";
+import { FLOWS, flowsOf, nextStep, taken } from "./flows.js";
 import { exportDb, loadDb, sbPost } from "../data/mockApi.js";
 import { makeSnapshot } from "./persist.js";
 import { TEXTS, HOME } from "./siteText.js";
@@ -165,4 +166,35 @@ test("a consignment of their own keeps the rate cards its cost is worked out fro
   const db = copy(buildSeed(PROFILES.exporter)), c = { ...db.consignments[0], id: "CSG-900", doc_no: "AWB mine" }; db.consignments.push(c);
   const out = withoutSamples(db, "exporter", OWNER), used = c.lines.map(l => l.carrier_id), rates = db.freight_rates.filter(r => used.includes(r.carrier_id) && r.mode === c.mode && r.city === c.arrival_city);
   assert.ok(rates.length); assert.deepEqual(out.freight_rates, rates); assert.ok(out.local_rates.length && out.local_rates.every(r => r.from === c.arrival_city));
+});
+
+test("samples that went through the client's own steps and costing are still samples", async () => {
+  const TABLE = { production: "production_orders", sales_order: "sales_orders", lot: "batches", consignment: "consignments", shipment: "shipments", rider_order: "orders" };
+  for (const edition of Object.keys(PROFILES)) for (const costing of ["fifo", "standard"]) {
+    openWorkspace(workspace(edition, "sample"), null);
+    const flows = Object.fromEntries(flowsOf(edition).map(f => [f, [...FLOWS[f].steps.map(s => ({ id: s.id })), { id: "extra", name: "Archived" }]]));
+    setConfig({ settings: cleanSettings({ ...CONFIG.settings, costing, flows }, edition) });
+    for (const flow of flowsOf(edition)) for (const row of exportDb()[TABLE[flow]].filter(r => r.status !== "Cancelled").slice(0, 12)) for (let at = row, s; (s = nextStep(flow, at)); ) {
+      if (flow === "production" && s.does) { at = await sbPost(s.does === "materials" ? "issue_materials" : "complete_production", { id: row.id }); continue; }
+      at = { ...at, ...taken(flow, at, s) };
+      if (flow === "rider_order") await sbPost("update_order_status", { id: row.id, status: at.status, did: at.did, step_name: at.step_name, finished: at.finished }); else await sbPost("upsert", { table: TABLE[flow], row: at });
+    }
+    const db = exportDb(), item = db.products[0], bill = db.invoices.find(i => i.status === "Paid");
+    await sbPost("adjust_stock", { pid: item.id, delta: 5, unit_cost: 3 }); await sbPost("adjust_stock", { pid: item.id, delta: -2 });
+    await sbPost("upsert_invoice", { invoice: { id: bill.id, status: "VOIDED", total: 0 } });
+    assert.equal(planClear(exportDb(), edition).own, 0, `${edition} ${costing}`); assert.deepEqual(filled(withoutSamples(exportDb(), edition, OWNER)).filter(t => t !== "audit_log" /* what they did */), [], `${edition} ${costing}`);
+  }
+});
+test("a client's own purchase and sale of a sample product keep their cost after the samples are cleared", async () => {
+  for (const costing of ["average", "fifo", "standard"]) {
+    openWorkspace(workspace("wholesale", "sample"), null); setConfig({ settings: cleanSettings({ ...CONFIG.settings, costing }, "wholesale") });
+    const p = exportDb().products[0], line = (qty, rate) => ({ product_id: p.id, product_name: p.name, qty, rate, total: qty * rate });
+    await sbPost("upsert_vendor", { vendor: { id: "V-900", name: "My vendor" } }); await sbPost("upsert_customer", { customer: { id: "C-900", name: "My customer" } });
+    await sbPost("upsert_purchase", { purchase: { id: "PO-9000", date: "2026-12-25", vendor_id: "V-900", total: 40, items: [line(4, 10)] } });
+    await sbPost("upsert_invoice", { invoice: { id: "INV-9000", date: "2026-12-25", cust_id: "C-900", cust_name: "My customer", total: 60, status: "Unpaid", created_by: OWNER.email, items: [line(3, 20)] } });
+    const was = exportDb(), out = withoutSamples(was, "wholesale", OWNER), find = db => db.products.find(x => x.id === p.id), had = copy(find(was)), costs = db => copy(db.invoice_items.filter(i => i.invoice_id === "INV-9000").map(i => i.unit_cost));
+    assert.deepEqual([out.products.length, find(out), costs(out)], [1, had, costs(was)], costing);
+    loadDb(out, "wholesale"); await sbPost("upsert_invoice", { invoice: { id: "INV-9000", status: "VOIDED", total: 0 } });
+    assert.equal(find(exportDb()).current_stock, had.current_stock + 3, costing);
+  }
 });

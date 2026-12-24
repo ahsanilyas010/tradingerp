@@ -28,13 +28,13 @@ export function withTaxes(side, items, { before, included, discount = 0, currenc
 
 const exact = x => Math.round((Number(x) || 0) * 1e6) / 1e6;
 /**
- * The lines and totals of a customer invoice. In a foreign currency it is worked out in that currency, the way the
+ * The lines and totals of a customer invoice, or of a purchase (`side`). In a foreign currency it is worked out in that currency, the way the
  * customer sees it (`fc`), and then booked at `rate`, so everything that adds up invoices keeps working in the books'
  * own currency. An invoice that goes back to the books' currency loses those fields.
  */
-export function invoiceSums(items, { currency, rate, before } = {}) {
-  if (!currency || currency === CONFIG.currency) return { ...withTaxes("sales", items, { before }), ...(before?.total_fc != null ? { currency: null, fx_rate: null, total_fc: null, fc: null } : {}) };
-  return bookedAt(withTaxes("sales", items, { before, currency, rate }), currency, rate);
+export function invoiceSums(items, { currency, rate, before, side = "sales" } = {}) {
+  if (!currency || currency === CONFIG.currency) return { ...withTaxes(side, items, { before }), ...(before?.total_fc != null ? { currency: null, fx_rate: null, total_fc: null, fc: null } : {}) };
+  return bookedAt(withTaxes(side, items, { before, currency, rate }), currency, rate);
 }
 /** A document worked out in a foreign currency, with its amounts booked in the books' own currency at `rate`. */
 export function bookedAt({ items: lines, ...fc }, currency, rate) {

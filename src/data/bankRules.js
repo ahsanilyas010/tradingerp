@@ -4,7 +4,7 @@
 // plus and minus those, plus the deposits, withdrawals and transfers typed on the Bank & Cash page. Money without an
 // account is listed as "not assigned", so the accounts together always agree with the ledger.
 // A foreign-currency payment moves what it really cost that day, which can differ from what the invoice was booked at.
-// An account in another currency holds that currency. Payments in it can go through the account, and every movement also has
+// An account in another currency holds that currency. Payments and expenses in it can go through the account, and every movement also has
 // its value in the books that day (`base`). What the account holds is worth more or less as the rate moves; that
 // difference is an exchange gain or loss as well (`rateGain`). Without any rate for the currency it stays out of the books.
 
@@ -48,7 +48,7 @@ export function bankBook({ accounts, transactions, payments, expenses, currency,
   const rows = [
     ...transactions.map(t => ({ id: t.id, date: t.date, account_id: t.account_id, amount: t.type === "Deposit" ? num(t.amount) : -num(t.amount), base: t.type === "Deposit" ? worth(t) : -worth(t), text: t.ref || t.notes || "", source: "typed", transfer: isTransfer(t) })),
     ...payments.map(p => ({ id: p.id, date: p.date, account_id: holds(p) ? p.account_id : known(p.account_id), currency: p.amount_fc != null ? p.currency : undefined, amount: (p.type === "Received" ? 1 : -1) * (holds(p) ? num(p.amount_fc) : cashOf(p)), base: p.type === "Received" ? cashOf(p) : -cashOf(p), party_id: p.party_id || p.partyId, text: p.notes || "", source: "payment" })),
-    ...expenses.map(e => ({ id: e.id, date: e.date, account_id: known(e.account_id), amount: -num(e.amount), base: -num(e.amount), text: [e.category, e.notes].filter(Boolean).join(" · "), source: "expense" })),
+    ...expenses.map(e => ({ id: e.id, date: e.date, account_id: holds(e) ? e.account_id : known(e.account_id), currency: e.amount_fc != null ? e.currency : undefined, amount: -(holds(e) ? num(e.amount_fc) : num(e.amount)), base: -num(e.amount), text: [e.category, e.notes].filter(Boolean).join(" · "), source: "expense" })),
   ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const balance = Object.fromEntries(accounts.map(a => [a.id, num(a.opening_balance)]));
   let unassigned = 0;

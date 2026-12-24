@@ -23,10 +23,11 @@ export const hasUnsaved = () => current();
 // ── Company settings, one value at a time, so two people can change different ones ──
 const json = canonical;
 function settingsNow() {
-  const { lists = {}, ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
+  const { lists = {}, riderRates = [], ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
   for (const [k, v] of Object.entries(CONFIG.company)) m.set(`company/${k}`, v);
   for (const [k, v] of Object.entries(rest)) m.set(`settings/${k}`, v);
   for (const [k, v] of Object.entries(lists)) m.set(`lists/${k}`, v);
+  for (const r of riderRates) m.set(`rates/${r.since}`, r);   // a history: both people's changes stay in it
   return m;
 }
 function putSettings(changes) {
@@ -34,10 +35,12 @@ function putSettings(changes) {
   for (const [path, v] of changes) {
     const [where, k] = path.split("/");
     if (where === "company") company[k] = v; else if (!k) top[where] = v;
+    else if (where === "rates") s.riderRates = [...(s.riderRates || []).filter(r => r.since !== k), ...(v ? [v] : [])].sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
     else { const into = where === "lists" ? s.lists : s; if (v === undefined) delete into[k]; else into[k] = v; }
   }
   setCompany(company); setConfig({ ...top, settings: s });
 }
+const DECIDING = ["settings/costing", "settings/flows"];
 const differing = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(k => json(a.get(k)) !== json(b.get(k)));
 
 const browser = typeof window !== "undefined" && typeof document !== "undefined" && !!document.querySelector;
@@ -94,7 +97,11 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
       const taken = currencyUse(getDb()).locked, holds = moves && !taken && change(switched[0])[1] === base, groups = switched.map(e => e.group);
       if (moves && !holds) { log = log.filter(e => !groups.includes(e.group)); skip(`${taken ? `A colleague recorded an entry in ${base}` : `A colleague changed the currency of your books to ${base}`} at the same time, so the currency of your books was not changed to ${ours}. The other settings you saved with it were not kept either.`); }
       const clean = exportDb(), amounts = db => currencyUse(db).documents.reduce((n, x) => n + x.count, 0), isRate = e => ["fx_rates", "fx_history"].includes(e.params?.table);
-      result = replay(log.filter(e => !e.settings));
+      // How stock is costed and which steps orders take decide what an action does, so our own change of them counts from
+      // when it was made. It is put back after that: whether it stays is settled below, with the other settings.
+      const before = DECIDING.map(path => [path, settingsNow().get(path)]);
+      result = replay(log, changes => putSettings(changes.filter(([path, was]) => DECIDING.includes(path) && json(settingsNow().get(path)) === json(was)).map(([path, , v]) => [path, v])));
+      putSettings(before);
       if (ours !== base && !holds && (amounts(getDb()) > amounts(clean) || log.some(isRate))) {
         loadDb(clean, edition); result = { entries: [], notes: [] };
         skip(moves ? `What you had just entered in ${ours} was not saved, because your books are in ${base}. Please enter it again in ${base}.` : `A colleague changed the currency of your books from ${ours} to ${base} at the same time, so what you had just entered was not saved. Please enter it again in ${base}.`);

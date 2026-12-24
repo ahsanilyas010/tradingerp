@@ -3,12 +3,13 @@
 // State lives in memory for the session and resets on reload.
 import { buildSeed } from "./seed.js";
 import { PROFILES } from "./profiles.js";
-import { completeProduction, costInvoiceLines, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
+import { completeProduction, costInvoiceLines, costOut, invoiceFigures, invoiceLookup, issueMaterials, leftAfter, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
+import { stepName } from "../lib/flows.js";
 import { taxesOn } from "../lib/taxes.js";
-import { creditOf, dueFcOn, dueOn, paidIndex, releasePayments, removePayment, resettle, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
+import { creditOf, dueFcOn, dueOn, freeStuck, paidIndex, releasePayments, releaseVoided, removePayment, resettle, resettlePurchase, restoreVoided, savePayment, settledOn, settleInvoices, unusedFc, useCredit } from "./settleRules.js";
 
 let DB = null;
 let CURRENT_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
@@ -97,12 +98,12 @@ function perform(action, params) {
     case "areas": out = [...db.areas].sort((a, b) => (a.city || "").localeCompare(b.city || "")); break;
     case "store_assignments": out = db.store_assignments; break;
     case "rider_areas": out = db.rider_areas; break;
-    case "report_orders": { const s = sinceDays(Number(params.days) || 30); out = db.orders.filter(o => o.created_at >= s).map(({ id, rider_id, total_value, incentive, status, created_at }) => ({ id, rider_id, total_value, incentive, status, created_at })); break; }
+    case "report_orders": { const s = sinceDays(Number(params.days) || 30); out = db.orders.filter(o => o.created_at >= s).map(({ id, rider_id, total_value, incentive, status, created_at, did, step_after }) => ({ id, rider_id, total_value, incentive, status, created_at, did, step_after })); break; }
     case "report_items": { const s = sinceDays(Number(params.days) || 30); const ids = new Set(db.orders.filter(o => o.created_at >= s).map(o => o.id)); out = db.order_items.filter(i => ids.has(i.order_id)).map(({ product_id, product_name, quantity, total }) => ({ product_id, product_name, quantity, total })); break; }
     case "app_settings": out = db.app_settings; break;
     case "upsert_setting": upsertRow("app_settings", { key: params.key, value: params.value, updated_at: nowIso() }, "key"); log("Setting updated", `${params.key} = ${params.value}`); out = null; break;
     case "push_subscriptions_count": out = db.push_subscriptions.length; break;
-    case "update_order_status": { const o = byId("orders", params.id); if (o) o.status = params.status; log("Order status", `#${o?.order_no} → ${params.status}`); out = null; break; }
+    case "update_order_status": { const o = byId("orders", params.id); if (o) Object.assign(o, params); log("Order status", `#${o?.order_no} → ${params.step_name || stepName("rider_order", params.status)}`); out = null; break; }
     case "update_store": { const { id, ...f } = params; const s = byId("stores", id); if (s) Object.assign(s, f); out = null; break; }
     case "delete_store": removeRow("stores", params.id); log("Store deleted", params.id); out = null; break;
     case "add_store": db.stores.push({ id: uuid(), created_at: nowIso(), ...params.store }); log("Store added", params.store?.name); out = null; break;
@@ -134,7 +135,7 @@ function perform(action, params) {
     case "invoice_items": out = db.invoice_items.filter(i => i.invoice_id === params.invoice_id); break;
     case "upsert_invoice": {
       const { items, ...rest } = params.invoice, header = given(rest);
-      const existing = byId("invoices", header.id);
+      const existing = byId("invoices", header.id), before = { status: existing?.status, total: existing?.total }, wasVoid = before.status === "VOIDED";
       if (existing) guardReturned(db, header.id, { header, items });
       if (existing && header.currency !== undefined && (header.currency || null) !== (existing.currency || null) && paidIndex(db, "Received").get(header.id)) throw new Error(`${header.id} already has a payment, so its currency cannot change`);
       if (existing) Object.assign(existing, header); else db.invoices.unshift({ pdf_url: "", notes: "", moves_stock: true, ...noTaxes(), ...header });
@@ -148,7 +149,11 @@ function perform(action, params) {
       const inv = byId("invoices", header.id);
       const foreign = inv.total_fc != null;
       if (foreign) resettle(db, inv, db.returns.filter(r => r.counted && (r.gas_invoice_id === inv.id || r.allocations?.some(a => a.ref === inv.id))), r => creditReturn(db, r));
-      if (inv.status !== "Paid" && inv.status !== "VOIDED") {
+      const credit = r => creditReturn(db, r), restored = wasVoid && inv.status !== "VOIDED";
+      if (!foreign && inv.status === "VOIDED" && !wasVoid) releaseVoided(db, inv, credit, before);
+      else if (!foreign && restored) restoreVoided(db, inv, credit);
+      if (restored || (inv.status !== "Paid" && inv.status !== "VOIDED")) {
+        if (!foreign) freeStuck(db, inv.cust_id, credit);
         if (!foreign) useCredit(db, "Received", inv.cust_id);
         db.returns.filter(r => r.counted && r.cust_id === inv.cust_id && (r.total_fc != null ? unusedFc(creditOf(r)) > 0 : r.total > (r.allocations || []).reduce((s, a) => s + a.amount, 0))).forEach(r => { creditReturn(db, r); settleInvoices(db, r.allocations.map(a => a.ref)); });
       }
@@ -159,22 +164,26 @@ function perform(action, params) {
     // Counts and corrections, and screens that move stock themselves. `ordered: true` means goods bought earlier have arrived.
     case "adjust_stock": {
       const p = byId("products", params.pid); if (!p) throw new Error("Product not found");
-      const delta = Number(params.delta);
-      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost);
-      log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock };
+      const delta = Number(params.delta), billed = params.invoice_id && db.invoice_items.find(i => i.invoice_id === params.invoice_id && i.product_id === p.id)?.unit_cost;
+      // Goods that were invoiced before they left go at the cost on the invoice.
+      const unit_cost = delta < 0 ? Number(params.unit_cost) || billed || costOut(p, -delta) : undefined;
+      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost });
+      else { const at = moveStock(p, delta, params.unit_cost ?? billed, { back: !!params.back }); if (delta < 0 && billed) leftAfter(byId("invoices", params.invoice_id), -delta, billed, at); }
+      log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock, unit_cost };
     }
     case "stock_summary": out = stockSummary(db); break;
     case "issue_materials": { const mo = byId("production_orders", params.id); if (!mo) throw new Error("Production order not found"); issueMaterials(db, mo); log("Materials issued", mo.id); out = mo; break; }
     case "complete_production": { const mo = byId("production_orders", params.id); if (!mo) throw new Error("Production order not found"); completeProduction(db, mo, params.scrap); log("Production completed", `${mo.id} · ${mo.produced} good`); out = mo; break; }
-    case "purchases": { let rows = sortDesc(db.vendors_purchases, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.vendor_id) rows = rows.filter(p => p.vendor_id === params.vendor_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = purchaseLookup(db), paid = paidIndex(db, "Made"); out = rows.map(x => ({ ...x, ...purchaseFigures(x, look), paid: paid.get(x.id) || 0 })); break; }
+    case "purchases": { let rows = sortDesc(db.vendors_purchases, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.vendor_id) rows = rows.filter(p => p.vendor_id === params.vendor_id); if (params.limit) rows = rows.slice(0, Number(params.limit)); const look = purchaseLookup(db), paid = paidIndex(db, "Made"), foreign = x => { const { fc } = settledOn(db, "Made", x.id); return { paid_fc: fc, due_fc: dueFcOn(x, fc) }; }; out = rows.map(x => ({ ...x, ...purchaseFigures(x, look), paid: paid.get(x.id) || 0, due: Math.max(0, x.total - (paid.get(x.id) || 0)), ...(x.total_fc != null ? foreign(x) : {}) })); break; }
     case "purchase_items": out = db.purchase_items.filter(i => i.purchase_id === params.purchase_id); break;
     case "upsert_purchase": {
-      const { items, ...header } = params.purchase;
-      const isNew = !byId("vendors_purchases", header.id);
+      const { items, ...rest } = params.purchase, header = given(rest), old = byId("vendors_purchases", header.id), isNew = !old;
+      if (old && header.currency !== undefined && (header.currency || null) !== (old.currency || null) && paidIndex(db, "Made").get(header.id)) throw new Error(`${header.id} already has a payment, so its currency cannot change`);
       const r = upsertRow("vendors_purchases", isNew ? { status: "Received", moves_stock: true, ...noTaxes(), ...header } : header);
       if (items?.length) { db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== header.id); items.forEach(it => db.purchase_items.push({ id: uuid(), ...it, purchase_id: header.id })); }
       syncPurchase(db, byId("vendors_purchases", header.id));
-      useCredit(db, "Made", byId("vendors_purchases", header.id).vendor_id);
+      const pur = byId("vendors_purchases", header.id);
+      if (pur.total_fc != null) resettlePurchase(db, pur); else useCredit(db, "Made", pur.vendor_id);
       log(r === "inserted" ? "Purchase created" : "Purchase updated", header.id); out = null; break;
     }
     case "delete_purchase": { const pur = byId("vendors_purchases", params.id); if (pur) undoPurchase(db, pur); removeRow("vendors_purchases", params.id); releasePayments(db, params.id); log("Purchase deleted", params.id); db.purchase_items = db.purchase_items.filter(i => i.purchase_id !== params.id); out = null; break; }
@@ -182,7 +191,7 @@ function perform(action, params) {
     case "upsert_payment": { const pay = { ...params.payment }; if (pay.type === "Paid") pay.type = "Made"; if (pay.account_id === undefined && !byId("payments", pay.id)) pay.account_id = usualAccount(db.bank_accounts, pay.amount_fc == null ? CONFIG.currency : pay.currency, pay.method); savePayment(db, pay); log("Payment recorded", `${pay.id} · ${pay.type} · ${pay.amount}`); out = null; break; }
     case "delete_payment": removePayment(db, params.id); log("Payment deleted", params.id); out = null; break;
     case "expenses": { let rows = sortDesc(db.expenses, "date"); if (params.days) { const s = sinceDays(Number(params.days)).slice(0, 10); rows = rows.filter(i => i.date >= s); } if (params.category) rows = rows.filter(e => e.category === params.category); out = params.limit ? rows.slice(0, Number(params.limit)) : rows; break; }
-    case "upsert_expense": upsertRow("expenses", { by: again?.by || CURRENT_USER.email, ...(params.expense.account_id === undefined && !byId("expenses", params.expense.id) ? { account_id: usualAccount(db.bank_accounts, CONFIG.currency) } : {}), ...params.expense }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
+    case "upsert_expense": upsertRow("expenses", { by: again?.by || CURRENT_USER.email, ...(params.expense.account_id === undefined && ("account_id" in params.expense || !byId("expenses", params.expense.id)) ? { account_id: usualAccount(db.bank_accounts, params.expense.amount_fc == null ? CONFIG.currency : params.expense.currency) } : {}), ...given(params.expense) }); log("Expense saved", `${params.expense?.category} · ${params.expense?.amount}`); out = null; break;
     case "delete_expense": removeRow("expenses", params.id); log("Expense deleted", params.id); out = null; break;
     case "bulk_import_financial": { const counts = {}; ["customers", "vendors", "invoices", "payments", "expenses"].forEach(t => { (params[t] || []).forEach(r => upsertRow(t, r)); counts[t] = (params[t] || []).length; }); (params.purchases || []).forEach(r => upsertRow("vendors_purchases", r)); counts.purchases = (params.purchases || []).length; emit(); return { success: true, counts }; }
     case "merge_customers": {

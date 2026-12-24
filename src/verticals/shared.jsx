@@ -5,8 +5,10 @@ import { G, Badge, Inp, Sel, Btn, Kpi, Modal, TblWrap, todayStr, ageDaysOf, vali
 import { sbPost } from "../data/mockApi.js";
 import { balanceSheet, buildJournal, trialBalance } from "../data/stockRules.js";
 import { BANK_PURPOSES, bankBook, cashOf, openingRate } from "../data/bankRules.js";
-import { RatesCard, rememberRate, useFx, useRateField } from "./money.jsx";
-import { CONFIG, fmt, fmtCur, dayStr } from "../lib/config.js";
+import { CurrencySel, RatesCard, rememberRate, useFx, useRateField } from "./money.jsx";
+import { AccountSel } from "../apt/AccountSel.jsx";
+import { byCurrency } from "../lib/exportCalc.js";
+import { CONFIG, fmt, fmtCur, dayStr, roundMoney } from "../lib/config.js";
 import { CURRENCIES, currencyName } from "../lib/currency.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { CountUp } from "../ui/motion.jsx";
@@ -38,7 +40,7 @@ export const Search = ({ value, onChange, placeholder }) => (
 );
 export const Pill = ({ text, color, bg }) => <span style={{ background: bg || G.pale, color: color || G.dark, padding: "2px 9px", borderRadius: 20, fontSize: 10, fontWeight: 700, whiteSpace: "nowrap" }}>{text}</span>;
 export const STATUS_COLORS = { Open: [G.blue, G.sky], Pending: [G.amber, "#FFF4E5"], Cleared: [G.mid, G.pale], Deposited: [G.blue, G.sky], Bounced: [G.red, G.pink], Active: [G.mid, G.pale], Paused: [G.amber, "#FFF4E5"], Completed: [G.mid, G.pale], "In Progress": [G.blue, G.sky], Planned: [G.muted, "#EEF2F3"], "On Hold": [G.amber, "#FFF4E5"], QC: [G.purple, "#F3E5F5"], Planning: [G.muted, "#EEF2F3"], Draft: [G.muted, "#EEF2F3"], Sent: [G.blue, G.sky], Accepted: [G.mid, G.pale], Rejected: [G.red, G.pink], Expired: [G.muted, "#EEF2F3"], Confirmed: [G.blue, G.sky], Picking: [G.purple, "#F3E5F5"], Dispatched: [G.amber, "#FFF4E5"], Delivered: [G.mid, G.pale], Invoiced: [G.mid, G.pale], Settled: [G.mid, G.pale], "Documents Received": [G.purple, "#F3E5F5"], Running: [G.mid, G.pale], Maintenance: [G.amber, "#FFF4E5"], Closed: [G.muted, "#EEF2F3"], Refunded: [G.red, G.pink] };
-export const SPill = ({ s }) => { const [c, b] = STATUS_COLORS[s] || [G.dark, G.pale]; return <Pill text={s} color={c} bg={b} />; };
+export const SPill = ({ s, text = s }) => { const [c, b] = STATUS_COLORS[s] || [G.dark, G.pale]; return <Pill text={text} color={c} bg={b} />; };
 export const useTable = (table, deps = []) => {
   const [rows, setRows] = useState([]); const [loading, setLoading] = useState(true); const [tick, setTick] = useState(0);
   useEffect(() => { let on = true; setLoading(true); sbPost("list", { table }).then(d => { if (on) setRows(d || []); }).finally(() => on && setLoading(false)); return () => { on = false; }; }, [table, tick, ...deps]); // eslint-disable-line
@@ -185,43 +187,62 @@ export const BankPage = ({ ctx }) => {
 };
 
 // ── Cheques (post-dated cheque tracker) ──
+const isAbroad = r => !!r.currency && r.currency !== CONFIG.currency;
+const chequeMoney = r => fmtCur(r.amount, r.currency || CONFIG.currency);
+const ClearCheque = ({ ctx, fx, cheque: r, onClose, onClear }) => {
+  const { rate, field } = useRateField(fx, r.currency, { label: "Rate that day" }), [account_id, setAccount] = useState(undefined), [busy, setBusy] = useState(false);
+  const save = async () => { if (!(rate > 0)) return ctx.notify(`Enter the exchange rate for ${r.currency}`, "err"); setBusy(true); try { await onClear({ rate, account_id }); } finally { setBusy(false); } };
+  return (
+    <Modal title={`🧾 Cheque ${r.number} cleared`} onClose={onClose}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ fontSize: 12 }}><b>{chequeMoney(r)}</b> {r.type === "Received" ? "from" : "to"} {r.party_name}{rate > 0 && <>, worth <b>{fmt(r.amount * rate)}</b> in your books</>}</div>
+      {field}
+      <AccountSel label={r.type === "Received" ? "Received into" : "Paid from"} currency={r.currency} method="Cheque" value={account_id} onChange={setAccount} />
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={onClose}>Cancel</Btn><Btn v="success" disabled={busy} onClick={save}>💾 Record payment</Btn></div>
+    </div></Modal>
+  );
+};
 export const ChequesPage = ({ ctx }) => {
   const [rows, reload] = useTable("cheques", [ctx.dataVersion]);
   const [filter, setFilter] = useState("All"); const [modal, setModal] = useState(false);
-  const [f, setF] = useState({ type: "Received", party_id: "", number: "", bank: startWith("banks", "HBL"), amount: "", date: todayStr(), due_date: todayStr() });
+  const [f, setF] = useState({ type: "Received", party_id: "", number: "", bank: startWith("banks", "HBL"), amount: "", date: todayStr(), due_date: todayStr(), currency: CONFIG.currency });
+  const fx = useFx(ctx), [clearing, setClearing] = useState(null);
   const today = todayStr();
   const fil = rows.filter(r => filter === "All" || r.status === filter || (filter === "Due Soon" && r.status !== "Cleared" && r.status !== "Bounced" && r.due_date <= dayStr(Date.now() + 7 * 864e5)));
   // A cleared cheque is money in (or out), so it is recorded as a payment. Until then it changes no balance.
-  const setStatus = async (r, status) => {
+  // One in a foreign currency is worth what the rate is on the day it clears, so that is asked first (`got`).
+  const setStatus = async (r, status, got) => {
+    if (status === "Cleared" && isAbroad(r) && !got && !ctx.payments.some(p => p.id === `PAY-${r.id}`)) return setClearing(r);
+    const fc = got ? { currency: r.currency, amount_fc: Number(r.amount), fx_rate: got.rate, account_id: got.account_id, ...(ctx.vertical?.key === "exporter" && r.type !== "Received" ? { kind: "Advance" } : {}) } : {};
     const type = r.type === "Received" ? "Received" : "Made", id = `PAY-${r.id}`;
     let pay = status === "Cleared" && !ctx.payments.some(p => p.id === id);
-    if (pay && ctx.payments.some(p => p.partyId === r.party_id && p.type === type && p.method === "Cheque" && Number(p.amount) === Number(r.amount)))
-      pay = confirm(`A cheque payment of ${fmt(r.amount)} for ${r.party_name} is already recorded. Record this one as another payment?`);
+    if (pay && ctx.payments.some(p => p.partyId === r.party_id && p.type === type && p.method === "Cheque" && (isAbroad(r) ? p.currency === r.currency && Number(p.amount_fc) === Number(r.amount) : p.amount_fc == null && Number(p.amount) === Number(r.amount))))
+      pay = confirm(`A cheque payment of ${chequeMoney(r)} for ${r.party_name} is already recorded. Record this one as another payment?`);
     await sbPost("upsert", { table: "cheques", label: "Cheque", row: { ...r, status } });
-    if (pay) { await sbPost("upsert_payment", { payment: { id, date: todayStr(), type, party_id: r.party_id, amount: Number(r.amount), method: "Cheque", notes: `Cheque ${r.number} cleared` } }); await ctx.loadData(true); }
-    ctx.notify(pay ? `✅ ${r.id} cleared, ${fmt(r.amount)} recorded as a payment` : `✅ ${r.id} marked ${status}`); reload();
+    if (pay) { await sbPost("upsert_payment", { payment: { id, date: todayStr(), type, party_id: r.party_id, amount: got ? roundMoney(r.amount * got.rate) : Number(r.amount), method: "Cheque", notes: `Cheque ${r.number} cleared`, ...fc } }); if (got) { await rememberRate(fx, r.currency, got.rate); ctx.bump(); } await ctx.loadData(true); }
+    ctx.notify(pay ? `✅ ${r.id} cleared, ${chequeMoney(r)} recorded as a payment` : `✅ ${r.id} marked ${status}`); setClearing(null); reload();
   };
   const save = async () => {
     if (!f.party_id || !f.number || !validNum(f.amount) || +f.amount <= 0) return ctx.notify("Fill party, cheque number and amount", "err");
     const party = (f.type === "Received" ? ctx.customers : ctx.vendors).find(p => p.id === f.party_id);
     await sbPost("upsert", { table: "cheques", prefix: "CHQ", label: "Cheque", row: { ...f, amount: +f.amount, party_name: party?.name, status: "Pending" } }); ctx.notify("✅ Cheque added"); setModal(false); reload();
   };
-  const sum = s => rows.filter(r => r.status === s).reduce((a, r) => a + r.amount, 0);
+  const sum = s => byCurrency(rows.filter(r => r.status === s).map(r => ({ currency: r.currency || CONFIG.currency, fc: Number(r.amount) || 0 }))).map(x => fmtCur(x.fc, x.currency)).join(" + ") || fmt(0);
   return (
     <div>
       <Toolbar>{["All", "Pending", "Deposited", "Cleared", "Bounced", "Due Soon"].map(s => <button key={s} onClick={() => setFilter(s)} style={{ padding: "5px 11px", borderRadius: 20, border: `1.5px solid ${filter === s ? G.dark : G.border}`, background: filter === s ? G.dark : G.bg, color: filter === s ? G.white : G.ink, fontSize: 10, fontWeight: 700, cursor: "pointer" }}>{s}</button>)}<div style={{ flex: 1 }} /><Btn sm onClick={() => setModal(true)}>+ Add Cheque</Btn></Toolbar>
-      <Grid cols={4}><Stat l="Pending (PDC)" v={fmt(sum("Pending"))} c={G.amber} /><Stat l="Deposited" v={fmt(sum("Deposited"))} c={G.blue} /><Stat l="Cleared" v={fmt(sum("Cleared"))} c={G.mid} /><Stat l="Bounced" v={fmt(sum("Bounced"))} c={G.red} sub={`${rows.filter(r => r.status === "Bounced").length} cheques`} /></Grid>
+      <Grid cols={4}><Stat l="Pending (PDC)" v={sum("Pending")} c={G.amber} /><Stat l="Deposited" v={sum("Deposited")} c={G.blue} /><Stat l="Cleared" v={sum("Cleared")} c={G.mid} /><Stat l="Bounced" v={sum("Bounced")} c={G.red} sub={`${rows.filter(r => r.status === "Bounced").length} cheques`} /></Grid>
       <Card title="Cheque Register">
-        <TblWrap compact heads={["ID", "Type", "Party", "Cheque #", "Bank", "Amount", "Due", "Status", "Actions"]} rows={fil.map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r.id}</b>, <Pill text={r.type} color={r.type === "Received" ? G.mid : G.purple} bg={r.type === "Received" ? G.pale : "#F3E5F5"} />, <span style={{ fontSize: 11, fontWeight: 600 }}>{r.party_name}</span>, <span style={{ fontSize: 10 }}>{r.number}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.bank}</span>, <b style={{ fontSize: 11 }}>{fmt(r.amount)}</b>, <span style={{ fontSize: 10, fontWeight: 700, color: r.due_date < today && r.status === "Pending" ? G.red : G.muted }}>{r.due_date}</span>, <SPill s={r.status} />, <div style={{ display: "flex", gap: 4 }}>{r.status === "Pending" && <Btn sm v="secondary" onClick={() => setStatus(r, "Deposited")}>Deposit</Btn>}{r.status === "Deposited" && <><Btn sm v="success" onClick={() => setStatus(r, "Cleared")}>Cleared</Btn><Btn sm v="danger" onClick={() => setStatus(r, "Bounced")}>Bounced</Btn></>}{r.status === "Bounced" && <Btn sm v="ghost" onClick={() => setStatus(r, "Pending")}>Re-present</Btn>}</div>])} />
+        <TblWrap compact heads={["ID", "Type", "Party", "Cheque #", "Bank", "Amount", "Due", "Status", "Actions"]} rows={fil.map(r => [<b style={{ fontSize: 11, color: G.dark }}>{r.id}</b>, <Pill text={r.type} color={r.type === "Received" ? G.mid : G.purple} bg={r.type === "Received" ? G.pale : "#F3E5F5"} />, <span style={{ fontSize: 11, fontWeight: 600 }}>{r.party_name}</span>, <span style={{ fontSize: 10 }}>{r.number}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.bank}</span>, <b style={{ fontSize: 11 }}>{chequeMoney(r)}</b>, <span style={{ fontSize: 10, fontWeight: 700, color: r.due_date < today && r.status === "Pending" ? G.red : G.muted }}>{r.due_date}</span>, <SPill s={r.status} />, <div style={{ display: "flex", gap: 4 }}>{r.status === "Pending" && <Btn sm v="secondary" onClick={() => setStatus(r, "Deposited")}>Deposit</Btn>}{r.status === "Deposited" && <><Btn sm v="success" onClick={() => setStatus(r, "Cleared")}>Cleared</Btn><Btn sm v="danger" onClick={() => setStatus(r, "Bounced")}>Bounced</Btn></>}{r.status === "Bounced" && <Btn sm v="ghost" onClick={() => setStatus(r, "Pending")}>Re-present</Btn>}</div>])} />
       </Card>
       {modal && <Modal title="🧾 Add Cheque" onClose={() => setModal(false)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Sel label="Type" value={f.type} onChange={e => setF(p => ({ ...p, type: e.target.value, party_id: "" }))}><option>Received</option><option>Issued</option></Sel>
           <Sel label={f.type === "Received" ? "Customer" : "Vendor"} value={f.party_id} onChange={e => setF(p => ({ ...p, party_id: e.target.value }))}><option value="">— Select —</option>{(f.type === "Received" ? ctx.customers : ctx.vendors).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel>
           <Inp label="Cheque Number" value={f.number} onChange={e => setF(p => ({ ...p, number: e.target.value }))} /><Sel label="Bank" value={f.bank} onChange={e => setF(p => ({ ...p, bank: e.target.value }))}>{options("banks", f.bank).map(b => <option key={b}>{b}</option>)}</Sel>
-          <Inp label="Amount" type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} /><Inp label="Due Date" type="date" value={f.due_date} onChange={e => setF(p => ({ ...p, due_date: e.target.value }))} />
+          <Inp label={`Amount (${f.currency})`} type="number" value={f.amount} onChange={e => setF(p => ({ ...p, amount: e.target.value }))} /><CurrencySel fx={fx} all value={f.currency} onChange={c => setF(p => ({ ...p, currency: c }))} /><Inp label="Due Date" type="date" value={f.due_date} onChange={e => setF(p => ({ ...p, due_date: e.target.value }))} />
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setModal(false)}>Cancel</Btn><Btn onClick={save}>💾 Save</Btn></div></div></Modal>}
+      {clearing && <ClearCheque ctx={ctx} fx={fx} cheque={clearing} onClose={() => setClearing(null)} onClear={got => setStatus(clearing, "Cleared", got)} />}
     </div>
   );
 };
@@ -251,7 +272,7 @@ export const CashFlowPage = ({ ctx }) => {
 export const LedgerPage = ({ ctx }) => {
   const [view, setView] = useState("journal"); const [accounts] = useTable("bank_accounts", [ctx.dataVersion]), [txs] = useTable("bank_transactions", [ctx.dataVersion]);
   const fx = useFx(ctx), book = useMemo(() => bankBook({ accounts, transactions: txs, payments: ctx.payments, expenses: ctx.expenses, currency: CONFIG.currency, rateAt: fx.rateAt }), [accounts, txs, ctx.payments, ctx.expenses, fx]);
-  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, returns: ctx.returns, customers: ctx.customers, vendors: ctx.vendors, accounts: book.valued, bank: book.typed, partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, ctx.returns, book]); // eslint-disable-line
+  const journal = useMemo(() => buildJournal({ invoices: ctx.invoices, purchases: ctx.purchases, payments: ctx.payments, expenses: ctx.expenses, returns: ctx.returns, variances: ctx.stock?.variances, customers: ctx.customers, vendors: ctx.vendors, accounts: book.valued, bank: book.typed, partyName: id => ctx.custMap[id]?.name || ctx.vendMap[id]?.name || id }), [ctx.invoices, ctx.payments, ctx.purchases, ctx.expenses, ctx.customers, ctx.vendors, ctx.returns, ctx.stock, book]); // eslint-disable-line
   const tb = useMemo(() => trialBalance(journal), [journal]);
   const bs = balanceSheet({ tb, stock: ctx.stock || {} });
   const printTb = () => openPrintable("Trial Balance", `<table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr>${tb.map(r => `<tr><td>${r.acc}</td><td class="r">${fmt(r.dr)}</td><td class="r">${fmt(r.cr)}</td><td class="r">${fmt(r.bal)}</td></tr>`).join("")}</table>`);
@@ -299,8 +320,8 @@ export const AlertsPage = ({ ctx }) => {
   ctx.unpaidInv.filter(i => ageBand(ageDaysOf(i)) === 3).forEach(i => alerts.push({ sev: "high", t: `Invoice ${i.id} is ${ageDaysOf(i)} days overdue`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
   ctx.unpaidInv.filter(i => ageBand(ageDaysOf(i)) === 2).forEach(i => alerts.push({ sev: "med", t: `Invoice ${i.id} overdue (${ageDaysOf(i)}d)`, d: `${i.custName} · ${fmt(i.due)}`, tab: "invoices" }));
   ctx.lowStock.forEach(p => alerts.push({ sev: p.stock === 0 ? "high" : "med", t: p.stock === 0 ? `Out of stock: ${p.pname}` : `Low stock: ${p.pname} (${p.stock} left, min ${p.minStock})`, d: "Reorder from vendor", tab: "inventory" }));
-  cheques.filter(c => c.status === "Bounced").forEach(c => alerts.push({ sev: "high", t: `Cheque ${c.number} bounced`, d: `${c.party_name} · ${fmt(c.amount)}`, tab: "cheques" }));
-  cheques.filter(c => c.status === "Pending" && c.due_date <= today).forEach(c => alerts.push({ sev: "med", t: `Cheque ${c.number} due for deposit`, d: `${c.party_name} · ${fmt(c.amount)} · due ${c.due_date}`, tab: "cheques" }));
+  cheques.filter(c => c.status === "Bounced").forEach(c => alerts.push({ sev: "high", t: `Cheque ${c.number} bounced`, d: `${c.party_name} · ${chequeMoney(c)}`, tab: "cheques" }));
+  cheques.filter(c => c.status === "Pending" && c.due_date <= today).forEach(c => alerts.push({ sev: "med", t: `Cheque ${c.number} due for deposit`, d: `${c.party_name} · ${chequeMoney(c)} · due ${c.due_date}`, tab: "cheques" }));
   ctx.ap.filter(r => r.balance > 200000).forEach(r => alerts.push({ sev: "low", t: `Large payable to ${r.vendorName}`, d: fmt(r.balance), tab: "arap" }));
   ctx.customers.filter(c => c.credit_limit && (ctx.ar.find(r => r.custId === c.id)?.balance || 0) > c.credit_limit).forEach(c => alerts.push({ sev: "med", t: `${c.name} over credit limit`, d: `Limit ${fmt(c.credit_limit)} · owes ${fmt(ctx.ar.find(r => r.custId === c.id)?.balance)}`, tab: "customers" }));
   const sevC = { high: [G.red, G.pink], med: [G.amber, "#FFF4E5"], low: [G.blue, G.sky] };

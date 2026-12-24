@@ -19,7 +19,6 @@ export const GOODS_TYPES = ["Garments & Textiles", "Cosmetics & Personal Care", 
 export const FREIGHT_MODES = ["Air", "Sea"];
 export const ARRIVAL_CITIES = ["Lahore", "Karachi", "Islamabad"];
 export const DELIVERY_CITIES = ["Lahore", "Islamabad", "Rawalpindi", "Karachi", "Faisalabad", "Peshawar", "Multan", "Sialkot", "Gujranwala"];
-export const CONSIGNMENT_STAGES = ["Sourcing", "Packed", "With Cargo Co.", "In Transit", "Arrived", "Local Delivery", "Delivered"];
 export const LOCAL_BASIS = { kg: "Per kg", carton: "Per carton", trip: "Flat per trip" };
 
 // ── Currency ──

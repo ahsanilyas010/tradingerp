@@ -121,6 +121,12 @@ test("signing out saves without waiting for an open form", async () => {
   const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start(); open = true; land();
   await customer({ id: "C3", name: "Mine" }); await p.flush(); assert.equal(online().customers.length, 3);
 });
+test("the cost of dispatched goods stays on the order when a colleague saved something else", async () => {
+  const items = [{ product_id: "P-001", qty: 10, rate: 5 }]; await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", customer: "Ali", status: "Picking", items } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
+  const land = await colleague(() => invoice("INV-1001", 1)); start({ poll: 10 }); open = true; land(); await settle(); click();
+  await sbPost("adjust_stock", { pid: "P-001", delta: -10, sale: true }); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Dispatched", items: [{ ...items[0], unit_cost: 7 }] } }); open = false; await settle();
+  const so = getDb().sales_orders.find(o => o.id === "SO-1"); assert.equal(so.status, "Dispatched"); assert.equal(so.items[0].unit_cost, 7);
+});
 test("an order that both dispatched leaves stock once, and the whole second click is left out", async () => {
   await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", customer: "Ali", status: "Picking" } }); saved = { snapshot: { ...saved.snapshot, db: exportDb() }, version: 2 };
   const dispatch = async () => { await sbPost("adjust_stock", { pid: "P-001", delta: -10 }); await sbPost("upsert", { table: "sales_orders", row: { id: "SO-1", status: "Dispatched" } }); };
@@ -174,6 +180,19 @@ test("different company settings are both kept, the same one keeps theirs", asyn
   const { company, config } = saved.snapshot;
   assert.deepEqual([company.phone, config.taxRate, config.settings.lists.units, config.settings.lists.payMethods], ["2", 5, ["kg", "box"], ["Cash"]]);
   assert.equal(notes.length, 1); p.useMine(notes[0]); await settle(); assert.deepEqual(saved.snapshot.config.settings.lists.units, ["ton"]); assert.equal(CONFIG.taxRate, 5);
+});
+test("two people's rider commission changes both stay in the history", async () => {
+  const rate = (since, first) => ({ first, large: 2, small: 1, from: 9, since }), ten = "2026-12-01T10:00:00.000Z", five = "2026-12-01T10:05:00.000Z";
+  openWorkspace({ ...ws, tenant: { ...ws.tenant, edition: "distribution" } }, copy(saved.snapshot));
+  const land = await colleague(async () => {}, { settings: { lists: {}, riderRates: [rate(five, 7)] } }); start(); land();
+  setConfig({ settings: { lists: {}, riderRates: [rate(ten, 5)] } }); await settle();
+  assert.deepEqual(saved.snapshot.config.settings.riderRates.map(r => [r.since, r.first]), [[ten, 5], [five, 7]]); assert.equal(notes.length, 0);
+});
+test("a void undone while a colleague's payment came in is undone", async () => {
+  await sbPost("upsert_payment", { payment: { id: "PAY-0", date: "2026-12-23", type: "Received", party_id: "C1", amount: 20 } }); saved.snapshot.db = copy(exportDb());
+  const land = await colleague(() => sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", amount: 50 } })); start(); land();
+  click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", status: "VOIDED", total: 0 } }); click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", status: "Partial", total: 200 } }); await settle();
+  const i = get("invoices", "INV-1000"); assert.deepEqual([i.status, i.total, notes], ["Partial", 200, []]); assert.equal(i.void_was, undefined);
 });
 test("many people saving at once all get through", async () => {
   start(); let n = 0; const again = () => { saved = { snapshot: { ...copy(saved.snapshot), db: { ...online(), vendors: [...online().vendors, { id: `V${++n}`, name: "v" }] } }, version: saved.version + 1 }; if (n < 5) fail.before = again; };
@@ -271,6 +290,54 @@ test("two payments in foreign currency: one invoice is not paid twice, parts tha
   saved = base; openWorkspace(ws, copy(saved.snapshot)); land = await colleague(() => settleFc("PAY-1", "PO-1", 40, 305)); start(); land(); click(); await settleFc("PAY-2", "PO-1", 60, 310); await settle(300);
   assert.deepEqual(online().payments.map(p => p.amount_fc).sort(), [40, 60]); assert.deepEqual(notes, []);
 });
+// ── Buying in a foreign currency (settleRules.js divides these payments over the vendor's purchases) ──
+const euro = async (...purchases) => { await sbPost("upsert_vendor", { vendor: { id: "V1", name: "Euro Co", currency: "EUR" } }); for (const p of purchases) await buy(...p); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } }; };
+const rateNow = (rate, date = "2026-12-23") => Promise.all([sbPost("upsert", { table: "fx_rates", key: "code", row: { code: "EUR", rate } }), sbPost("upsert", { table: "fx_history", row: { id: `EUR-${date}`, code: "EUR", date, rate } })]);
+test("money on account that a colleague's entry used for a purchase counts when we pay that purchase", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", null, 100, 305)); start(); land(); click(); await settleFc("PAY-2", "PO-1", 100, 310); await settle(300);
+  assert.deepEqual(online().payments.map(p => p.id), ["PAY-1"]); assert.match(notes[0].text, /was not added/);
+});
+test("a purchase gets another rate while a colleague pays it: both are kept and it is settled in the books", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 100, 305)); start(); land(); click(); await buy("PO-1", 100, 320); await settle(300);
+  assert.deepEqual([get("vendors_purchases", "PO-1").total, get("payments", "PAY-1").amount, get("payments", "PAY-1").amount_fc, notes], [32000, 32000, 100, []]);
+});
+test("a payment's note is kept although a colleague's new rate changed what it takes off in the books", async () => {
+  await euro(["PO-1", 100, 300]); await settleFc("PAY-1", "PO-1", 100, 305); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const pay = copy(get("payments", "PAY-1")), land = await colleague(() => buy("PO-1", 100, 320)); start(); land(); click(); await sbPost("upsert_payment", { payment: { ...pay, notes: "By wire" } }); await settle(300);
+  assert.deepEqual([get("payments", "PAY-1").notes, get("payments", "PAY-1").amount, notes], ["By wire", 32000, []]);
+});
+test("a payment edited by both in the amount paid stays refused", async () => {
+  await euro(["PO-1", 100, 300]); await settleFc("PAY-1", "PO-1", 50, 305); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 60, 305)); start(); land(); click(); await settleFc("PAY-1", "PO-1", 70, 305); await settle(300);
+  assert.equal(get("payments", "PAY-1").amount_fc, 60); assert.equal(notes.length, 1);
+});
+test("a purchase cannot change currency when a colleague just paid it", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 100, 305)); start(); land(); click();
+  await sbPost("upsert_purchase", { purchase: { ...copy(get("vendors_purchases", "PO-1")), currency: "USD", fx_rate: 280, total: 28000 } }); await settle(300);
+  assert.deepEqual([get("vendors_purchases", "PO-1").currency, get("vendors_purchases", "PO-1").total], ["EUR", 30000]); assert.match(notes[0].text, /currency cannot change/);
+});
+test("the first rate of a currency, remembered with two purchases at once, refuses neither purchase", async () => {
+  await euro();
+  const land = await colleague(async () => { await buy("PO-1", 100, 300); await rateNow(300); }); start(); land(); click(); await buy("PO-1", 50, 310); await rateNow(310); await settle(300);
+  assert.deepEqual(online().vendors_purchases.map(p => [p.id, p.fx_rate]).sort(), [["PO-1", 300], ["PO-2", 310]]);
+  assert.deepEqual([online().fx_rates.map(x => x.rate), online().fx_history.map(x => x.rate)], [[300], [300]]); assert.deepEqual(notes.map(n => n.kind).sort(), ["field", "number"]);
+});
+const spend = (id, fc, rate, more = {}) => sbPost("upsert_expense", { expense: { id, date: "2026-12-23", category: "Freight", amount: fc * rate, currency: "EUR", amount_fc: fc, fx_rate: rate, ...more } });
+test("two foreign expenses at once are both kept; one that both changed is not mixed", async () => {
+  let land = await colleague(() => spend("EXP-1", 10, 300)); start(); land(); click(); await spend("EXP-1", 20, 310); await settle(300);
+  assert.deepEqual(online().expenses.map(e => [e.id, e.amount_fc, e.fx_rate, e.amount]).sort(), [["EXP-1", 10, 300, 3000], ["EXP-2", 20, 310, 6200]]); p.stop();
+  openWorkspace(ws, copy(saved.snapshot)); land = await colleague(() => spend("EXP-1", 10, 320)); start(); land(); click(); await spend("EXP-1", 15, 300); await settle(300);
+  const e = get("expenses", "EXP-1"); assert.deepEqual([e.amount_fc, e.fx_rate, e.amount], [10, 320, 3200]); assert.equal(notes.length, 1);
+});
+test("a foreign cheque that both cleared is one payment, at the first person's rate", async () => {
+  await euro(["PO-1", 100, 300]); await sbPost("upsert", { table: "cheques", row: { id: "CHQ-1", type: "Issued", party_id: "V1", number: "77", amount: 100, currency: "EUR", status: "Deposited" } }); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const clear = async rate => { await sbPost("upsert", { table: "cheques", row: { ...copy(get("cheques", "CHQ-1")), status: "Cleared" } }); await sbPost("upsert_payment", { payment: { id: "PAY-CHQ-1", date: "2026-12-23", type: "Made", party_id: "V1", amount: 100 * rate, currency: "EUR", amount_fc: 100, fx_rate: rate, method: "Cheque" } }); };
+  const land = await colleague(() => clear(305)); start(); land(); click(); await clear(315); await settle(300);
+  assert.deepEqual(online().payments.map(x => [x.id, x.fx_rate, x.amount]), [["PAY-CHQ-1", 305, 30000]]); assert.equal(get("cheques", "CHQ-1").status, "Cleared"); assert.equal(notes.length, 1);
+});
 test("two people set the rate of one currency", async () => {
   const set = r => sbPost("upsert", { table: "fx_rates", key: "code", row: { code: "EUR", rate: r } });
   const land = await colleague(() => set(300)); start(); land(); click(); await set(310); await settle(300);
@@ -339,4 +406,17 @@ test("a foreign invoice that both marked paid is paid once", async () => {
   const pay = id => sbPost("upsert_payment", { payment: { id, date: "2026-12-23", type: "Received", party_id: "C1", ref_id: "INV-2000", currency: "USD", amount_fc: 10, fx_rate: 280, amount: 2800, method: "Cash" } });
   const land = await colleague(() => pay("PAY-7")); start(); land(); await pay("PAY-8"); await settle();
   assert.deepEqual([online().payments.map(x => x.id), get("invoices", "INV-2000").status], [["PAY-7"], "Paid"]); assert.match(notes[0].text, /was not added/);
+});
+test("goods sold at the till keep the cost on the bill when a colleague's purchase changes the average", async () => {
+  const buy = () => sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V", total: 2400, items: [{ product_id: "P-001", product_name: "Bolt", qty: 100, rate: 24, total: 2400 }] } });
+  const value = () => { const x = get("products", "P-001"); return x.current_stock * x.cost_price; }, before = value(), land = await colleague(buy); start({ quiet: 60 }); land(); click();
+  const { unit_cost } = await sbPost("adjust_stock", { pid: "P-001", delta: -10, sale: true });
+  await sbPost("upsert_invoice", { invoice: { id: "POS-1", date: "2026-12-23", cust_id: "C1", total: 200, status: "Paid", moves_stock: false, items: [{ product_id: "P-001", product_name: "Bolt", qty: 10, rate: 20, total: 200, unit_cost }] } }); await settle(400);
+  assert.equal(online().invoice_items.find(i => i.invoice_id === "POS-1").unit_cost, 12); assert.ok(Math.abs(value() - (before + 2400 - 120)) < 0.01, `${value()}`);
+});
+test("what was done after switching to first in, first out is done that way again", async () => {
+  const land = await colleague(() => customer({ id: "C2", name: "Theirs" })); start({ quiet: 60 }); land();
+  setConfig({ settings: { ...CONFIG.settings, costing: "fifo" } }); await settle(5); click();
+  await sbPost("upsert_purchase", { purchase: { id: "PO-1", date: "2026-12-23", vendor_id: "V", total: 2400, items: [{ product_id: "P-001", product_name: "Bolt", qty: 100, rate: 24, total: 2400 }] } }); await settle(400);
+  assert.deepEqual(get("products", "P-001").layers.map(l => l.cost), [12, 24]); assert.equal(saved.snapshot.config.settings.costing, "fifo"); assert.equal(CONFIG.settings.costing, "fifo"); assert.ok(online().customers.some(c => c.id === "C2")); assert.deepEqual(notes, []);
 });
