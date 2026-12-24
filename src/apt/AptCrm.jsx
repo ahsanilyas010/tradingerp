@@ -28,6 +28,7 @@ import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { navigate, screenPath } from "../lib/router.js";
 import { isWorld, options, smallMoney, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
+import { hasSamples, SamplesNote } from "../settings/ClearSamples.jsx";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
@@ -813,6 +814,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <Btn sm v="secondary" onClick={()=>loadData(true)}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
         </div>
       </div>
+      {hasSamples()&&<SamplesNote onOpen={()=>setTab("settings")}/>}
       {showWelcome&&<WelcomeBanner G={G} vertical={vertical} onDismiss={()=>setShowWelcome(false)} onTry={()=>setModal({t:"newInvoice"})}/>}
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         {QUICK_ACTIONS.map(a=><motion.button key={a.label} whileHover={{y:-2,scale:1.02}} whileTap={{scale:0.97}} onClick={a.run} style={{display:"inline-flex",alignItems:"center",gap:8,background:G.card,border:`1.5px solid ${G.border}`,borderRadius:12,padding:"9px 14px",fontSize:12,fontWeight:700,color:G.ink,cursor:"pointer",boxShadow:"0 2px 10px rgba(15,23,42,0.06)"}}><span style={{width:26,height:26,borderRadius:8,background:`${a.color}1A`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}><a.icon size={14} color={a.color}/></span>{a.label}</motion.button>)}
