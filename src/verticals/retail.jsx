@@ -8,7 +8,7 @@ import { esc, openPrintable } from "../lib/invoiceDoc.js";
 import { nextId } from "./exporter/common.jsx";
 import { celebrate } from "../ui/motion.jsx";
 import { Monitor, ShoppingBag, Clock, Building2 } from "lucide-react";
-import { listOf, taxNumberLabel } from "../lib/settings.js";
+import { listOf, smallMoney, taxNumberLabel } from "../lib/settings.js";
 import { taxesOn, taxLabel } from "../lib/taxes.js";
 import { priceWithTax, withTaxes } from "../data/taxDocs.js";
 
@@ -42,7 +42,7 @@ const PosPage = ({ ctx }) => {
       const c = ctx.customers.find(x => x.id === cust);
       await sbPost("upsert_invoice", { invoice: { id, date: date.slice(0, 10), cust_id: cust || "WALKIN", cust_name: c ? c.name : "Walk-in Customer", status: "Paid", pay_terms: method, created_by: ctx.user.email, moves_stock: false /* taken out above */, notes: `POS ${branches.find(b => b.id === branch)?.name || ""}`, ...sums, items: sums.items.map((i, k) => ({ ...i, unit_cost: items[k].unit_cost })), total } });
       await sbPost("upsert_payment", { payment: { id: `PAY-${id}`, date: date.slice(0, 10), type: "Received", party_id: cust || "WALKIN", ref_id: id, amount: total, notes: `POS ${method}`, method } });
-      if (cust) { const l = (await sbPost("list", { table: "loyalty" })).find(x => x.customer_id === cust); if (l) await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...l, points: l.points + Math.floor(total / 100), visits: l.visits + 1, last_visit: date.slice(0, 10) } }); }
+      if (cust) { const l = (await sbPost("list", { table: "loyalty" })).find(x => x.customer_id === cust); if (l) await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...l, points: l.points + Math.floor(total / smallMoney(100)), visits: l.visits + 1, last_visit: date.slice(0, 10) } }); }
       setReceipt({ sale, items }); celebrate(); setCart([]); setDisc(0); setTendered(""); ctx.notify(`✅ Sale ${id} · ${fmt(total)}`); await ctx.loadData(true); ctx.bump();
     } catch (e) { ctx.notify("❌ " + e.message, "err"); } finally { setBusy(false); }
   };
@@ -136,12 +136,12 @@ const LoyaltyPage = ({ ctx }) => {
   const [rows, reload] = useTable("loyalty", [ctx.dataVersion]); const [adding, setAdding] = useState(false); const [cust, setCust] = useState("");
   const tierC = { Gold: [G.gold, "#FFF8E1"], Silver: [G.muted, "#EEF2F3"], Bronze: [G.amber, "#FFF4E5"] };
   const enrol = async () => { if (!cust) return; await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty member", row: { customer_id: cust, card_no: `MM-${String(1000 + rows.length).padStart(5, "0")}`, points: 100, tier: "Bronze", visits: 0, last_visit: todayStr() } }); ctx.notify("✅ Member enrolled with 100 welcome points"); setAdding(false); reload(); };
-  const redeem = async r => { if (r.points < 500) return ctx.notify("Minimum 500 points to redeem", "err"); await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...r, points: r.points - 500 } }); ctx.notify(`🎁 500 points redeemed → ${fmt(500)} voucher`); reload(); };
+  const redeem = async r => { if (r.points < 500) return ctx.notify("Minimum 500 points to redeem", "err"); await sbPost("upsert", { table: "loyalty", key: "customer_id", label: "Loyalty", row: { ...r, points: r.points - 500 } }); ctx.notify(`🎁 500 points redeemed → ${fmt(smallMoney(500))} voucher`); reload(); };
   return (
     <div>
       <Toolbar><div style={{ flex: 1 }} /><Btn sm onClick={() => setAdding(true)}>+ Enrol Member</Btn></Toolbar>
       <Grid cols={4}><Stat l="Members" v={rows.length} c={G.mid} /><Stat l="Gold Members" v={rows.filter(r => r.tier === "Gold").length} c={G.gold} /><Stat l="Points Outstanding" v={rows.reduce((s, r) => s + r.points, 0).toLocaleString()} c={G.blue} sub={`≈ ${fmt(rows.reduce((s, r) => s + r.points, 0))} liability`} /><Stat l="Avg Visits" v={(rows.reduce((s, r) => s + r.visits, 0) / Math.max(1, rows.length)).toFixed(1)} /></Grid>
-      <Card title={`Loyalty Members (1 point per ${CONFIG.currency} 100 spent)`}><TblWrap compact heads={["Card", "Customer", "Tier", "Points", "Visits", "Last Visit", "Action"]} rows={rows.map(r => [<b style={{ fontSize: 11 }}>{r.card_no}</b>, <span style={{ fontSize: 11, fontWeight: 600 }}>{ctx.custMap[r.customer_id]?.name || r.customer_id}</span>, <Pill text={r.tier} color={tierC[r.tier]?.[0]} bg={tierC[r.tier]?.[1]} />, <b style={{ fontSize: 12, color: G.dark }}>{r.points.toLocaleString()}</b>, <span style={{ fontSize: 11 }}>{r.visits}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.last_visit}</span>, <Btn sm v="secondary" onClick={() => redeem(r)}>Redeem 500</Btn>])} /></Card>
+      <Card title={`Loyalty Members (1 point per ${CONFIG.currency} ${smallMoney(100)} spent)`}><TblWrap compact heads={["Card", "Customer", "Tier", "Points", "Visits", "Last Visit", "Action"]} rows={rows.map(r => [<b style={{ fontSize: 11 }}>{r.card_no}</b>, <span style={{ fontSize: 11, fontWeight: 600 }}>{ctx.custMap[r.customer_id]?.name || r.customer_id}</span>, <Pill text={r.tier} color={tierC[r.tier]?.[0]} bg={tierC[r.tier]?.[1]} />, <b style={{ fontSize: 12, color: G.dark }}>{r.points.toLocaleString()}</b>, <span style={{ fontSize: 11 }}>{r.visits}</span>, <span style={{ fontSize: 10, color: G.muted }}>{r.last_visit}</span>, <Btn sm v="secondary" onClick={() => redeem(r)}>Redeem 500</Btn>])} /></Card>
       {adding && <Modal title="🎁 Enrol Loyalty Member" onClose={() => setAdding(false)}><div style={{ display: "flex", flexDirection: "column", gap: 12 }}><Sel label="Customer" value={cust} onChange={e => setCust(e.target.value)}><option value="">— Select —</option>{ctx.customers.filter(c => !rows.some(r => r.customer_id === c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel><div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={() => setAdding(false)}>Cancel</Btn><Btn onClick={enrol}>Enrol</Btn></div></div></Modal>}
     </div>
   );

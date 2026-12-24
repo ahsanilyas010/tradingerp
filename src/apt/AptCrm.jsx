@@ -28,8 +28,9 @@ import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
 import { isDone, nextStep, stepFilters, stepName, taken } from "../lib/flows.js";
 import { commissionOf, ratesNow } from "../lib/commission.js";
-import { navigate } from "../lib/router.js";
-import { options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
+import { navigate, screenPath } from "../lib/router.js";
+import { isWorld, options, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
+import { hasSamples, SamplesNote } from "../settings/ClearSamples.jsx";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
@@ -326,7 +327,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const CWP = vertical.customerWordPlural || "Customers";
   // The address says which screen is open, so refresh, Back, bookmarks and shared links all work.
   const tab = screen || "dashboard";
-  const setTab = useCallback(id => navigate(`${base}/${id}`), [base]);
+  const setTab = useCallback(id => navigate(screenPath(base, id)), [base]);
   const mainRef = useRef(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -821,6 +822,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <Btn sm v="secondary" onClick={()=>loadData(true)}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
         </div>
       </div>
+      {hasSamples()&&<SamplesNote onOpen={()=>setTab("settings")}/>}
       {showWelcome&&<WelcomeBanner G={G} vertical={vertical} onDismiss={()=>setShowWelcome(false)} onTry={()=>setModal({t:"newInvoice"})}/>}
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         {QUICK_ACTIONS.map(a=><motion.button key={a.label} whileHover={{y:-2,scale:1.02}} whileTap={{scale:0.97}} onClick={a.run} style={{display:"inline-flex",alignItems:"center",gap:8,background:G.card,border:`1.5px solid ${G.border}`,borderRadius:12,padding:"9px 14px",fontSize:12,fontWeight:700,color:G.ink,cursor:"pointer",boxShadow:"0 2px 10px rgba(15,23,42,0.06)"}}><span style={{width:26,height:26,borderRadius:8,background:`${a.color}1A`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}><a.icon size={14} color={a.color}/></span>{a.label}</motion.button>)}
@@ -973,6 +975,34 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   // ── CUSTOMERS ─────────────────────────────────────────────
   // Called as Customers(), not <Customers/>: see the note above Invoices() — otherwise
   // the search input loses focus after each keystroke.
+  // Used by the Customers screen and by the card of one rider store.
+  const importRiderStores = async (stores) => {
+    if(!stores.length){ notify("No unsynced rider stores to import","err"); return; }
+    if(!confirm(`Import ${stores.length} rider store(s) into the Customers list?\n(already-synced stores are skipped; stores matching an existing customer by name+phone are linked, not duplicated)`)) return;
+    setCustImportingSb(true);
+    const custByKey={}, custByName={};
+    customers.forEach(c=>{ const n=normTxt(c.name); if(!n) return; custByName[n]=c; custByKey[n+"|"+digitsOnly(c.phone)]=c; });
+    let created=0, linked=0, fail=0;
+    for(const s of stores){
+      try{
+        const storeRec = sbData.stores.find(r=>r.id===s._storeId)||{};
+        const n=normTxt(s.name), mobile=digitsOnly(s.phone);
+        const existing = custByKey[n+"|"+mobile] || (!mobile ? custByName[n] : null);
+        if(existing){
+          try{ await sbPost("update_store",{id:s._storeId,gas_customer_id:existing.id}); }catch{/*non-fatal*/}
+          linked++; continue;
+        }
+        const newId = `CUST-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
+        await sbPost("upsert_customer", { customer: { id: newId, name: s.name, area: s.area||"", city: s.city||"", owner_name: s.contact||"", mobile: s.phone||"", open_bal: 0, notes: `supabase_id:${s._storeId}` } });
+        try{ await sbPost("update_store",{id:s._storeId,gas_customer_id:newId}); }catch{/*non-fatal*/}
+        created++;
+      }catch(e){ fail++; }
+    }
+    setCustImportingSb(false);
+    notify(`✅ ${created} imported, ${linked} linked to existing${fail?`, ${fail} failed`:""}`);
+    await loadData(true); await loadSupabase(true);
+  };
+
   const Customers = () => {
     const hideDupes = custHideDupes, setHideDupes = setCustHideDupes;
     // Two riders syncing the same shop (or repeated manual adds) can leave duplicate Sheets rows.
@@ -1000,33 +1030,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       return { dupIds, groupSize, groups };
     })();
     const merging = custMerging, setMerging = setCustMerging;
-    const importingSb = custImportingSb, setImportingSb = setCustImportingSb;
-    const importRiderStores = async (stores) => {
-      if(!stores.length){ notify("No unsynced rider stores to import","err"); return; }
-      if(!confirm(`Import ${stores.length} rider store(s) into the Customers list?\n(already-synced stores are skipped; stores matching an existing customer by name+phone are linked, not duplicated)`)) return;
-      setImportingSb(true);
-      const custByKey={}, custByName={};
-      customers.forEach(c=>{ const n=normTxt(c.name); if(!n) return; custByName[n]=c; custByKey[n+"|"+digitsOnly(c.phone)]=c; });
-      let created=0, linked=0, fail=0;
-      for(const s of stores){
-        try{
-          const storeRec = sbData.stores.find(r=>r.id===s._storeId)||{};
-          const n=normTxt(s.name), mobile=digitsOnly(s.phone);
-          const existing = custByKey[n+"|"+mobile] || (!mobile ? custByName[n] : null);
-          if(existing){
-            try{ await sbPost("update_store",{id:s._storeId,gas_customer_id:existing.id}); }catch{/*non-fatal*/}
-            linked++; continue;
-          }
-          const newId = `CUST-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
-          await sbPost("upsert_customer", { customer: { id: newId, name: s.name, area: s.area||"", city: s.city||"", owner_name: s.contact||"", mobile: s.phone||"", open_bal: 0, notes: `supabase_id:${s._storeId}` } });
-          try{ await sbPost("update_store",{id:s._storeId,gas_customer_id:newId}); }catch{/*non-fatal*/}
-          created++;
-        }catch(e){ fail++; }
-      }
-      setImportingSb(false);
-      notify(`✅ ${created} imported, ${linked} linked to existing${fail?`, ${fail} failed`:""}`);
-      await loadData(true); await loadSupabase(true);
-    };
+    const importingSb = custImportingSb;
     const mergeDuplicates = async () => {
       if(!dupInfo.groups.length) return;
       if(!confirm(`Merge ${dupInfo.dupIds.size} duplicate customer row(s) into ${dupInfo.groups.length} record(s)?\n\nInvoices and payments on the duplicates will be moved to the kept record, and the duplicate Sheet rows will be removed.`)) return;
@@ -1879,10 +1883,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))} placeholder="Business name"/>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder="F-7 Markaz"/>
+              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder={isWorld()?"Downtown":"F-7 Markaz"}/>
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1911,7 +1915,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))} placeholder="e.g. Skincare, Food"/>
               <Inp label="Contact Person" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1934,10 +1938,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <Inp label={`${CW} Name`} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))}/>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder="F-7 Markaz"/>
+              <Inp label="Area / Zone" value={f.area} onChange={e=>setF(p=>({...p,area:e.target.value}))} placeholder={isWorld()?"Downtown":"F-7 Markaz"}/>
               <Inp label="City" value={f.city} onChange={e=>setF(p=>({...p,city:e.target.value}))} placeholder="City"/>
               <Inp label="Purchaser Name" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Purchaser Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Already Owed Before TradeDesk (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -1963,7 +1967,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Category" value={f.category} onChange={e=>setF(p=>({...p,category:e.target.value}))}/>
               <Inp label="Contact Person" value={f.contact} onChange={e=>setF(p=>({...p,contact:e.target.value}))}/>
-              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder="+92..."/>
+              <Inp label="Phone" value={f.phone} onChange={e=>setF(p=>({...p,phone:e.target.value}))} placeholder={isWorld()?"With country code":"+92..."}/>
               <Inp label={`Opening Balance (${CONFIG.currency})`} type="number" value={f.openBal} onChange={e=>setF(p=>({...p,openBal:e.target.value}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))}/>
@@ -2392,11 +2396,11 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     return (
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
-          <Btn sm v="secondary" onClick={()=>exportCsv("riders.csv",sbData.riders,[["full_name","Name"],["mobile","Mobile"],["cnic","CNIC"],["city","City"],["area","Area"],["bike_available","Bike Available"]])}>⬇ Export</Btn>
+          <Btn sm v="secondary" onClick={()=>exportCsv("riders.csv",sbData.riders,[["full_name","Name"],["mobile","Mobile"],["cnic",isWorld()?"ID number":"CNIC"],["city","City"],["area","Area"],["bike_available","Bike Available"]])}>⬇ Export</Btn>
           <Btn sm v="secondary" onClick={()=>loadSupabase()}>↻ Refresh</Btn>
         </div>
         <div className="td-card" style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(15,23,42,0.07)"}}>
-          <TblWrap compact heads={["Name","Mobile","CNIC","City","Area","Bike","Pay Perm","Actions"]}
+          <TblWrap compact heads={["Name","Mobile",isWorld()?"ID number":"CNIC","City","Area","Bike","Pay Perm","Actions"]}
             rows={sbData.riders.map(r=>{
               const perm = permMap[r.id];
               return [
@@ -2422,7 +2426,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
                 <Inp label="Full Name" value={form.full_name||""} onChange={e=>setForm(f=>({...f,full_name:e.target.value}))}/>
                 <Inp label="Mobile" value={form.mobile||""} onChange={e=>setForm(f=>({...f,mobile:e.target.value}))}/>
-                <Inp label="CNIC" value={form.cnic||""} onChange={e=>setForm(f=>({...f,cnic:e.target.value}))}/>
+                <Inp label={isWorld()?"ID number":"CNIC"} value={form.cnic||""} onChange={e=>setForm(f=>({...f,cnic:e.target.value}))}/>
                 <Inp label="City" value={form.city||""} onChange={e=>setForm(f=>({...f,city:e.target.value}))}/>
                 <Inp label="Area" value={form.area||""} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/>
               </div>

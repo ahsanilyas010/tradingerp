@@ -3,7 +3,7 @@ import { test, expect, createAccount, newEmail, signIn, expectSaved } from "./he
 
 const snapshot = async a => (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot;
 async function twoPeople(pages, screens) {
-  const email = newEmail("clash"), a = await createAccount({ email, company: "Clash Co" });
+  const email = newEmail("clash"), a = await createAccount({ email, company: "Clash Co", books: "PKR" });
   for (const p of pages) { await signIn(p, email); await expectSaved(p); }
   for (const [i, p] of pages.entries()) { await p.goto(screens[i]); await expectSaved(p); }
   return a;

@@ -8,9 +8,10 @@ import CrmApp from "./apt/AptCrm.jsx";
 import { getVertical, VERTICAL_LIST } from "./verticals/index.js";
 import { initDb, setCurrentUser } from "./data/mockApi.js";
 import { setCompany, setConfig } from "./lib/config.js";
-import { cleanSettings } from "./lib/settings.js";
+import { START, cleanSettings } from "./lib/settings.js";
 import { startPersistence, hasUnsaved } from "./lib/persist.js";
 import { openWorkspace, withWorkspace } from "./lib/workspace.js";
+import { clearSamples, loadEarlierSamples } from "./lib/samples.js";
 import QuickApp from "./quick/QuickApp.jsx";
 import { sendWaiting, waiting } from "./quick/sync.js";
 import { readWorkspace, rememberWorkspace, forgetWorkspace } from "./quick/store.js";
@@ -38,7 +39,7 @@ function PublicDemo({ vkey, screen, onExit }) {
   const [vertical, setVertical] = useState(null);
   useEffect(() => {
     const v = getVertical(vkey);
-    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", taxRate: 18, settings: cleanSettings(null, vkey), vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
+    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ ...START, taxRate: 10, settings: cleanSettings(START.settings, vkey), vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
     setVertical(v);
   }, [vkey]);
   if (!vertical) return null;
@@ -53,7 +54,13 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null), arrived = useRef(0);
   const t = ws.tenant, prefs = useMemo(() => readPrefs(ws.settings, t.edition), [ws.settings, t.edition]);
-  setRuntime({ backend, ws, onProfileSaved });            // before the screens below read it
+  const clear = async () => {
+    await persist.current?.flush();
+    if (hasUnsaved()) throw new Error("Your last changes are not saved yet. Try again in a moment.");
+    await clearSamples(backend, ws);
+    persist.current?.stop(); window.location.assign("/app/dashboard");
+  };
+  setRuntime({ backend, ws, onProfileSaved, clearSamples: clear });            // before the screens below read it
   useMemo(() => applyTheme(prefs.theme), [prefs.theme]);  // the palette is read while rendering, so it is set first
   useEffect(() => {
     let dead = false;
@@ -62,6 +69,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
         if (waiting(ws).length) await sendWaiting(backend, ws).catch(() => {});   // quick entries still on this device
         await withWorkspace(async () => {
           const loaded = await backend.loadSnapshot(t.id);
+          await loadEarlierSamples(t).catch(() => {});      // tried again when they are cleared
           if (dead) return;
           openWorkspace(ws, loaded?.snapshot);
           const p = startPersistence(backend, t.id, loaded?.version || 0, (s, m) => { if (s !== "merged") return setSave({ s, m }); setMerged(n => n + 1); if (m?.length) arrived.current += m.length; if (m?.length) setNotes(x => [...x, ...m.map(n => ({ ...n, key: Math.random() }))]); }, { readOnly: isReadOnly(ws.role), saves: loaded?.snapshot?.saves });

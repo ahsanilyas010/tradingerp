@@ -14,14 +14,21 @@ import { useState, useEffect, useMemo } from "react";
 const SIMPLE = ["login", "register", "forgot", "founder", "terms", "privacy"];
 const WITH_TOKEN = ["join", "reset", "verify"];
 
+// A few screens show a clearer name in the address than their id. The id's own address keeps working, because people's
+// saved start page and bookmarks use it.
+const ADDRESS = { "idr-pkr": "exchange-rates" };
+const idOf = part => Object.keys(ADDRESS).find(id => ADDRESS[id] === part) || part;
+/** The address of a screen, under /app or /demo/<edition>. */
+export const screenPath = (base, id) => `${base}/${ADDRESS[id] || id}`;
+
 export function parseRoute(pathname, search = "", hash = "") {
   const [first, second, third, ...more] = pathname.split("/").filter(Boolean);
   if (!first) return { page: "home" };
   if (SIMPLE.includes(first) && !second) return { page: first, next: safeNext(new URLSearchParams(search).get("next")) };
   if (first === "founder" && second === "settings" && !third) return { page: "founder", screen: second };
   if (WITH_TOKEN.includes(first) && !second) return { page: first, token: (hash.match(/^#([\w-]+)$/) || [])[1] || "" };
-  if (first === "app" && !third) return { page: "app", screen: second || "" };
-  if (first === "demo" && second && !more.length) return { page: "demo", edition: second, screen: third || "dashboard" };
+  if (first === "app" && !third) return { page: "app", screen: idOf(second || "") };
+  if (first === "demo" && second && !more.length) return { page: "demo", edition: second, screen: idOf(third || "dashboard") };
   return { page: "missing" };
 }
 

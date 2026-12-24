@@ -6,7 +6,7 @@ const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = devices["
 test.use({ viewport, userAgent, isMobile, hasTouch, deviceScaleFactor });
 const status = page => page.locator(".qk-status");
 const start = async (page, edition = "manufacturing") => {
-  const email = newEmail("quick"); const account = await createAccount({ email, company: "Quick Co", edition });
+  const email = newEmail("quick"); const account = await createAccount({ email, company: "Quick Co", edition, books: "PKR" });
   await signIn(page, email); await expectSaved(page); await page.goto("/app/quick"); await expect(status(page)).toHaveText("All saved");
   return { email, ...account };
 };

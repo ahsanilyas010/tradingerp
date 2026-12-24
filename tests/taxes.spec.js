@@ -3,7 +3,7 @@ import { test, expect, newEmail, signIn, createAccount, addCustomer, expectSaved
 
 test("given a client's own taxes, documents charge them, the report adds them up, and a new rate leaves saved ones alone", async ({ page }) => {
   test.setTimeout(60_000); page.setDefaultTimeout(10_000);
-  const email = newEmail("tax"), { api } = await createAccount({ email, company: "Own Tax Co", edition: "wholesale" });
+  const email = newEmail("tax"), { api } = await createAccount({ email, company: "Own Tax Co", edition: "wholesale", books: "PKR" });
   const saved = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot || {};
   const open = name => page.getByRole("link", { name, exact: true }).click();
   const saveSettings = () => page.getByRole("button", { name: "Save Settings" }).first().click();

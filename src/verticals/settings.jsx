@@ -2,12 +2,13 @@
 import { useState } from "react";
 import { G, Inp, Sel, Btn } from "../apt/AptCrm.jsx";
 import { Card, AllCurrencies } from "./shared.jsx";
+import { ClearSamples } from "../settings/ClearSamples.jsx";
 import { CONFIG, fmt, setCompany, setConfig, todayStr } from "../lib/config.js";
 import { sbPost, getDb } from "../data/mockApi.js";
 import { currencyName, currencyUse } from "../lib/currency.js";
 import { COUNTRY_NAMES } from "../lib/countries.js";
 import { cleanTaxes, KINDS, newTax, pricesInclude, SIDES, splitLine } from "../lib/taxes.js";
-import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
+import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, originalList, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
 import { costing } from "../data/stockRules.js";
 import { cleanSteps, FLOWS, flowsOf, stepsOf } from "../lib/flows.js";
 import { cleanRates, ratesNow, withRates } from "../lib/commission.js";
@@ -86,7 +87,7 @@ export const SettingsPage = ({ ctx }) => {
   const setCountry = (k, name) => {
     setPlaces(p => ({ ...p, [k]: name }));
     // The cities and ports that came with the software are in the old country.
-    setLists(l => ({ ...l, ...Object.fromEntries(PLACES[k].filter(n => l[n] != null && l[n] === LISTS[n].items(edition).join("\n")).map(n => [n, ""])) }));
+    setLists(l => ({ ...l, ...Object.fromEntries(PLACES[k].filter(n => l[n] != null && l[n] === originalList(n, edition).join("\n")).map(n => [n, ""])) }));
   };
   const save = async () => {
     const rate = Number(tax), overdue = days.map(Number);
@@ -115,6 +116,7 @@ export const SettingsPage = ({ ctx }) => {
   const number = nextInvoiceId(ctx.invoices).split("-").pop(), year = fiscalYear(todayStr(), 0, Number(month));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 900 }}>
+      <ClearSamples ctx={ctx} />
       <Card title="Company Profile (shown on invoices, PDFs and reports)" right={<Btn sm v="secondary" onClick={save}>💾 Save Settings</Btn>}><div style={grid(220)}>{F("name", "Company Name")}{F("tagline", "Tagline")}{F("address", "Address")}{F("phone", "Phone")}{F("email", "Email")}{F("ntn", numbers.taxNumberLabel || "Tax number")}{F("strn", numbers.salesTaxNumberLabel || "Sales tax number")}{[["taxNumberLabel", "Your tax number is called"], ["salesTaxNumberLabel", "Your sales tax number is called"]].map(([k, l]) => <Inp key={k} label={l} value={numbers[k]} maxLength={40} onChange={e => setNumbers(n => ({ ...n, [k]: e.target.value }))} />)}</div></Card>
       <Card title="Money and invoices" color={G.blue}><div style={grid(220)}>
         <div><Sel label="Your currency (for your books and reports)" aria-label="Currency" value={cur} disabled={use.locked} onChange={e => setCur(e.target.value)}><AllCurrencies /></Sel><div style={{ ...note, marginTop: 5 }}>{use.locked ? <>Fixed, because entries are already recorded in {CONFIG.currency}: {counted(use.documents)}. Changing it would misstate them.</> : <>You can change this until the first entry is recorded in it.</>}</div></div>
@@ -152,7 +154,7 @@ export const SettingsPage = ({ ctx }) => {
         <div style={{ ...note, gridColumn: "1/-1" }}>After a change of country, enter your own cities and ports in the lists below.</div>
       </div></Card>}
       <Card title="Your lists" color={G.mid}><div style={{ ...note, padding: "14px 16px 0" }}>These are the choices people get when they fill in a form. Write one per line, in the order you want. Entries already saved keep their old wording.</div>
-        <div style={grid(240)}>{Object.keys(lists).map(name => { const own = LISTS[name].items(edition).join("\n"); return (
+        <div style={grid(240)}>{Object.keys(lists).map(name => { const own = originalList(name, edition).join("\n"); return (
           <div key={name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}><label htmlFor={`list-${name}`} style={{ fontSize: 11, fontWeight: 700, color: G.ink }}>{LISTS[name].label}</label>{lists[name] !== own && <button onClick={() => setLists(l => ({ ...l, [name]: own }))} style={{ border: "none", background: "none", color: G.blue, fontSize: 10, fontWeight: 700, cursor: "pointer", padding: 0 }}>Use original</button>}</div>
             {LISTS[name].currency ? <CurrencyList id={`list-${name}`} base={cur} value={lists[name]} onChange={v => setLists(l => ({ ...l, [name]: v }))} /> : <textarea id={`list-${name}`} rows={6} value={lists[name]} onChange={e => setLists(l => ({ ...l, [name]: e.target.value }))} style={{ border: `1.5px solid ${G.border}`, borderRadius: 8, padding: "8px 11px", fontSize: 13, lineHeight: 1.5, color: G.ink, background: G.bg, width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" }}/>}
@@ -163,7 +165,7 @@ export const SettingsPage = ({ ctx }) => {
         <div style={{ fontSize: 12, color: G.muted }}>{CONFIG.tenant ? <>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</> : "All data in this demo is fictional and lives in your browser session. Nothing is sent to a server."}</div>
         <div style={{ display: "flex", gap: 8 }}>{!CONFIG.tenant && <Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn>}<Btn onClick={save}>💾 Save Settings</Btn></div>
       </div></Card>
-      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={grid(180)}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
+      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={grid(180)}>{["WhatsApp invoice & reminders", "Google Sheets export", "Tax authority e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
     </div>
   );
 };

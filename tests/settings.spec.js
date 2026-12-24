@@ -108,7 +108,7 @@ test("given an importer's and an exporter's own steps, goods follow them and com
 });
 
 test("given a distributor's own rider steps and commission, orders follow them and riders earn the new amounts", async ({ page }) => {
-  const email = newEmail("riders"), a = await createAccount({ email, company: "Rider Co", edition: "distribution" }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
+  const email = newEmail("riders"), a = await createAccount({ email, company: "Rider Co", edition: "distribution", books: "PKR" }), stored = field => sql(`select ${field} from public.tenant_data where tenant_id = '${a.tenant.id}'`);
   await signIn(page, email); await expectSaved(page); await page.goto("/app/settings");
   await page.getByRole("button", { name: "Remove Packed" }).click(); await page.getByRole("button", { name: "+ Add step" }).click(); await page.getByLabel(/^Name of step/).last().fill("Cash collected");
   await page.getByLabel("A store's first order", { exact: true }).fill("70");

@@ -1,5 +1,5 @@
 // Two people of one business working at the same time in the full screens.
-import { test, expect, createAccount, newEmail, signIn, expectSaved, addCustomer } from "./helpers.js";
+import { test, expect, createAccount, newEmail, register, signIn, expectSaved, addCustomer, sql } from "./helpers.js";
 
 const db = async a => (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot.db;
 const notes = page => page.getByRole("status", { name: "Changes by a colleague" });
@@ -32,7 +32,7 @@ test("given two people changing the same phone number, the second is asked which
   const a = await twoPeople(page, otherPage);
   await page.goto("/app/customers"); await addCustomer(page, "Shared Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Shared Shop").first()).toBeAttached(); await expectSaved(otherPage);
-  const phone = form => form.getByPlaceholder("+92...");
+  const phone = form => form.getByPlaceholder("With country code");
   const release = await holdSaves(otherPage);
   await editCustomer(otherPage, "Shared Shop", f => phone(f).fill("03222222222"));
   await editCustomer(page, "Shared Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
@@ -49,7 +49,7 @@ test("given a form that is open while a colleague saves the same customer, both 
   await page.goto("/app/customers"); await addCustomer(page, "Open Form Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await otherPage.getByText("Open Form Shop").last().click(); await otherPage.getByRole("dialog").getByRole("button", { name: /Edit Customer/i }).click();
   await otherPage.getByRole("dialog").getByPlaceholder("City").fill("Multan");
-  await editCustomer(page, "Open Form Shop", f => f.getByPlaceholder("+92...").fill("03111111111")); await expectSaved(page);
+  await editCustomer(page, "Open Form Shop", f => f.getByPlaceholder("With country code").fill("03111111111")); await expectSaved(page);
   await addCustomer(page, "Arrives Later"); await expectSaved(page);
   await expect(otherPage.getByRole("dialog").getByPlaceholder("City")).toHaveValue("Multan");
   await otherPage.getByRole("dialog").getByRole("button", { name: /💾/ }).click();
@@ -74,7 +74,7 @@ test("given a clash just before quick entry opens, the note is read first and it
   const a = await twoPeople(page, otherPage);
   await page.goto("/app/customers"); await addCustomer(page, "Quick Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Quick Shop").first()).toBeAttached(); await expectSaved(otherPage);
-  const phone = form => form.getByPlaceholder("+92..."), release = await holdSaves(otherPage);
+  const phone = form => form.getByPlaceholder("With country code"), release = await holdSaves(otherPage);
   await editCustomer(otherPage, "Quick Shop", f => phone(f).fill("03222222222"));
   await editCustomer(page, "Quick Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
   await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03111111111");
@@ -85,7 +85,7 @@ test("given a clash just before quick entry opens, the note is read first and it
 });
 
 test("given something is left out while signing out, the person stays signed in and reads why", async ({ page, otherPage }) => {
-  const a = await twoPeople(page, otherPage), phone = form => form.getByPlaceholder("+92...");
+  const a = await twoPeople(page, otherPage), phone = form => form.getByPlaceholder("With country code");
   await page.goto("/app/customers"); await addCustomer(page, "Shared Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Shared Shop").first()).toBeAttached(); await expectSaved(otherPage);
   const release = await holdSaves(otherPage);
@@ -95,4 +95,15 @@ test("given something is left out while signing out, the person stays signed in 
   await otherPage.getByRole("button", { name: "Sign out" }).click(); release();
   await expect(notes(otherPage)).toContainText("You are still signed in"); await expect(notes(otherPage)).toContainText("03222222222");
   await otherPage.getByRole("button", { name: "Sign out" }).click(); await expect(otherPage).toHaveURL("/");
+});
+
+test("given the owner clears the sample data while a colleague has them open, they do not come back", async ({ page, otherPage }) => {
+  const email = newEmail("samples"), names = () => sql(`select string_agg(c->>'name', ',') from public.tenant_data d join public.tenant_members m using (tenant_id), jsonb_array_elements(d.snapshot->'db'->'customers') c where m.email = '${email}'`);
+  await register(page, { email, company: "Two Screens Co", edition: "manufacturing", start: "Sample data" }); await expectSaved(page);
+  await signIn(otherPage, email); await otherPage.goto("/app/customers"); await expectSaved(otherPage);
+  await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Clear sample data" }).click(); await page.getByLabel("Type CLEAR to confirm").fill("CLEAR");
+  await page.getByRole("button", { name: "Delete the sample data" }).click(); await expect(page).toHaveURL("/app/dashboard");
+  await addCustomer(otherPage, "Added With Samples Open"); await expectSaved(otherPage);
+  await expect.poll(names).toBe("Added With Samples Open");
 });
