@@ -8,7 +8,7 @@ import CrmApp from "./apt/AptCrm.jsx";
 import { getVertical, VERTICAL_LIST } from "./verticals/index.js";
 import { initDb, setCurrentUser } from "./data/mockApi.js";
 import { setCompany, setConfig } from "./lib/config.js";
-import { cleanSettings } from "./lib/settings.js";
+import { START, cleanSettings } from "./lib/settings.js";
 import { startPersistence, hasUnsaved } from "./lib/persist.js";
 import { openWorkspace, withWorkspace } from "./lib/workspace.js";
 import QuickApp from "./quick/QuickApp.jsx";
@@ -38,7 +38,7 @@ function PublicDemo({ vkey, screen, onExit }) {
   const [vertical, setVertical] = useState(null);
   useEffect(() => {
     const v = getVertical(vkey);
-    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ currency: "PKR", taxRate: 18, settings: cleanSettings(null, vkey), vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
+    applyTheme(vkey); initDb(vkey); setCompany(v.company); setConfig({ ...START, taxRate: 10, settings: cleanSettings(START.settings, vkey), vertical: vkey, tenant: null }); setCurrentUser(DEMO_USER);
     setVertical(v);
   }, [vkey]);
   if (!vertical) return null;

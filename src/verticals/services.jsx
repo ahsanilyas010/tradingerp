@@ -7,7 +7,7 @@ import { withTaxes } from "../data/taxDocs.js";
 import { fmt, roundMoney, dayStr } from "../lib/config.js";
 import { openPrintable } from "../lib/invoiceDoc.js";
 import { FolderKanban, Timer, Repeat, Users } from "lucide-react";
-import { nextInvoiceId, options, startWith } from "../lib/settings.js";
+import { nextInvoiceId, options, smallMoney, startWith } from "../lib/settings.js";
 
 // The same day next month, or its last day when that month is shorter (31 January -> 28 February).
 const nextMonth = d => { const [y, m, day] = d.split("-").map(Number); const last = new Date(y, m + 1, 0).getDate(); return dayStr(new Date(y, m, Math.min(day, last))); };
@@ -48,7 +48,7 @@ const ProjectsPage = ({ ctx }) => {
 const TimesheetsPage = ({ ctx }) => {
   const [staff] = useTable("staff", [ctx.dataVersion]);
   const [rows, reload] = useTable("timesheets", [ctx.dataVersion]); const [projects, reloadP] = useTable("projects", [ctx.dataVersion]);
-  const [f, setF] = useState({ date: todayStr(), staff: "", project_id: "", hours: 4, task: startWith("tasks"), billable: true, rate: 3500 });
+  const [f, setF] = useState({ date: todayStr(), staff: "", project_id: "", hours: 4, task: startWith("tasks"), billable: true, rate: smallMoney(3500) });
   const [who, setWho] = useState("All");
   const fil = rows.filter(r => who === "All" || r.staff === who).sort((a, b) => b.date.localeCompare(a.date));
   const unbilled = rows.filter(r => r.billable && !r.invoiced);

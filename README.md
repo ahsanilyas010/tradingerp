@@ -7,14 +7,14 @@ Everything runs in the browser with fictional sample data: **no backend, no envi
 
 | Edition | Demo company | Edition-specific modules |
 |---|---|---|
-| Distribution | Al-Noor Distributors | Rider Hub: rider orders, stores, riders, live locations, products, store/area assignment, rider reports, config, commission |
+| Distribution | Northgate Distributors | Rider Hub: rider orders, stores, riders, live locations, products, store/area assignment, rider reports, config, commission |
 | Importer | Crescent Global Imports | Shipments pipeline, landed-cost calculator, letters of credit, currencies & FX, overseas suppliers |
 | Point of Sale | Metro Mart Supermarkets | POS terminal with receipts, sales register & refunds, shifts & cash drawer, branches, loyalty, barcodes & labels |
-| Wholesale | Karachi Wholesale Traders | Quotations → sales orders → invoices, price lists, credit control |
+| Wholesale | Harborview Wholesale Traders | Quotations → sales orders → invoices, price lists, credit control |
 | Services | Zenith Business Services | Projects & jobs, timesheets with time billing, retainers, staff utilisation |
-| Manufacturing | Pak Precision Plastics | Bills of material, production orders, raw materials (MRP), work centres |
-| Auto Parts | Indus Auto Parts Industries | Lot traceability, quality (PPM, defect Pareto), customer complaints, tooling & dies |
-| Exporter | Java Indus Trade Link | Buy abroad, ship and deliver (sample data: Indonesia → Pakistan): vendor invoices & advances in any currency, freight companies with per-kg rate cards, consignments, local delivery rates, landed cost per unit, exchange rates and a converter |
+| Manufacturing | Summit Precision Plastics | Bills of material, production orders, raw materials (MRP), work centres |
+| Auto Parts | Meridian Auto Parts | Lot traceability, quality (PPM, defect Pareto), customer complaints, tooling & dies |
+| Exporter | Java Harbor Trading | Buy abroad, ship and deliver (sample data: Indonesia → United States): vendor invoices & advances in any currency, freight companies with per-kg rate cards, consignments, local delivery rates, landed cost per unit, exchange rates and a converter |
 
 Every edition shares the same finance core (ported from the APT CRM): customers & vendors, invoices with printable PDF,
 payments, purchases, expenses, inventory, returns, P&L, AR/AP, reports, plus Treasury (bank & cash, cheques, cash-flow
@@ -24,6 +24,10 @@ audit log, company settings). Everyone also has My Settings: name, password, col
 **Currencies**: the books are kept in one currency, and customers can be billed and pay in any other. Such an invoice is
 owed in its own currency and booked at the rate of its day; receipts keep the rate they came in at, and the difference is an
 exchange gain or loss. Bank accounts can hold any currency and count at the latest rate.
+
+**Starting settings**: a new workspace starts in US dollars with worldwide lists, tax labels and a financial year from
+January (`START` and `defaults: "world"` in `src/lib/settings.js`). Workspaces from before that (December 2026) keep the
+Pakistani ones they started with. Everything can be changed under Company Settings, the currency until the first entry.
 
 **Taxes** are each client's own (Company Settings > Taxes): any names and rates, a percentage or an amount per unit,
 several on one line, one charged on top of another, prices with or without tax, exempt and zero-rated products. A saved

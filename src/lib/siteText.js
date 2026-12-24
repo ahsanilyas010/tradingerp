@@ -5,7 +5,7 @@
 // (hosting, email provider, what the founder can see), change these too.
 export const TEXTS = {
   terms: `# Who we are
-TradeDesk ERP is run by Assorted Group. In these terms, "we" means Assorted Group and "you" means the business that opens an account and the people it invites.
+TradeDesk ERP is run by Assorted Business LLC. In these terms, "we" means Assorted Business LLC and "you" means the business that opens an account and the people it invites.
 
 # Your account
 Give accurate details when you register, and use an email address that belongs to you.
@@ -74,8 +74,8 @@ Yes. Every screen works in the browser of a phone or tablet, with nothing to ins
 # Do I have to migrate from my current system?
 We import your customers, products, opening balances and open invoices from Excel or your existing software. Most businesses are live within a week.
 
-# Does it handle Pakistani tax and payments?
-Sales tax (18%), withholding, NTN/STRN on invoices, cheques and post-dated cheques, JazzCash, EasyPaisa and bank transfers are all first-class.
+# Does it handle my country's taxes and currency?
+Yes. You add your own taxes, with your own names and rates, and your tax numbers appear on invoices. You choose the currency of your books, and can bill and get paid in other currencies. Cash, cards, bank transfers and cheques, post-dated ones too, are all recorded.
 
 # What if I run more than one kind of business?
 Editions share one finance core, so a distributor that also imports can run both modules on the same customers, stock and ledger.`,
@@ -108,7 +108,7 @@ Any currency
 Cheque register
 Cash-flow forecast
 General ledger
-Sales tax 18%
+Your own taxes
 Quotations
 Credit control
 Timesheets
@@ -151,7 +151,7 @@ Cheque register, cash-flow forecast, alerts | no | partial | yes | yes
 Works on phone, tablet & desktop | partial | no | partial | yes
 Setup time | — | Weeks | 6–12 months | Days
 Needs an IT team | no | partial | yes | no
-Cost | Free, costs you errors | PKR 30k–150k + yearly | PKR millions | Affordable monthly plan`,
+Cost | Free, costs you errors | Licence + yearly fee | Large project budget | Affordable monthly plan`,
   homeEditionsTitle: `Choose your business type to open the demo`,
   homeEditionsIntro: `Each edition opens with a fictional company, months of sample transactions and every module live. Nothing to install.`,
   homeFeatures_distribution: `Invoices, payments & AR aging
@@ -169,7 +169,7 @@ Loyalty members & branch reports`,
   homeFeatures_wholesale: `Quotations → sales orders → invoices
 Credit limits & buyer ledgers
 Price lists & bulk pricing
-Godown stock & dispatch challans`,
+Warehouse stock & delivery notes`,
   homeFeatures_services: `Clients, projects & jobs
 Timesheets & time billing
 Retainers & recurring invoices
@@ -196,14 +196,14 @@ We load your Excel sheets and opening balances, set roles, invoice design and ta
 # Go live & train
 Your team is trained in an afternoon. We stay on WhatsApp for the first month.`,
   homeTags: `Any currency
-Sales tax 18% · NTN / STRN
+Your own taxes & tax numbers
 Cheques & post-dated cheques
-JazzCash · EasyPaisa · bank
+Cash · cards · bank transfers
 WhatsApp invoices & reminders`,
   homeEndTitle: `Ready to see your own numbers in TradeDesk?`,
   homeEndText: `Open the demo for your business type, or book a free walkthrough and we will show it with your products and customers.`,
 };
-export const TEXTS_DATE = "2026-12-23";     // when the terms and the privacy policy above were last changed
+export const TEXTS_DATE = "2026-12-24";     // when the terms and the privacy policy above were last changed
 
 /** Splits a text into [heading, paragraphs] pairs. Text before the first heading gets an empty heading. */
 export function sections(text, values = {}) {

@@ -1,6 +1,6 @@
 // Page addresses: every screen has its own, they survive a refresh, and only the right people can open them.
 import { test, expect, SITE, newEmail, register, signIn, signOut, createAccount, sql } from "./helpers.js";
-import { parseRoute, fromOldAddress, safeNext } from "../src/lib/router.js";
+import { parseRoute, screenPath, fromOldAddress, safeNext } from "../src/lib/router.js";
 
 const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
 
@@ -87,6 +87,9 @@ test("given the public demo, its screens have addresses too", async ({ page }) =
 
 test("addresses are read strictly", () => {
   expect(parseRoute("/app/ledger")).toEqual({ page: "app", screen: "ledger" });
+  expect(screenPath("/app", "idr-pkr")).toBe("/app/exchange-rates");
+  expect(parseRoute("/app/exchange-rates").screen).toBe("idr-pkr");
+  expect(parseRoute("/demo/exporter/idr-pkr").screen).toBe("idr-pkr");     // the old address, in people's bookmarks
   expect(parseRoute("/reset", "", "#abc_-1")).toEqual({ page: "reset", token: "abc_-1" });
   expect(parseRoute("/login/extra").page).toBe("missing");
   expect(fromOldAddress("/", "#reset=tok")).toBe("/reset#tok");
@@ -94,4 +97,33 @@ test("addresses are read strictly", () => {
   expect(fromOldAddress("/", "#access_token=x&type=recovery")).toBeNull();     // belongs to Supabase
   for (const bad of ["https://evil.example", "//evil.example", "/app/../x", "/app/x?y=//z", "javascript:alert(1)", "/login", ""]) expect(safeNext(bad), bad).toBe("");
   expect(safeNext("/app/ledger")).toBe("/app/ledger");
+});
+
+const LOCAL = /pakistan|\bPKR\b|jazzcash|easypaisa|karachi|lahore|islamabad|\bNTN\b|\bSTRN\b|godown|🇵🇰/i;
+test("given a visitor from any country, the public pages and every demo name none as the default", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Everything a visitor reads, what is filled in included. The choices of a closed list are left out: the currency and
+  // country lists name every one there is, and only the chosen one is a default.
+  const text = () => page.evaluate(() => {
+    const read = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const at = walk.currentNode.parentElement; if (!at.closest("script, style, option") || at.closest("option")?.selected) read.push(walk.currentNode.data); }
+    document.querySelectorAll("input, textarea").forEach(e => read.push(e.value, e.placeholder));
+    return read.join("\n");
+  });
+  for (const address of ["/", "/terms", "/privacy", "/register"]) { await page.goto(address); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); expect(await text(), address).not.toMatch(LOCAL); }
+  await page.goto("/terms"); await expect(page.getByText("TradeDesk ERP is run by Assorted Business LLC")).toBeVisible();
+  for (const edition of ["distribution", "importer", "retail", "wholesale", "services", "manufacturing", "automotive", "exporter"]) for (const screen of ["dashboard", "invoices", "bank", "settings"]) {
+    await page.goto(`/demo/${edition}/${screen}`); await expect(page.getByText("USD").first()).toBeAttached();
+    expect(await text(), `${edition} ${screen}`).not.toMatch(LOCAL);
+  }
+});
+
+test("given a client from before December 2026, their workspace keeps its rupees, lists and tax labels", async ({ page }) => {
+  const email = newEmail("older"), { api } = await createAccount({ email, company: "Older Co", books: "PKR" });
+  await signIn(page, email); await page.goto("/app/settings");
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("PKR"); await expect(page.getByLabel("Payment methods", { exact: true })).toHaveValue(/JazzCash/);
+  const saved = page.waitForResponse(r => r.url().includes("/rpc/save_snapshot") && r.ok());
+  await page.getByLabel("Invoice Prefix").fill("OLD"); await page.getByRole("button", { name: "Save Settings" }).first().click(); await saved;
+  const { config } = (await api.from("tenant_data").select("snapshot").single()).data.snapshot;
+  expect([config.currency, config.taxRate, config.settings]).toEqual(["PKR", 18, { lists: {}, fiscalMonth: 7, invoicePrefix: "OLD" }]);
 });

@@ -21,7 +21,7 @@ let saved, backend, fail;
 const copy = x => JSON.parse(JSON.stringify(x));
 beforeEach(async () => {
   kept.clear(); fail = {};
-  openWorkspace(ws, null);
+  openWorkspace(ws, { db: {}, config: { currency: "PKR", taxRate: 18 } });
   await sbPost("insert_product", { product: { id: "P-001", name: "Bolt", trade_price: 20, cost_price: 12, current_stock: 100, type: "finished" } });
   await sbPost("upsert_customer", { customer: { id: "C1", name: "Ali Traders" } });
   saved = { snapshot: { db: exportDb(), company: {}, config: { currency: "PKR" } }, version: 1 };

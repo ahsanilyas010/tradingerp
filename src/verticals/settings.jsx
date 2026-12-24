@@ -7,7 +7,7 @@ import { sbPost, getDb } from "../data/mockApi.js";
 import { currencyName, currencyUse } from "../lib/currency.js";
 import { COUNTRY_NAMES } from "../lib/countries.js";
 import { cleanTaxes, KINDS, newTax, pricesInclude, SIDES, splitLine } from "../lib/taxes.js";
-import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
+import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, originalList, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const grid = min => ({ padding: 16, display: "grid", gridTemplateColumns: `repeat(auto-fit,minmax(${min}px,1fr))`, gap: 12 });
@@ -80,7 +80,7 @@ export const SettingsPage = ({ ctx }) => {
   const setCountry = (k, name) => {
     setPlaces(p => ({ ...p, [k]: name }));
     // The cities and ports that came with the software are in the old country.
-    setLists(l => ({ ...l, ...Object.fromEntries(PLACES[k].filter(n => l[n] != null && l[n] === LISTS[n].items(edition).join("\n")).map(n => [n, ""])) }));
+    setLists(l => ({ ...l, ...Object.fromEntries(PLACES[k].filter(n => l[n] != null && l[n] === originalList(n, edition).join("\n")).map(n => [n, ""])) }));
   };
   const save = async () => {
     const rate = Number(tax), overdue = days.map(Number);
@@ -95,7 +95,7 @@ export const SettingsPage = ({ ctx }) => {
     const old = CONFIG.currency;
     if (cur !== old && currencyUse(getDb()).locked) return ctx.notify(`The books already have entries in ${old}, so the currency can no longer change`, "err");
     if (cur !== old && use.prices.length && !confirm(`Keep your books in ${cur}?\n\nThe amounts in ${counted(use.prices)} are not converted. They will count as ${cur}, so check them afterwards.`)) return;
-    const settings = cleanSettings({ lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
+    const settings = cleanSettings({ defaults: CONFIG.settings.defaults, lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
     setCompany(c); setConfig({ currency: cur, taxRate: rate, settings });
     if (cur !== old) await moveToCurrency(old, cur);
     setLists(allLists(edition)); setPrefix(invoicePrefix());
@@ -132,7 +132,7 @@ export const SettingsPage = ({ ctx }) => {
         <div style={{ ...note, gridColumn: "1/-1" }}>After a change of country, enter your own cities and ports in the lists below.</div>
       </div></Card>}
       <Card title="Your lists" color={G.mid}><div style={{ ...note, padding: "14px 16px 0" }}>These are the choices people get when they fill in a form. Write one per line, in the order you want. Entries already saved keep their old wording.</div>
-        <div style={grid(240)}>{Object.keys(lists).map(name => { const own = LISTS[name].items(edition).join("\n"); return (
+        <div style={grid(240)}>{Object.keys(lists).map(name => { const own = originalList(name, edition).join("\n"); return (
           <div key={name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}><label htmlFor={`list-${name}`} style={{ fontSize: 11, fontWeight: 700, color: G.ink }}>{LISTS[name].label}</label>{lists[name] !== own && <button onClick={() => setLists(l => ({ ...l, [name]: own }))} style={{ border: "none", background: "none", color: G.blue, fontSize: 10, fontWeight: 700, cursor: "pointer", padding: 0 }}>Use original</button>}</div>
             {LISTS[name].currency ? <CurrencyList id={`list-${name}`} base={cur} value={lists[name]} onChange={v => setLists(l => ({ ...l, [name]: v }))} /> : <textarea id={`list-${name}`} rows={6} value={lists[name]} onChange={e => setLists(l => ({ ...l, [name]: e.target.value }))} style={{ border: `1.5px solid ${G.border}`, borderRadius: 8, padding: "8px 11px", fontSize: 13, lineHeight: 1.5, color: G.ink, background: G.bg, width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" }}/>}
@@ -143,7 +143,7 @@ export const SettingsPage = ({ ctx }) => {
         <div style={{ fontSize: 12, color: G.muted }}>{CONFIG.tenant ? <>Plan: <b>{CONFIG.tenant.plan}</b> · Status: <b>{CONFIG.tenant.status}</b>. Your data is saved automatically to your private workspace.</> : "All data in this demo is fictional and lives in your browser session. Nothing is sent to a server."}</div>
         <div style={{ display: "flex", gap: 8 }}>{!CONFIG.tenant && <Btn v="secondary" onClick={ctx.resetDemo}>↺ Reset demo data</Btn>}<Btn onClick={save}>💾 Save Settings</Btn></div>
       </div></Card>
-      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={grid(180)}>{["WhatsApp invoice & reminders", "Google Sheets export", "FBR e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify / Daraz orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
+      {!CONFIG.tenant && <Card title="Integrations (available in production)" color={G.muted}><div style={grid(180)}>{["WhatsApp invoice & reminders", "Google Sheets export", "Tax authority e-invoicing", "Bank statement import (CSV)", "Barcode scanner / label printer", "Rider mobile app", "Shopify orders", "Email notifications"].map(x => <div key={x} style={{ background: G.pale, borderRadius: 8, padding: "9px 11px", fontSize: 11, fontWeight: 600, color: G.dark }}>🔌 {x}</div>)}</div></Card>}
     </div>
   );
 };

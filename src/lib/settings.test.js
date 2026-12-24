@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setConfig } from "./config.js";
-import { cleanSettings, listOf, options, startWith, listsOf, ageBand, ageBands, nextInvoiceId, fiscalYear, periods, within, LISTS } from "./settings.js";
-import { PROFILES } from "../data/profiles.js";
+import { CONFIG, setConfig } from "./config.js";
+import { cleanSettings, listOf, options, startWith, listsOf, ageBand, ageBands, nextInvoiceId, fiscalYear, periods, within, LISTS, START, importCharges, taxNumberLabel, country, fiscalMonth, smallMoney } from "./settings.js";
+import { PROFILES, BEFORE } from "../data/profiles.js";
+import { buildSeed } from "../data/seed.js";
+import { openWorkspace } from "./workspace.js";
+import { makeSnapshot } from "./persist.js";
+import { TEXTS, HOME } from "./siteText.js";
 
 const use = (settings, vertical = "manufacturing") => { setConfig({ vertical }); setConfig({ settings: cleanSettings(settings, vertical) }); };
 
 test("a workspace that never changed its settings gets the edition's own lists", () => {
-  for (const key of Object.keys(PROFILES)) { use(undefined, key); for (const name of listsOf(key)) assert.ok(listOf(name).length, `${key} ${name}`); assert.deepEqual(listOf("expenseCats"), PROFILES[key].expenseCats); }
+  for (const key of Object.keys(PROFILES)) { use(undefined, key); for (const name of listsOf(key)) assert.ok(listOf(name).length, `${key} ${name}`); assert.deepEqual(listOf("expenseCats"), BEFORE[key].expenseCats || PROFILES[key].expenseCats); }
   use({}, "manufacturing"); assert.ok(!listsOf("manufacturing").includes("goodsTypes")); assert.ok(listsOf("exporter").includes("goodsTypes"));
 });
 test("a changed list is tidied, and one put back to the original is not stored", () => {
@@ -44,4 +48,36 @@ test("periods cover whole months, also in January", () => {
   use({}); const p = Object.fromEntries(periods("2027-01-15").map(x => [x.key, x]));
   assert.equal(p["last-month"].from, "2026-12-01"); assert.equal(p["last-month"].to, "2026-12-31"); assert.equal(p.year.label, "Financial year 2026-27");
   assert.ok(within(p["last-month"])({ date: "2026-12-31T20:00" })); assert.ok(!within(p["last-month"])({ date: "2027-01-01" })); assert.ok(within(p.all)({ date: "" }));
+});
+
+const workspace = (edition, seed_mode = "blank") => ({ user: { id: "u", name: "Owner", email: "o@example.com" }, role: "owner", tenant: { id: "t", name: "Co", edition, seed_mode, plan: "trial", status: "active" } });
+const LOCAL = /pakistan|\bPKR\b|rupees|jazzcash|easypaisa|karachi|lahore|islamabad|rawalpindi|\bNTN\b|\bSTRN\b|\bHBL\b|meezan|godown|\+92/i;
+const values = x => JSON.stringify(x).replace(/"\w+":/g, "");      // without the names of the fields
+test("a new workspace starts in dollars, with nothing in its settings that belongs to one country's past clients", () => {
+  for (const edition of Object.keys(PROFILES)) for (const start of ["blank", "sample"]) {
+    openWorkspace(workspace(edition, start), null);
+    assert.deepEqual([CONFIG.currency, CONFIG.taxRate, fiscalMonth(), taxNumberLabel("taxNumberLabel")], ["USD", 0, 1, "Tax ID"], edition);
+    assert.ok(!LOCAL.test(values([listsOf(edition).map(listOf), importCharges(), country("homeCountry"), makeSnapshot()])), edition);
+    assert.equal(CONFIG.company.address, "");
+    const again = makeSnapshot(); setConfig({ currency: "PKR", settings: { lists: {} } }); openWorkspace(workspace(edition, start), JSON.parse(JSON.stringify(again)));
+    assert.deepEqual(makeSnapshot().config, again.config, "the same after it was saved and opened again");
+  }
+  openWorkspace(workspace("retail"), null); assert.equal(smallMoney(500), 5); setConfig({ currency: "PKR" }); assert.equal(smallMoney(500), 500);
+});
+test("an older workspace keeps everything it started with", () => {
+  for (const config of [undefined, {}, { currency: "PKR", taxRate: 18, settings: { lists: {} } }]) {
+    openWorkspace(workspace("importer"), { v: 1, db: {}, company: { name: "Old Co", ...BEFORE.importer.company, phone: "0300 1112223" }, config });
+    assert.deepEqual([CONFIG.currency, CONFIG.taxRate, fiscalMonth(), taxNumberLabel("taxNumberLabel"), taxNumberLabel("salesTaxNumberLabel"), country("homeCountry")], ["PKR", 18, 7, "NTN", "STRN", "Pakistan"]);
+    assert.deepEqual(importCharges().map(c => c.rate), [20, 18, 5.5]); assert.deepEqual(listOf("payMethods"), ["Cash", "Bank Transfer", "EasyPaisa", "JazzCash", "Cheque"]); assert.equal(listOf("banks")[0], "HBL"); assert.deepEqual(listOf("arrivalPorts"), ["Karachi (KICT)"]);
+    assert.deepEqual([CONFIG.company.address, CONFIG.company.phone], ["", "0300 1112223"], "the old sample address is not theirs, their own phone is"); assert.equal(smallMoney(1000), 1000);
+  }
+  openWorkspace(workspace("wholesale"), { db: {}, config: { currency: "PKR" } }); assert.ok(listOf("payTerms").includes("Udhaar 45")); assert.ok(listOf("expenseCats").includes("Godown Rent"));
+});
+test("local payment methods and rupees can still be chosen in a new workspace", () => {
+  setConfig({ vertical: "distribution", currency: "PKR", settings: cleanSettings({ ...START.settings, lists: { payMethods: ["Cash", "JazzCash", "EasyPaisa"] }, taxNumberLabel: "NTN" }, "distribution") });
+  assert.deepEqual(listOf("payMethods"), ["Cash", "JazzCash", "EasyPaisa"]); assert.equal(taxNumberLabel("taxNumberLabel"), "NTN");
+});
+test("the public pages and the demos name no country's currency, taxes or places as the default", () => {
+  assert.doesNotMatch(JSON.stringify({ ...TEXTS, ...HOME }), LOCAL); assert.match(TEXTS.terms, /Assorted Business LLC/); assert.doesNotMatch(TEXTS.terms, /Assorted Group/);
+  for (const p of Object.values(PROFILES)) { const text = values([p, buildSeed(p)]); assert.ok(!LOCAL.test(text), `${p.key}: ${LOCAL.exec(text)}`); }
 });
