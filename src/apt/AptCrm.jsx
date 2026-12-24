@@ -26,7 +26,7 @@ import { rememberRate, useRateField } from "../verticals/money.jsx";
 import { moveLine } from "../lib/exportCalc.js";
 import { CONFIG, fmt, fmtCur, roundMoney, todayStr } from "../lib/config.js";
 import { canOpen, canDo, roleInfo } from "../lib/access.js";
-import { navigate } from "../lib/router.js";
+import { navigate, screenPath } from "../lib/router.js";
 import { isWorld, options, smallMoney, startWith, ageBand, ageBands, nextInvoiceId as nextInvoiceNo, periods, within } from "../lib/settings.js";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
@@ -324,7 +324,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const CWP = vertical.customerWordPlural || "Customers";
   // The address says which screen is open, so refresh, Back, bookmarks and shared links all work.
   const tab = screen || "dashboard";
-  const setTab = useCallback(id => navigate(`${base}/${id}`), [base]);
+  const setTab = useCallback(id => navigate(screenPath(base, id)), [base]);
   const mainRef = useRef(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -3132,7 +3132,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                     <div style={{width:34,height:34,borderRadius:"50%",background:G.mid,display:"flex",alignItems:"center",justifyContent:"center",color:G.white,fontWeight:800,fontSize:13}}>{r.name.charAt(0).toUpperCase()}</div>
                     <div>
                       <div style={{fontWeight:700,fontSize:13,color:G.ink}}>{r.name}</div>
-                      <div style={{fontSize:10,color:G.muted}}>{r.orders.length} order{r.orders.length!==1?"s":""} · {r.t1>0&&<span style={{color:"#2E7D32",fontWeight:700}}>{r.t1} first-store</span>}{r.t1>0&&(r.t2+r.t3)>0?" · ":""}{r.t2>0&&<span style={{color:G.blue}}>{r.t2} ≥10k</span>}{r.t2>0&&r.t3>0?" · ":""}{r.t3>0&&<span style={{color:G.amber}}>{r.t3} &lt;10k</span>}</div>
+                      <div style={{fontSize:10,color:G.muted}}>{r.orders.length} order{r.orders.length!==1?"s":""} · {r.t1>0&&<span style={{color:"#2E7D32",fontWeight:700}}>{r.t1} first-store</span>}{r.t1>0&&(r.t2+r.t3)>0?" · ":""}{r.t2>0&&<span style={{color:G.blue}}>{r.t2} ≥{largeFrom}</span>}{r.t2>0&&r.t3>0?" · ":""}{r.t3>0&&<span style={{color:G.amber}}>{r.t3} &lt;{largeFrom}</span>}</div>
                     </div>
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:10}}>

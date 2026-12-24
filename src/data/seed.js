@@ -31,7 +31,7 @@ export function buildSeed(profile) {
   for (let i = 0; i < profile.custCount; i++) {
     const area = profile.areas[i % profile.areas.length];
     const prefix = profile.custPrefixes[i % profile.custPrefixes.length];
-    const suffix = profile.key === "retail" ? ` #${pad(i + 1, 3)}` : (i >= profile.custPrefixes.length ? ` ${area.split(" ")[0]}` : "");
+    const suffix = profile.key === "retail" ? ` #${pad(i + 1, 3)}` : (i >= profile.custPrefixes.length ? ` ${area.replace(" (Remote)", "")}` : "");
     customers.push({
       id: `C-${pad(i + 1, 3)}`, name: `${prefix}${suffix}`, city: profile.cityOf(area), area,
       owner_name: pick(OWNER_NAMES), mobile: phone(), open_bal: chance(0.2) ? int(5, 60) * K : 0,

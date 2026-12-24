@@ -1,6 +1,6 @@
 // Page addresses: every screen has its own, they survive a refresh, and only the right people can open them.
 import { test, expect, SITE, newEmail, register, signIn, signOut, createAccount, sql } from "./helpers.js";
-import { parseRoute, fromOldAddress, safeNext } from "../src/lib/router.js";
+import { parseRoute, screenPath, fromOldAddress, safeNext } from "../src/lib/router.js";
 
 const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
 
@@ -87,6 +87,9 @@ test("given the public demo, its screens have addresses too", async ({ page }) =
 
 test("addresses are read strictly", () => {
   expect(parseRoute("/app/ledger")).toEqual({ page: "app", screen: "ledger" });
+  expect(screenPath("/app", "idr-pkr")).toBe("/app/exchange-rates");
+  expect(parseRoute("/app/exchange-rates").screen).toBe("idr-pkr");
+  expect(parseRoute("/demo/exporter/idr-pkr").screen).toBe("idr-pkr");     // the old address, in people's bookmarks
   expect(parseRoute("/reset", "", "#abc_-1")).toEqual({ page: "reset", token: "abc_-1" });
   expect(parseRoute("/login/extra").page).toBe("missing");
   expect(fromOldAddress("/", "#reset=tok")).toBe("/reset#tok");
