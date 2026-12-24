@@ -130,3 +130,16 @@ test("given a buyer abroad, the phone bills them and takes their payment in doll
   await context.setOffline(false); await expect(status(page)).toHaveText("All saved");
   const s = await db(a); expect(s.payments[0]).toMatchObject({ currency: "USD", amount_fc: 1050, fx_rate: 285 }); expect(s.invoices[0].status).toBe("Paid");
 });
+
+test("given a dollar quotation from the phone, the office sees dollars and invoices in dollars", async ({ page }) => {
+  const a = await start(page);
+  await page.getByRole("button", { name: /^Quotation/ }).click(); await page.getByLabel("Customer").fill("Dubai Foods"); await page.locator(".qk-new").click();
+  await page.getByLabel("Currency", { exact: true }).selectOption("USD"); await page.getByLabel("Exchange rate").fill("280");
+  await page.getByLabel("Item", { exact: true }).fill("Gate"); await page.locator(".qk-new").click(); await page.getByLabel("Quantity").fill("3"); await page.getByLabel("Price of one").fill("10.55");
+  await page.getByRole("button", { name: "Save quotation" }).click(); await expect(page.locator(".qk-entry.saved")).toContainText("USD 31.65"); await expect(page.locator(".qk-entry.saved")).toContainText("PKR 8,862");
+  expect((await db(a)).quotes[0]).toMatchObject({ currency: "USD", fx_rate: 280, total_fc: 31.65, total: 8862 });
+  await page.setViewportSize({ width: 1280, height: 900 }); await page.goto("/app/quotes"); await expect(page.getByText("USD 31.65").first()).toBeVisible();
+  await page.getByRole("button", { name: "View" }).click(); await page.getByRole("button", { name: /Accept → Invoice/ }).click();
+  await expect(page).toHaveURL("/app/invoices"); await expectSaved(page);
+  await expect.poll(async () => (await db(a)).invoices[0]).toMatchObject({ currency: "USD", total_fc: 31.65, total: 8862, status: "Unpaid" });
+});

@@ -271,6 +271,54 @@ test("two payments in foreign currency: one invoice is not paid twice, parts tha
   saved = base; openWorkspace(ws, copy(saved.snapshot)); land = await colleague(() => settleFc("PAY-1", "PO-1", 40, 305)); start(); land(); click(); await settleFc("PAY-2", "PO-1", 60, 310); await settle(300);
   assert.deepEqual(online().payments.map(p => p.amount_fc).sort(), [40, 60]); assert.deepEqual(notes, []);
 });
+// ── Buying in a foreign currency (settleRules.js divides these payments over the vendor's purchases) ──
+const euro = async (...purchases) => { await sbPost("upsert_vendor", { vendor: { id: "V1", name: "Euro Co", currency: "EUR" } }); for (const p of purchases) await buy(...p); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } }; };
+const rateNow = (rate, date = "2026-12-23") => Promise.all([sbPost("upsert", { table: "fx_rates", key: "code", row: { code: "EUR", rate } }), sbPost("upsert", { table: "fx_history", row: { id: `EUR-${date}`, code: "EUR", date, rate } })]);
+test("money on account that a colleague's entry used for a purchase counts when we pay that purchase", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", null, 100, 305)); start(); land(); click(); await settleFc("PAY-2", "PO-1", 100, 310); await settle(300);
+  assert.deepEqual(online().payments.map(p => p.id), ["PAY-1"]); assert.match(notes[0].text, /was not added/);
+});
+test("a purchase gets another rate while a colleague pays it: both are kept and it is settled in the books", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 100, 305)); start(); land(); click(); await buy("PO-1", 100, 320); await settle(300);
+  assert.deepEqual([get("vendors_purchases", "PO-1").total, get("payments", "PAY-1").amount, get("payments", "PAY-1").amount_fc, notes], [32000, 32000, 100, []]);
+});
+test("a payment's note is kept although a colleague's new rate changed what it takes off in the books", async () => {
+  await euro(["PO-1", 100, 300]); await settleFc("PAY-1", "PO-1", 100, 305); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const pay = copy(get("payments", "PAY-1")), land = await colleague(() => buy("PO-1", 100, 320)); start(); land(); click(); await sbPost("upsert_payment", { payment: { ...pay, notes: "By wire" } }); await settle(300);
+  assert.deepEqual([get("payments", "PAY-1").notes, get("payments", "PAY-1").amount, notes], ["By wire", 32000, []]);
+});
+test("a payment edited by both in the amount paid stays refused", async () => {
+  await euro(["PO-1", 100, 300]); await settleFc("PAY-1", "PO-1", 50, 305); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 60, 305)); start(); land(); click(); await settleFc("PAY-1", "PO-1", 70, 305); await settle(300);
+  assert.equal(get("payments", "PAY-1").amount_fc, 60); assert.equal(notes.length, 1);
+});
+test("a purchase cannot change currency when a colleague just paid it", async () => {
+  await euro(["PO-1", 100, 300]);
+  const land = await colleague(() => settleFc("PAY-1", "PO-1", 100, 305)); start(); land(); click();
+  await sbPost("upsert_purchase", { purchase: { ...copy(get("vendors_purchases", "PO-1")), currency: "USD", fx_rate: 280, total: 28000 } }); await settle(300);
+  assert.deepEqual([get("vendors_purchases", "PO-1").currency, get("vendors_purchases", "PO-1").total], ["EUR", 30000]); assert.match(notes[0].text, /currency cannot change/);
+});
+test("the first rate of a currency, remembered with two purchases at once, refuses neither purchase", async () => {
+  await euro();
+  const land = await colleague(async () => { await buy("PO-1", 100, 300); await rateNow(300); }); start(); land(); click(); await buy("PO-1", 50, 310); await rateNow(310); await settle(300);
+  assert.deepEqual(online().vendors_purchases.map(p => [p.id, p.fx_rate]).sort(), [["PO-1", 300], ["PO-2", 310]]);
+  assert.deepEqual([online().fx_rates.map(x => x.rate), online().fx_history.map(x => x.rate)], [[300], [300]]); assert.deepEqual(notes.map(n => n.kind).sort(), ["field", "number"]);
+});
+const spend = (id, fc, rate, more = {}) => sbPost("upsert_expense", { expense: { id, date: "2026-12-23", category: "Freight", amount: fc * rate, currency: "EUR", amount_fc: fc, fx_rate: rate, ...more } });
+test("two foreign expenses at once are both kept; one that both changed is not mixed", async () => {
+  let land = await colleague(() => spend("EXP-1", 10, 300)); start(); land(); click(); await spend("EXP-1", 20, 310); await settle(300);
+  assert.deepEqual(online().expenses.map(e => [e.id, e.amount_fc, e.fx_rate, e.amount]).sort(), [["EXP-1", 10, 300, 3000], ["EXP-2", 20, 310, 6200]]); p.stop();
+  openWorkspace(ws, copy(saved.snapshot)); land = await colleague(() => spend("EXP-1", 10, 320)); start(); land(); click(); await spend("EXP-1", 15, 300); await settle(300);
+  const e = get("expenses", "EXP-1"); assert.deepEqual([e.amount_fc, e.fx_rate, e.amount], [10, 320, 3200]); assert.equal(notes.length, 1);
+});
+test("a foreign cheque that both cleared is one payment, at the first person's rate", async () => {
+  await euro(["PO-1", 100, 300]); await sbPost("upsert", { table: "cheques", row: { id: "CHQ-1", type: "Issued", party_id: "V1", number: "77", amount: 100, currency: "EUR", status: "Deposited" } }); saved = { ...saved, snapshot: { ...saved.snapshot, db: exportDb() } };
+  const clear = async rate => { await sbPost("upsert", { table: "cheques", row: { ...copy(get("cheques", "CHQ-1")), status: "Cleared" } }); await sbPost("upsert_payment", { payment: { id: "PAY-CHQ-1", date: "2026-12-23", type: "Made", party_id: "V1", amount: 100 * rate, currency: "EUR", amount_fc: 100, fx_rate: rate, method: "Cheque" } }); };
+  const land = await colleague(() => clear(305)); start(); land(); click(); await clear(315); await settle(300);
+  assert.deepEqual(online().payments.map(x => [x.id, x.fx_rate, x.amount]), [["PAY-CHQ-1", 305, 30000]]); assert.equal(get("cheques", "CHQ-1").status, "Cleared"); assert.equal(notes.length, 1);
+});
 test("two people set the rate of one currency", async () => {
   const set = r => sbPost("upsert", { table: "fx_rates", key: "code", row: { code: "EUR", rate: r } });
   const land = await colleague(() => set(300)); start(); land(); click(); await set(310); await settle(300);
