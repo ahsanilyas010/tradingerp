@@ -74,7 +74,7 @@ const numberNote = (what, id, next) => ({ kind: "number", what, text: `${id} is 
 
 // ── Records that belong together ──
 const PARTIES = ["customers", "vendors", "products", "bank_accounts", "stores", "boms"], DOCUMENTS = ["invoices", "vendors_purchases"];
-function links(x, out = new Set()) {
+export function links(x, out = new Set()) {
   if (Array.isArray(x)) x.forEach(v => links(v, out));
   else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (v && typeof v === "object") links(v, out); else if (v && isLink(k)) out.add(v); }
   return out;

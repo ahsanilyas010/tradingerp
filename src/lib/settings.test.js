@@ -4,7 +4,10 @@ import { CONFIG, setConfig } from "./config.js";
 import { cleanSettings, listOf, options, startWith, listsOf, ageBand, ageBands, nextInvoiceId, fiscalYear, periods, within, LISTS, START, importCharges, taxNumberLabel, country, fiscalMonth, smallMoney } from "./settings.js";
 import { PROFILES, BEFORE } from "../data/profiles.js";
 import { buildSeed } from "../data/seed.js";
+import { readFileSync } from "node:fs";
 import { openWorkspace } from "./workspace.js";
+import { clearSamples, loadEarlierSamples, planClear, withoutSamples } from "./samples.js";
+import { exportDb, loadDb, sbPost } from "../data/mockApi.js";
 import { makeSnapshot } from "./persist.js";
 import { TEXTS, HOME } from "./siteText.js";
 
@@ -80,4 +83,64 @@ test("local payment methods and rupees can still be chosen in a new workspace", 
 test("the public pages and the demos name no country's currency, taxes or places as the default", () => {
   assert.doesNotMatch(JSON.stringify({ ...TEXTS, ...HOME }), LOCAL); assert.match(TEXTS.terms, /Assorted Business LLC/); assert.doesNotMatch(TEXTS.terms, /Assorted Group/);
   for (const p of Object.values(PROFILES)) { const text = values([p, buildSeed(p)]); assert.ok(!LOCAL.test(text), `${p.key}: ${LOCAL.exec(text)}`); }
+});
+
+// ── Clearing the sample data ──
+const OWNER = { name: "Owner", email: "o@example.com" }, copy = x => JSON.parse(JSON.stringify(x));
+const KEPT_LISTS = ["app_settings", "users", "tax_settings", "_samples"], filled = db => Object.keys(db).filter(k => Array.isArray(db[k]) && db[k].length && !KEPT_LISTS.includes(k));
+const store = (snapshot, more) => ({ saved: null, getWorkspace: async () => ({ role: "owner", tenant: { id: "t" } }), loadSnapshot: async () => ({ snapshot: copy(snapshot), version: 4 }), async saveSnapshot(id, snap, expected) { this.saved = copy({ id, snap, expected }); return expected + 1; }, ...more });
+
+test("clearing empties a workspace that holds only samples, in every edition and whatever day it was opened", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-26T05:00:00Z") });
+  const opened = Object.fromEntries(Object.keys(PROFILES).map(k => [k, copy(buildSeed(PROFILES[k]))]));
+  t.mock.timers.setTime(Date.parse("2027-08-03T21:00:00Z"));
+  for (const [edition, db] of Object.entries(opened)) {
+    const was = copy(db), out = withoutSamples(db, edition, OWNER);
+    assert.equal(planClear(db, edition).own, 0, edition); assert.deepEqual(filled(out), [], edition); assert.deepEqual(db, was, "the workspace itself is not changed");
+    assert.deepEqual([out.users.map(u => u.email), out.app_settings.length, out._samples], [["o@example.com"], db.app_settings.length, []]);
+    assert.doesNotMatch(JSON.stringify(out), /tradedesk\.demo/); assert.equal(planClear(out, edition).removed, 0);
+  }
+});
+test("clearing knows the samples from before 25 December 2026", async () => {
+  const db = JSON.parse(readFileSync(new URL("../../tests/earlier-samples.json", import.meta.url)));
+  await loadEarlierSamples({ seed_mode: "sample", created_at: "2026-12-23T21:41:00Z" });
+  assert.equal(planClear(db, "manufacturing").own, 0); assert.deepEqual(filled(withoutSamples(db, "manufacturing", OWNER)), []);
+});
+test("a client's own records stay, with the samples they use, and the rest can be cleared later", async () => {
+  openWorkspace(workspace("manufacturing", "sample"), null); const db = exportDb(), item = (p, qty) => ({ product_id: p.id, product_name: p.name, qty, rate: 10, total: qty * 10 });
+  const [renamed, used] = db.customers, [, sampleProduct] = db.products, sampleInvoice = db.invoices.find(i => i.status === "Unpaid" && i.cust_id !== used.id), lines = db.invoice_items.filter(i => i.invoice_id === sampleInvoice.id).length;
+  await sbPost("upsert_customer", { customer: { id: renamed.id, name: "My first customer" } });
+  await sbPost("upsert_customer", { customer: { id: "C-900", name: "My second customer" } });
+  await sbPost("insert_product", { product: { id: "P-900", name: "My product", trade_price: 10 } });
+  await sbPost("upsert_invoice", { invoice: { id: "INV-9000", date: "2026-12-25", cust_id: "C-900", cust_name: "My second customer", total: 20, status: "Unpaid", created_by: OWNER.email, items: [item({ id: "P-900", name: "My product" }, 2)] } });
+  await sbPost("upsert_invoice", { invoice: { id: "INV-9001", date: "2026-12-25", cust_id: used.id, cust_name: used.name, total: 30, status: "Unpaid", created_by: OWNER.email, items: [item(sampleProduct, 3)] } });
+  await sbPost("upsert_payment", { payment: { id: "PAY-9000", date: "2026-12-25", type: "Received", party_id: "C-900", ref_id: "INV-9000", amount: 5, method: "Cash", account_id: "BA-3" } });
+  await sbPost("upsert_payment", { payment: { id: "PAY-9001", date: "2026-12-25", type: "Received", party_id: sampleInvoice.cust_id, ref_id: sampleInvoice.id, amount: 1, method: "Cash" } });
+  await sbPost("upsert_expense", { expense: { id: "EXP-900", date: "2026-12-25", category: "Rent", amount: 7 } });
+  const out = withoutSamples(exportDb(), "manufacturing", OWNER), ids = t => out[t].map(r => r.id).sort();
+  assert.deepEqual(ids("customers"), [renamed.id, used.id, sampleInvoice.cust_id, "C-900"].sort()); assert.equal(out.customers.find(c => c.id === renamed.id).name, "My first customer");
+  assert.deepEqual(ids("invoices"), ["INV-9000", "INV-9001", sampleInvoice.id].sort()); assert.deepEqual(ids("payments"), ["PAY-9000", "PAY-9001"]); assert.deepEqual(ids("expenses"), ["EXP-900"]);
+  assert.equal(out.invoice_items.length, 2 + lines); assert.ok(out.invoice_items.every(i => out.products.some(p => p.id === i.product_id))); assert.ok(ids("products").includes("P-900") && ids("products").includes(sampleProduct.id));
+  assert.deepEqual([out.bank_accounts, out.boms, out.vendors, out.vendors_purchases, out.production_orders], [[], [], [], [], []]); assert.equal(out.payments.find(p => p.id === "PAY-9000").account_id, "", "the client chooses one of their own accounts");
+  assert.deepEqual(["INV-9000", "INV-9001"].map(id => out.invoices.find(i => i.id === id).status), ["Partial", "Unpaid"]);
+  assert.equal(planClear(out, "manufacturing").removed, 0, "nothing more to clear while they are used");
+  loadDb(out, "manufacturing"); await sbPost("delete_invoice", { id: "INV-9001" });
+  assert.deepEqual([...planClear(exportDb(), "manufacturing").gone.keys()], [used.id, sampleProduct.id].filter(id => !out.invoice_items.some(i => i.invoice_id === sampleInvoice.id && i.product_id === id)));
+});
+test("after clearing, a client's own records are not taken for samples, even with the same numbers", () => {
+  const db = withoutSamples(buildSeed(PROFILES.manufacturing), "manufacturing", OWNER), first = buildSeed(PROFILES.manufacturing);
+  Object.assign(db, { customers: [first.customers[0]], payments: [first.payments[0]], orders: [] });
+  assert.equal(planClear(db, "manufacturing").removed, 0);
+});
+test("an invoice of theirs that a sample return had paid is owed again", () => {
+  const db = copy(buildSeed(PROFILES.retail)), ret = db.returns.find(r => r.counted);
+  db.invoices.push({ id: "INV-9000", date: "2026-12-25", cust_id: ret.cust_id, cust_name: "x", total: 1, status: "Paid", created_by: OWNER.email }); ret.allocations = [{ ref: "INV-9000", amount: 1 }];
+  assert.equal(withoutSamples(db, "retail", OWNER).invoices[0].status, "Unpaid");
+});
+test("clearing saves over the newest version and leaves the company, settings and taxes alone", async () => {
+  const was = { v: 1, db: { ...buildSeed(PROFILES.exporter), _profile: "exporter", tax_settings: [{ taxes: [{ id: "a", name: "VAT", rate: 5 }] }], from_a_newer_version: [{ id: 1, product_id: "P-001" }, { id: 2, note: "theirs" }] }, company: { name: "Co", phone: "123" }, config: { currency: "USD", settings: { invoicePrefix: "RC" } }, saves: ["x.1"] };
+  const ws = workspace("exporter", "sample"), backend = store(was); await clearSamples(backend, ws);
+  const { id, snap, expected } = backend.saved;
+  assert.deepEqual([id, expected, snap.company, snap.config, snap.saves, snap.db.tax_settings, snap.db._profile, snap.db.from_a_newer_version], ["t", 4, was.company, was.config, was.saves, was.db.tax_settings, "exporter", [{ id: 2, note: "theirs" }]]);
+  for (const refused of [{ getWorkspace: async () => ({ role: "admin", tenant: { id: "t" } }) }, { saveSnapshot: async () => { throw Object.assign(new Error("A colleague saved"), { conflict: true }); } }]) { const b = store(was, refused); await assert.rejects(clearSamples(b, ws)); assert.equal(b.saved, null); }
 });

@@ -45,6 +45,60 @@ test("given a new client who chose sample data, the workspace opens with records
   expect(Number(sql(`select jsonb_array_length(d.snapshot->'db'->'invoices') from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`))).toBeGreaterThan(0);
 });
 
+const listOf = (email, list) => Number(sql(`select jsonb_array_length(d.snapshot->'db'->'${list}') from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`));
+async function clearSamples(page) {
+  await page.getByRole("button", { name: "Clear sample data" }).click();                 // on the dashboard
+  await expect(page).toHaveURL("/app/settings");
+  await page.getByRole("button", { name: "Clear sample data" }).click();                 // at the top of Company Settings
+  await expect(page.getByText("This will be deleted for everyone in your team:")).toBeVisible();
+  const clear = page.getByRole("button", { name: "Delete the sample data" });
+  await expect(clear).toBeDisabled();                                                    // until they have typed the word
+  await page.getByLabel("Type CLEAR to confirm").fill("clear");
+  await clear.click();
+  await expect(page).toHaveURL("/app/dashboard");
+}
+
+test("given a client who tried the sample data, the owner clears it and keeps the records they added", async ({ page }) => {
+  const email = newEmail("own-data"), company = `Own Data ${email.slice(-20, -12)}`;
+  await register(page, { email, company, edition: "manufacturing", start: "Sample data" });
+  await expectSaved(page);
+  await page.goto("/app/customers");
+  await addCustomer(page, "My first real customer");
+  await page.goto("/app/dashboard");
+  await clearSamples(page);
+  await expect(page.getByText("This workspace has sample data in it.")).toHaveCount(0);
+  await expect(page.getByText(company).first()).toBeVisible();
+  expect(["customers", "vendors", "products", "invoices", "payments", "boms", "production_orders", "bank_accounts"].map(l => listOf(email, l))).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+  await page.goto("/app/customers");
+  await expect(page.getByText("My first real customer").first()).toBeVisible();
+  await addCustomer(page, "My second real customer");
+  expect(listOf(email, "customers")).toBe(2);
+  await page.goto("/app/settings");
+  await expect(page.getByLabel("Invoice Prefix")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear sample data" })).toHaveCount(0);
+});
+
+test("given a client from before 25 December 2026, the samples of that time are cleared too, and only the owner can", async ({ page }) => {
+  const email = newEmail("earlier"), { api, tenant } = await createAccount({ email, company: "Earlier Co" });
+  const db = JSON.parse(readFileSync(new URL("./earlier-samples.json", import.meta.url), "utf8"));
+  const { error } = await api.rpc("save_snapshot", { p_tenant: tenant.id, p_snapshot: { v: 1, db, company: { name: "Earlier Co" }, config: { currency: "PKR", taxRate: 18, settings: { lists: {} } } }, p_expected: 0 });
+  expect(error).toBeNull();
+  const role = r => sql(`update public.tenants set seed_mode = 'sample', created_at = '2026-12-23T21:41:00Z' where id = '${tenant.id}'; update public.tenant_members set role = '${r}' where email = '${email}'`);
+  role("admin"); await signIn(page, email);
+  await page.goto("/app/settings");
+  await expect(page.getByLabel("Invoice Prefix")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear sample data" })).toHaveCount(0);
+  role("owner"); await page.goto("/app/dashboard");
+  await clearSamples(page);
+  expect(["customers", "vendors", "products", "invoices", "payments", "stores"].map(l => listOf(email, l))).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(sql(`select snapshot->'config'->>'currency' from public.tenant_data where tenant_id = '${tenant.id}'`)).toBe("PKR");
+});
+
+test("given a client who does not choose, the workspace starts empty", async ({ page }) => {
+  await page.goto("/register");
+  await expect(page.getByRole("button", { name: "Start empty" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("given an email that already has a login, registering again is refused", async ({ page }) => {
   const email = newEmail("twice"); await createAccount({ email, company: "First Co" });
   await register(page, { email, company: "Second Co", edition: "exporter" });
