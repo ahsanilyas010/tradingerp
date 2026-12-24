@@ -94,11 +94,6 @@ test("given a client from before 25 December 2026, the samples of that time are 
   expect(sql(`select snapshot->'config'->>'currency' from public.tenant_data where tenant_id = '${tenant.id}'`)).toBe("PKR");
 });
 
-test("given a client who does not choose, the workspace starts empty", async ({ page }) => {
-  await page.goto("/register");
-  await expect(page.getByRole("button", { name: "Start empty" })).toHaveAttribute("aria-pressed", "true");
-});
-
 test("given an email that already has a login, registering again is refused", async ({ page }) => {
   const email = newEmail("twice"); await createAccount({ email, company: "First Co" });
   await register(page, { email, company: "Second Co", edition: "exporter" });

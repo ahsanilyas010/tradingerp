@@ -29,7 +29,7 @@ exchange gain or loss. Bank accounts can hold any currency and count at the late
 January (`START` and `defaults: "world"` in `src/lib/settings.js`). Workspaces from before that (December 2026) keep the
 Pakistani ones they started with. Everything can be changed under Company Settings, the currency until the first entry.
 
-**Sample data**: new workspaces start empty unless the client picks sample data. The owner can clear it later with "Clear
+**Sample data**: a client chooses at sign-up whether to start with it. The owner can clear it later with "Clear
 sample data" on the dashboard or in Company Settings. Records they added stay (`src/lib/samples.js` tells them apart).
 
 **Taxes** are each client's own (Company Settings > Taxes): any names and rates, a percentage or an amount per unit,
