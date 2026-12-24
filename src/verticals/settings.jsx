@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { G, Inp, Sel, Btn } from "../apt/AptCrm.jsx";
 import { Card, AllCurrencies } from "./shared.jsx";
+import { RemoveSamples } from "../settings/RemoveSamples.jsx";
 import { CONFIG, fmt, setCompany, setConfig, todayStr } from "../lib/config.js";
 import { sbPost, getDb } from "../data/mockApi.js";
 import { currencyName, currencyUse } from "../lib/currency.js";
@@ -105,6 +106,7 @@ export const SettingsPage = ({ ctx }) => {
   const number = nextInvoiceId(ctx.invoices).split("-").pop(), year = fiscalYear(todayStr(), 0, Number(month));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 900 }}>
+      <RemoveSamples ctx={ctx} />
       <Card title="Company Profile (shown on invoices, PDFs and reports)" right={<Btn sm v="secondary" onClick={save}>💾 Save Settings</Btn>}><div style={grid(220)}>{F("name", "Company Name")}{F("tagline", "Tagline")}{F("address", "Address")}{F("phone", "Phone")}{F("email", "Email")}{F("ntn", numbers.taxNumberLabel || "Tax number")}{F("strn", numbers.salesTaxNumberLabel || "Sales tax number")}{[["taxNumberLabel", "Your tax number is called"], ["salesTaxNumberLabel", "Your sales tax number is called"]].map(([k, l]) => <Inp key={k} label={l} value={numbers[k]} maxLength={40} onChange={e => setNumbers(n => ({ ...n, [k]: e.target.value }))} />)}</div></Card>
       <Card title="Money and invoices" color={G.blue}><div style={grid(220)}>
         <div><Sel label="Your currency (for your books and reports)" aria-label="Currency" value={cur} disabled={use.locked} onChange={e => setCur(e.target.value)}><AllCurrencies /></Sel><div style={{ ...note, marginTop: 5 }}>{use.locked ? <>Fixed, because entries are already recorded in {CONFIG.currency}: {counted(use.documents)}. Changing it would misstate them.</> : <>You can change this until the first entry is recorded in it.</>}</div></div>

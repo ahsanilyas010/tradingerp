@@ -41,7 +41,7 @@ export const Shell = ({ backend, onHome, children }) => (
 
 export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) {
   const { trialDays } = useSite();
-  const [f, setF] = useState({ fullName: "", company: "", email: "", phone: "", password: "", edition: "distribution", seedMode: "sample", agree: false });
+  const [f, setF] = useState({ fullName: "", company: "", email: "", phone: "", password: "", edition: "distribution", seedMode: "blank", agree: false });
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const go = m => { setErr(""); setDone(null); onMode(m); };
@@ -94,7 +94,7 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
           </Field>
           <Field label="Starting data">
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              {[["sample", "Sample data", "Explore with fictional records"], ["blank", "Start empty", "Begin with your own business"]].map(([k, t, d]) => <button type="button" key={k} onClick={() => set("seedMode", k)} aria-pressed={f.seedMode === k} style={{ textAlign: "left", background: f.seedMode === k ? "rgba(99,102,241,0.25)" : "rgba(255,255,255,0.06)", border: `1.5px solid ${f.seedMode === k ? (THEMES[f.edition]?.accent || "#67E8F9") : "rgba(255,255,255,0.16)"}`, borderRadius: 10, padding: "10px 12px", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{t}</div><div style={{ fontSize: 11, opacity: 0.7 }}>{d}</div></button>)}
+              {[["blank", "Start empty", "Begin with your own business"], ["sample", "Sample data", "Try it with made-up records first"]].map(([k, t, d]) => <button type="button" key={k} onClick={() => set("seedMode", k)} aria-pressed={f.seedMode === k} style={{ textAlign: "left", background: f.seedMode === k ? "rgba(99,102,241,0.25)" : "rgba(255,255,255,0.06)", border: `1.5px solid ${f.seedMode === k ? (THEMES[f.edition]?.accent || "#67E8F9") : "rgba(255,255,255,0.16)"}`, borderRadius: 10, padding: "10px 12px", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}><div style={{ fontWeight: 800, fontSize: 13 }}>{t}</div><div style={{ fontSize: 11, opacity: 0.7 }}>{d}</div></button>)}
             </div>
           </Field>
           <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12, opacity: 0.85, marginBottom: 16, cursor: "pointer", lineHeight: 1.5 }}><input type="checkbox" checked={f.agree} onChange={e => set("agree", e.target.checked)} style={{ marginTop: 2 }} /><span><Terms /></span></label>

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { setConfig } from "./config.js";
 import { cleanSettings, listOf, options, startWith, listsOf, ageBand, ageBands, nextInvoiceId, fiscalYear, periods, within, LISTS } from "./settings.js";
 import { PROFILES } from "../data/profiles.js";
+import { buildBlank, buildSeed } from "../data/seed.js";
+import { removeAllRecords, sampleRecords } from "./workspace.js";
 
 const use = (settings, vertical = "manufacturing") => { setConfig({ vertical }); setConfig({ settings: cleanSettings(settings, vertical) }); };
 
@@ -44,4 +46,42 @@ test("periods cover whole months, also in January", () => {
   use({}); const p = Object.fromEntries(periods("2027-01-15").map(x => [x.key, x]));
   assert.equal(p["last-month"].from, "2026-12-01"); assert.equal(p["last-month"].to, "2026-12-31"); assert.equal(p.year.label, "Financial year 2026-27");
   assert.ok(within(p["last-month"])({ date: "2026-12-31T20:00" })); assert.ok(!within(p["last-month"])({ date: "2027-01-01" })); assert.ok(within(p.all)({ date: "" }));
+});
+
+// ── Starting for real after trying the sample data ──
+const workspace = edition => ({ tenant: { id: "t1", name: "Real Co", edition }, user: { name: "Owner", email: "owner@example.com" }, role: "owner" });
+const store = (snapshot, version = 4) => ({ saved: null, loadSnapshot: async () => ({ snapshot: structuredClone(snapshot), version }), async saveSnapshot(id, snap, expected) { this.saved = { id, snap, expected }; return expected + 1; } });
+
+test("sample records are recognised in every edition, whatever day the workspace was opened", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-03T05:00:00Z") });
+  const opened = Object.fromEntries(Object.keys(PROFILES).map(k => [k, buildSeed(PROFILES[k])]));
+  t.mock.timers.setTime(new Date("2026-12-24T05:00:00Z").getTime());
+  for (const [k, db] of Object.entries(opened)) assert.deepEqual(sampleRecords(db, k), { found: true, own: 0 }, k);
+});
+test("a client's own records are not taken for samples, even with the same numbers", () => {
+  const own = { ...buildBlank(PROFILES.manufacturing), customers: [{ id: "C-001", name: "My first customer" }], products: [{ id: "P-001", name: "My product" }] };
+  assert.equal(sampleRecords(own, "manufacturing").found, false);
+  const mixed = buildSeed(PROFILES.manufacturing); mixed.customers.push({ id: "CUST-1", name: "My first customer" });
+  assert.deepEqual(sampleRecords(mixed, "manufacturing"), { found: true, own: 1 });
+});
+test("removing the samples empties every list and keeps the company, settings and changed options", async () => {
+  for (const edition of Object.keys(PROFILES)) {
+    const db = { ...buildSeed(PROFILES[edition]), _profile: edition, tax_settings: [{ taxes: [{ id: "a", name: "VAT", rate: 5 }] }], from_a_newer_version: [{ id: 1 }] };
+    db.app_settings = db.app_settings.map(x => (x.key === "incentive_per_order" ? { ...x, value: "77" } : x));
+    const was = { v: 1, db, company: { name: "Real Co", phone: "123" }, config: { currency: "USD", taxRate: 5, settings: { invoicePrefix: "RC" } }, saves: ["x.1"] }, backend = store(was);
+    await removeAllRecords(backend, workspace(edition));
+    const { id, snap, expected } = backend.saved;
+    assert.equal(id, "t1"); assert.equal(expected, 4);
+    assert.deepEqual([snap.company, snap.config, snap.saves, snap.db.tax_settings, snap.db._profile], [was.company, was.config, was.saves, db.tax_settings, edition]);
+    const left = Object.keys(snap.db).filter(k => Array.isArray(snap.db[k]) && snap.db[k].length && !["app_settings", "tax_settings", "users"].includes(k));
+    assert.deepEqual(left, [], edition); assert.deepEqual(snap.db.users.map(u => u.email), ["owner@example.com"]);
+    const option = k => snap.db.app_settings.filter(x => x.key === k).map(x => x.value);
+    assert.deepEqual(option("incentive_per_order"), ["77"]); assert.deepEqual(option("email_notification_recipients"), ['["owner@example.com"]']);
+    assert.equal(sampleRecords(snap.db, edition).found, false);
+  }
+});
+test("when a colleague saved at the same moment, removing the samples is refused", async () => {
+  const backend = store({ v: 1, db: buildSeed(PROFILES.retail) });
+  backend.saveSnapshot = async () => { throw Object.assign(new Error("A colleague saved changes to this workspace."), { conflict: true }); };
+  await assert.rejects(removeAllRecords(backend, workspace("retail")), e => e.conflict);
 });

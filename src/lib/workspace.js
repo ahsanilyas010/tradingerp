@@ -15,6 +15,28 @@ function ownCompany(sample, saved, name) {
   return own;
 }
 
+// A workspace that opened with sample data. Samples are recognised by their number and name together, so a client's own
+// customer C-001 is not taken for one. `own` counts the main records that did not come with the samples.
+const MAIN = ["customers", "vendors", "products", "invoices", "vendors_purchases", "expenses"], NAMED = ["customers", "vendors", "products"], known = {};
+export function sampleRecords(db, edition) {
+  const k = known[edition] ||= (seed => ({ ids: Object.fromEntries(MAIN.map(t => [t, new Set(seed[t].map(r => r.id))])), names: new Set(NAMED.flatMap(t => seed[t].map(r => `${t} ${r.id} ${r.name}`))) }))(buildSeed(PROFILES[edition] || PROFILES.distribution));
+  return { found: NAMED.some(t => (db?.[t] || []).some(r => k.names.has(`${t} ${r.id} ${r.name}`))), own: MAIN.reduce((n, t) => n + (db?.[t] || []).filter(r => !k.ids[t].has(r.id)).length, 0) };
+}
+
+// Replaces every record in the saved workspace with an empty one, so a client who tried the samples can start for real.
+// The company details, settings and team stay. It writes over the newest save only: when a colleague saves at the same
+// moment the backend refuses, and nothing is removed.
+export async function removeAllRecords(backend, ws) {
+  const { tenant: t, user } = ws, profile = PROFILES[t.edition] || PROFILES.distribution, latest = await backend.loadSnapshot(t.id);
+  if (!latest?.snapshot?.db) throw new Error("The workspace could not be loaded.");
+  const { db } = latest.snapshot, blank = buildBlank(profile, { name: user.name, email: user.email });
+  const usual = new Map(buildSeed(profile).app_settings.map(x => [x.key, x.value]));
+  const changed = (db.app_settings || []).filter(x => x.value !== usual.get(x.key)), keys = new Set(changed.map(x => x.key));
+  const tables = Object.fromEntries(Object.keys(db).filter(k => Array.isArray(db[k])).map(k => [k, []]));   // also tables that this version does not know
+  const empty = { ...tables, ...blank, _profile: t.edition, app_settings: [...blank.app_settings.filter(x => !keys.has(x.key)), ...changed], ...(db.tax_settings ? { tax_settings: db.tax_settings } : {}) };
+  await backend.saveSnapshot(t.id, { ...latest.snapshot, db: empty }, latest.version);
+}
+
 export function openWorkspace(ws, snap) {
   const t = ws.tenant, profile = PROFILES[t.edition] || PROFILES.distribution;
   const owner = { name: ws.user.name, email: ws.user.email };

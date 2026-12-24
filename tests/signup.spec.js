@@ -44,6 +44,33 @@ test("given a new client who chose sample data, the workspace opens with records
   expect(Number(sql(`select jsonb_array_length(d.snapshot->'db'->'invoices') from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`))).toBeGreaterThan(0);
 });
 
+test("given a client who tried the sample data, the owner removes it and starts with their own records", async ({ page }) => {
+  const email = newEmail("own-data"), count = list => Number(sql(`select jsonb_array_length(d.snapshot->'db'->'${list}') from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`));
+  await register(page, { email, company: "Own Data Co", edition: "manufacturing", start: "Sample data" });
+  await expectSaved(page);
+  await page.getByRole("button", { name: "Start with my own data" }).click();
+  await expect(page).toHaveURL("/app/settings");
+  await page.getByRole("button", { name: "Remove the sample records" }).click();
+  const remove = page.getByRole("button", { name: "Remove all records" });
+  await expect(remove).toBeDisabled();                                  // until they have typed the word
+  await page.getByLabel("Type REMOVE to confirm").fill("remove");
+  await remove.click();
+  await expect(page).toHaveURL("/app/dashboard");
+  await expect(page.getByText("You are looking at sample data.")).toHaveCount(0);
+  expect([count("invoices"), count("customers"), count("products"), count("boms")]).toEqual([0, 0, 0, 0]);
+  await page.goto("/app/customers");
+  await addCustomer(page, "My first real customer");
+  expect(count("customers")).toBe(1);
+  await page.goto("/app/settings");
+  await expect(page.getByLabel("Invoice Prefix")).toBeVisible();
+  await expect(page.getByText("Start with your own data")).toHaveCount(0);
+});
+
+test("given a client who does not choose, the workspace starts empty", async ({ page }) => {
+  await page.goto("/register");
+  await expect(page.getByRole("button", { name: "Start empty" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("given an email that already has a login, registering again is refused", async ({ page }) => {
   const email = newEmail("twice"); await createAccount({ email, company: "First Co" });
   await register(page, { email, company: "Second Co", edition: "exporter" });

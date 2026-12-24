@@ -10,7 +10,7 @@ import { initDb, setCurrentUser } from "./data/mockApi.js";
 import { setCompany, setConfig } from "./lib/config.js";
 import { cleanSettings } from "./lib/settings.js";
 import { startPersistence, hasUnsaved } from "./lib/persist.js";
-import { openWorkspace, withWorkspace } from "./lib/workspace.js";
+import { openWorkspace, removeAllRecords, withWorkspace } from "./lib/workspace.js";
 import QuickApp from "./quick/QuickApp.jsx";
 import { sendWaiting, waiting } from "./quick/sync.js";
 import { readWorkspace, rememberWorkspace, forgetWorkspace } from "./quick/store.js";
@@ -53,7 +53,13 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
   const [save, setSave] = useState({ s: "saved" });
   const persist = useRef(null), arrived = useRef(0);
   const t = ws.tenant, prefs = useMemo(() => readPrefs(ws.settings, t.edition), [ws.settings, t.edition]);
-  setRuntime({ backend, ws, onProfileSaved });            // before the screens below read it
+  const startEmpty = async () => {
+    await persist.current?.flush();
+    if (hasUnsaved()) throw new Error("Your last changes are not saved yet. Try again in a moment.");
+    await removeAllRecords(backend, ws);
+    persist.current?.stop(); window.location.assign("/app/dashboard");
+  };
+  setRuntime({ backend, ws, onProfileSaved, startEmpty });            // before the screens below read it
   useMemo(() => applyTheme(prefs.theme), [prefs.theme]);  // the palette is read while rendering, so it is set first
   useEffect(() => {
     let dead = false;

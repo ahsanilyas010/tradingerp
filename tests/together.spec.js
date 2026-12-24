@@ -1,5 +1,5 @@
 // Two people of one business working at the same time in the full screens.
-import { test, expect, createAccount, newEmail, signIn, expectSaved, addCustomer } from "./helpers.js";
+import { test, expect, createAccount, newEmail, register, signIn, expectSaved, addCustomer, sql } from "./helpers.js";
 
 const db = async a => (await a.api.from("tenant_data").select("snapshot").eq("tenant_id", a.tenant.id).single()).data.snapshot.db;
 const notes = page => page.getByRole("status", { name: "Changes by a colleague" });
@@ -95,4 +95,15 @@ test("given something is left out while signing out, the person stays signed in 
   await otherPage.getByRole("button", { name: "Sign out" }).click(); release();
   await expect(notes(otherPage)).toContainText("You are still signed in"); await expect(notes(otherPage)).toContainText("03222222222");
   await otherPage.getByRole("button", { name: "Sign out" }).click(); await expect(otherPage).toHaveURL("/");
+});
+
+test("given the owner removes the sample records while a colleague has them open, they do not come back", async ({ page, otherPage }) => {
+  const email = newEmail("samples"), names = () => sql(`select string_agg(c->>'name', ',') from public.tenant_data d join public.tenant_members m using (tenant_id), jsonb_array_elements(d.snapshot->'db'->'customers') c where m.email = '${email}'`);
+  await register(page, { email, company: "Two Screens Co", edition: "manufacturing", start: "Sample data" }); await expectSaved(page);
+  await signIn(otherPage, email); await otherPage.goto("/app/customers"); await expectSaved(otherPage);
+  await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Remove the sample records" }).click(); await page.getByLabel("Type REMOVE to confirm").fill("REMOVE");
+  await page.getByRole("button", { name: "Remove all records" }).click(); await expect(page).toHaveURL("/app/dashboard");
+  await addCustomer(otherPage, "Added With Samples Open"); await expectSaved(otherPage);
+  await expect.poll(names).toBe("Added With Samples Open");
 });
