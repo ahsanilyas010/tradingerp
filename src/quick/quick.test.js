@@ -227,3 +227,10 @@ test("a phone entry in the old currency never lands in books that are just chang
   land(); setConfig({ currency: "USD" }); await settle(); p.stop();
   assert.ok(!seen.includes("conflict"), seen.join()); assert.deepEqual([saved.snapshot.config.currency, online().expenses.length], ["PKR", 1]);
 });
+
+test("an entry from before the sample data was cleared never lands on a new record that got the same number", async () => {
+  const e = addEntry(ws, "stock", { ...blankEntry("stock"), product_id: "P-001", name: "Bolt", direction: "out", qty: "5" });
+  await colleague(d => { d._cleared_at = new Date(Date.parse(e.at) + 1000).toISOString(); d.products[0].name = "Steel bar"; })();
+  await sendWaiting(backend, ws);
+  assert.equal(stock(), 100); assert.match(readOutbox(ws)[0].error, /Bolt is no longer in your product list/);
+});
