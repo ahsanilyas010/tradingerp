@@ -102,7 +102,14 @@ test("addresses are read strictly", () => {
 const LOCAL = /pakistan|\bPKR\b|jazzcash|easypaisa|karachi|lahore|islamabad|\bNTN\b|\bSTRN\b|godown|🇵🇰/i;
 test("given a visitor from any country, the public pages and every demo name none as the default", async ({ page }) => {
   test.setTimeout(120_000);
-  const text = () => page.locator("body").innerText();
+  // Everything a visitor reads, what is filled in included. The choices of a closed list are left out: the currency and
+  // country lists name every one there is, and only the chosen one is a default.
+  const text = () => page.evaluate(() => {
+    const read = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const at = walk.currentNode.parentElement; if (!at.closest("script, style, option") || at.closest("option")?.selected) read.push(walk.currentNode.data); }
+    document.querySelectorAll("input, textarea").forEach(e => read.push(e.value, e.placeholder));
+    return read.join("\n");
+  });
   for (const address of ["/", "/terms", "/privacy", "/register"]) { await page.goto(address); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); expect(await text(), address).not.toMatch(LOCAL); }
   await page.goto("/terms"); await expect(page.getByText("TradeDesk ERP is run by Assorted Business LLC")).toBeVisible();
   for (const edition of ["distribution", "importer", "retail", "wholesale", "services", "manufacturing", "automotive", "exporter"]) for (const screen of ["dashboard", "invoices", "bank", "settings"]) {

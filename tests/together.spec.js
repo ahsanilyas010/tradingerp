@@ -32,7 +32,7 @@ test("given two people changing the same phone number, the second is asked which
   const a = await twoPeople(page, otherPage);
   await page.goto("/app/customers"); await addCustomer(page, "Shared Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Shared Shop").first()).toBeAttached(); await expectSaved(otherPage);
-  const phone = form => form.getByPlaceholder("+92...");
+  const phone = form => form.getByPlaceholder("With country code");
   const release = await holdSaves(otherPage);
   await editCustomer(otherPage, "Shared Shop", f => phone(f).fill("03222222222"));
   await editCustomer(page, "Shared Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
@@ -49,7 +49,7 @@ test("given a form that is open while a colleague saves the same customer, both 
   await page.goto("/app/customers"); await addCustomer(page, "Open Form Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await otherPage.getByText("Open Form Shop").last().click(); await otherPage.getByRole("dialog").getByRole("button", { name: /Edit Customer/i }).click();
   await otherPage.getByRole("dialog").getByPlaceholder("City").fill("Multan");
-  await editCustomer(page, "Open Form Shop", f => f.getByPlaceholder("+92...").fill("03111111111")); await expectSaved(page);
+  await editCustomer(page, "Open Form Shop", f => f.getByPlaceholder("With country code").fill("03111111111")); await expectSaved(page);
   await addCustomer(page, "Arrives Later"); await expectSaved(page);
   await expect(otherPage.getByRole("dialog").getByPlaceholder("City")).toHaveValue("Multan");
   await otherPage.getByRole("dialog").getByRole("button", { name: /💾/ }).click();
@@ -74,7 +74,7 @@ test("given a clash just before quick entry opens, the note is read first and it
   const a = await twoPeople(page, otherPage);
   await page.goto("/app/customers"); await addCustomer(page, "Quick Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Quick Shop").first()).toBeAttached(); await expectSaved(otherPage);
-  const phone = form => form.getByPlaceholder("+92..."), release = await holdSaves(otherPage);
+  const phone = form => form.getByPlaceholder("With country code"), release = await holdSaves(otherPage);
   await editCustomer(otherPage, "Quick Shop", f => phone(f).fill("03222222222"));
   await editCustomer(page, "Quick Shop", f => phone(f).fill("03111111111")); await expectSaved(page);
   await expect.poll(async () => (await db(a)).customers[0].mobile).toBe("03111111111");
@@ -85,7 +85,7 @@ test("given a clash just before quick entry opens, the note is read first and it
 });
 
 test("given something is left out while signing out, the person stays signed in and reads why", async ({ page, otherPage }) => {
-  const a = await twoPeople(page, otherPage), phone = form => form.getByPlaceholder("+92...");
+  const a = await twoPeople(page, otherPage), phone = form => form.getByPlaceholder("With country code");
   await page.goto("/app/customers"); await addCustomer(page, "Shared Shop"); await expectSaved(page);
   await otherPage.goto("/app/customers"); await expect(otherPage.getByText("Shared Shop").first()).toBeAttached(); await expectSaved(otherPage);
   const release = await holdSaves(otherPage);
