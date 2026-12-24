@@ -3,7 +3,7 @@ import { test, expect, newEmail, signIn, createAccount, addCustomer, expectSaved
 
 test("given a supplier abroad, purchases, payments, expenses and cheques can be in dollars", async ({ page }) => {
   test.setTimeout(90_000); page.setDefaultTimeout(10_000);
-  const email = newEmail("import"), { api } = await createAccount({ email, company: "Dollar Imports", edition: "manufacturing" });
+  const email = newEmail("import"), { api } = await createAccount({ email, company: "Dollar Imports", edition: "manufacturing", books: "PKR" });
   const db = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot?.db || {};
   const form = page.getByRole("dialog"), open = name => page.getByRole("link", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click();
   const field = label => form.locator("div", { has: page.locator(`> label:text-is("${label}")`) }).locator("> input, > select").last();
@@ -62,7 +62,7 @@ test("given a supplier abroad, purchases, payments, expenses and cheques can be 
 
 test("given a currency without a rate, a cost is not saved as nothing, and the first rate entered stays", async ({ page }) => {
   test.setTimeout(60_000); page.setDefaultTimeout(10_000);
-  const email = newEmail("first-rate"), { api } = await createAccount({ email, company: "First Rate", edition: "manufacturing" });
+  const email = newEmail("first-rate"), { api } = await createAccount({ email, company: "First Rate", edition: "manufacturing", books: "PKR" });
   const db = async () => (await api.from("tenant_data").select("snapshot")).data[0]?.snapshot?.db || {};
   const form = page.getByRole("dialog"), open = name => page.getByRole("link", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click();
   const field = label => form.locator("div", { has: page.locator(`> label:text-is("${label}")`) }).locator("> input, > select").last();
