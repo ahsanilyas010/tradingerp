@@ -177,3 +177,21 @@ test("whatever is bought, sold, corrected and voided, the books add up", async (
     }
   }
 });
+
+test("first in, first out: a corrected price reaches goods that are in stock, also after their cost price was edited", async () => {
+  use("fifo"); await buy("PO1", [line("W", 10, 10)]); await buy("PO2", [line("W", 10, 20)]); await sbPost("update_product", { id: "W", cost_price: 16 });
+  const before = await books(); await buy("PO1", [line("W", 10, 12)]); const after = await books();
+  near(after.bs.inventory, before.bs.inventory + 20); near(after.profit.net, before.profit.net); near(after.bs.adjustments, before.bs.adjustments);
+  await sell("I1", [line("W", 20, 200)]); await buy("PO1", [line("W", 10, 15)]);                       // all sold: now it is a cost
+  const sold = await books(); near(sold.bs.inventory, 0); near(sold.profit.direct, 30); near(sold.bs.adjustments, before.bs.adjustments);
+});
+test("standard cost: deleting a sale after the cost changed keeps the difference in profit", async () => {
+  use("standard"); P("W").cost_price = 10; await buy("PO1", [line("W", 10, 10)]); await sell("I1", [line("W", 10, 200)]); P("W").cost_price = 12;
+  const before = await books(); await sbPost("delete_invoice", { id: "I1" }); let b = await books(); near(b.bs.inventory, 120); near(b.profit.net, 20); near(b.bs.adjustments, before.bs.adjustments);
+  await sell("I2", [line("W", 10, 200)]); P("W").cost_price = 15; await sbPost("upsert_invoice", { invoice: { id: "I2", status: "VOIDED", total: 0 } });
+  b = await books(); near(b.profit.net, 50); await sbPost("delete_invoice", { id: "I2" }); near((await books()).profit.net, 50, "a voided sale that is deleted");
+});
+test("standard cost: goods that leave after their invoice, at a new cost, show the difference", async () => {
+  use("standard"); P("W").cost_price = 10; await buy("PO1", [line("W", 10, 10)]); await sell("I1", [line("W", 10, 200)], { moves_stock: false }); P("W").cost_price = 12;
+  await sbPost("adjust_stock", { pid: "W", delta: -10, invoice_id: "I1" }); const b = await books(); near(b.bs.inventory, 0); near(b.profit.cogs + b.profit.direct, 120);
+});

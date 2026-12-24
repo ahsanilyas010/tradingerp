@@ -89,3 +89,8 @@ test("rider orders take the client's own steps, and undoing one puts the order b
   assert.deepEqual(walk("rider_order", { status: "Packed" }).names, ["On the van", "Delivered", "Cash collected"]);
   assert.ok(isDone("rider_order", walk("rider_order", { status: "Pending" }).row, "deliver"), "still counts as delivered at a later step");
 });
+test("work moved to an earlier step is caught up without sending the order back", () => {
+  use({ sales_order: S("Confirmed", "Invoiced", "Picking", "Dispatched", "Delivered") });
+  let row = { status: "Delivered", did: ["stock_out"], step_name: null }; const step = nextStep("sales_order", row); assert.equal(step.id, "Invoiced");
+  row = { ...row, ...taken("sales_order", row, step) }; assert.deepEqual([row.status, row.did, row.finished, nextStep("sales_order", row)], ["Delivered", ["stock_out", "invoice"], true, null]);
+});

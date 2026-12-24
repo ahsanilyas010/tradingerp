@@ -3,7 +3,7 @@
 // State lives in memory for the session and resets on reload.
 import { buildSeed } from "./seed.js";
 import { PROFILES } from "./profiles.js";
-import { completeProduction, costInvoiceLines, costOut, invoiceFigures, invoiceLookup, issueMaterials, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
+import { completeProduction, costInvoiceLines, costOut, invoiceFigures, invoiceLookup, issueMaterials, leftAfter, moveStock, purchaseFigures, purchaseLookup, receiveOrdered, stockSummary, syncInvoice, syncPurchase, undoInvoice, undoPurchase } from "./stockRules.js";
 import { usualAccount } from "./bankRules.js";
 import { creditReturn, guardReturned, removeReturn, returnsOf, saveReturn } from "./returnRules.js";
 import { CONFIG, todayStr } from "../lib/config.js";
@@ -167,7 +167,8 @@ function perform(action, params) {
       const delta = Number(params.delta), billed = params.invoice_id && db.invoice_items.find(i => i.invoice_id === params.invoice_id && i.product_id === p.id)?.unit_cost;
       // Goods that were invoiced before they left go at the cost on the invoice.
       const unit_cost = delta < 0 ? Number(params.unit_cost) || billed || costOut(p, -delta) : undefined;
-      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost }); else moveStock(p, delta, params.unit_cost ?? billed, { back: !!params.back });
+      if (params.ordered && delta > 0) receiveOrdered(db, p.id, delta, { purchaseId: params.purchase_id, unitCost: params.unit_cost });
+      else { const at = moveStock(p, delta, params.unit_cost ?? billed, { back: !!params.back }); if (delta < 0 && billed) leftAfter(byId("invoices", params.invoice_id), -delta, billed, at); }
       log("Stock adjusted", `${p.name} ${delta >= 0 ? "+" : ""}${params.delta}${params.reason ? ` · ${params.reason}` : ""}`); emit(); return { success: true, stock: p.current_stock, unit_cost };
     }
     case "stock_summary": out = stockSummary(db); break;

@@ -41,7 +41,7 @@ export const costing = () => (COSTING.includes(CONFIG.settings?.costing) ? CONFI
 function layersOf(p) {
   const have = num(p.current_stock), cost = costOf(p); if (have <= 0) return [];
   const kept = (p.layers || []).map(l => ({ ...l })), qty = roundQty(sum(kept, l => l.qty)), value = sum(kept, l => l.qty * l.cost);
-  if (!kept.length || Math.abs(value / qty - cost) > Math.max(1e-4, cost * 1e-6)) return [{ qty: have, cost }];
+  if (!kept.length || Math.abs(value / qty - cost) > Math.max(1e-4, cost * 1e-6)) return [{ qty: have, cost, mixed: true }];   // goods of several purchases
   if (qty < have) kept.unshift({ qty: roundQty(have - qty), cost });
   else if (qty > have) {                                                // counted fewer: what is left is worth the cost shown on the product
     take(kept, qty - have); const left = sum(kept, l => l.qty * l.cost); if (left > 0) kept.forEach(l => { l.cost = roundCost(l.cost * have * cost / left); });
@@ -121,6 +121,9 @@ function correctLayer(p, had, want, from) {
   // Goods that came back from a sale carry no purchase any more. At the same cost they count as this one's.
   const layers = layersOf(p), price = had.at ?? had.cost, own = [...layers.filter(l => l.from === from), ...layers.filter(l => !l.from && Math.abs(l.cost - price) < 1e-6)], place = Math.max(0, layers.indexOf(own[0])), value = () => num(p.current_stock) * costOf(p), before = value(); let left = 0;
   for (const l of own) { const n = Math.min(l.qty, roundQty(had.qty - left)); if (n > 0) { moveStock(p, -n, l.cost, { undo: true, from: l.from }); left = roundQty(left + n); } }
+  // The queue was started again since then, and this one's goods are somewhere in it: they leave at the price they came in at.
+  const mixed = Math.min(sum(layersOf(p).filter(l => l.mixed), l => l.qty), roundQty(had.qty - left));
+  if (mixed > 0) { moveStock(p, -mixed, price, { undo: true }); left = roundQty(left + mixed); }
   const sold = roundQty(had.qty - left), fresh = roundQty(want.qty - Math.min(sold, want.qty));
   if (sold > want.qty) moveStock(p, -roundQty(sold - want.qty), price, { undo: true });
   if (fresh > 0) moveStock(p, fresh, want.cost, { from, place });
@@ -229,8 +232,18 @@ export function syncInvoice(db, inv) {
   inv.stock_out = want;
   if (Math.abs(gap) >= 0.005) inv.cost_gaps = [...(inv.cost_gaps || []), { date: todayStr(), amount: roundCost(gap) }];
 }
+/** An invoice that left before its goods did: with standard costs they may leave at another cost than it says. */
+export function leftAfter(inv, qty, billed, at) {
+  const gap = num(qty) * (at - num(billed)); if (inv && num(billed) > 0 && Math.abs(gap) >= 0.005) inv.cost_gaps = [...(inv.cost_gaps || []), { date: todayStr(), amount: roundCost(gap) }];
+}
+// For an invoice that is deleted. Its cost differences stay, on the product, because stock keeps its value.
 export function undoInvoice(db, inv) {
-  (inv.stock_out || []).forEach(e => { const p = productIn(db, e.pid); if (p) moveStock(p, e.qty, e.cost, { back: true }); });
+  const keep = (p, g) => { p.cost_gaps = [...(p.cost_gaps || []), { ...g, id: inv.id }]; };
+  (inv.stock_out || []).forEach(e => {
+    const p = productIn(db, e.pid); if (!p) return; const at = moveStock(p, e.qty, e.cost, { back: true }), gap = e.cost > 0 ? -e.qty * (at - e.cost) : 0;
+    if (Math.abs(gap) >= 0.005) keep(p, { date: todayStr(), amount: roundCost(gap) });
+  });
+  const any = inv.cost_gaps?.length && invoiceLines(db, inv.id).map(i => productIn(db, i.product_id)).find(Boolean); if (any) inv.cost_gaps.forEach(g => keep(any, g));
   inv.stock_out = [];
 }
 
@@ -294,7 +307,8 @@ export function stockSummary(db) {
     in_production: sum((db.production_orders || []).filter(m => isDone("production", m, "materials") && !isDone("production", m, "finish")), m => m.material_value),
     moved,
     variances: (db.production_orders || []).filter(m => m.cost_gap).map(m => ({ id: m.id, date: m.finished_on, product: m.product_name, amount: m.cost_gap }))
-      .concat(db.invoices.flatMap(i => (i.cost_gaps || []).map(g => ({ id: i.id, product: "Changed sale", ...g })))),
+      .concat(db.invoices.flatMap(i => (i.cost_gaps || []).map(g => ({ id: i.id, product: "Changed sale", ...g }))))
+      .concat(db.products.flatMap(p => (p.cost_gaps || []).map(g => ({ product: p.name, ...g })))),
   };
 }
 

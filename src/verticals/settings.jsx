@@ -109,7 +109,7 @@ export const SettingsPage = ({ ctx }) => {
     const settings = cleanSettings({ ...CONFIG.settings, costing: how, flows, ...(rates ? { riderRates: withRates(rates) } : {}), lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
     setCompany(c); setConfig({ currency: cur, taxRate: rate, settings });
     if (cur !== old) await moveToCurrency(old, cur);
-    setLists(allLists(edition)); setPrefix(invoicePrefix());
+    setLists(allLists(edition)); setPrefix(invoicePrefix()); setEarn(ratesNow());
     ctx.bump(); ctx.notify(CONFIG.tenant ? "✅ Company settings saved" : "✅ Settings saved for this session");
   };
   const F = (k, label, ph) => <Inp label={label} value={c[k] || ""} placeholder={ph} onChange={e => setC(p => ({ ...p, [k]: e.target.value }))} />;

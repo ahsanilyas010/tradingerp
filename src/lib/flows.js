@@ -63,22 +63,26 @@ export function isDone(flow, row, does) {
 const doneList = (flow, row) => FLOWS[flow].steps.filter(s => s.does && isDone(flow, row, s.does)).map(s => s.does);
 // An order that reached the end stays finished, whatever steps are added or moved later.
 const ended = (flow, row) => (row.finished ?? (!row.did && row[fieldOf(flow)] === FLOWS[flow].steps.at(-1).id)) && FLOWS[flow].steps.every(s => !s.does || isDone(flow, row, s.does));
+// Where the order is in the client's steps now. When its step was removed, it is after the steps it had passed.
+function placeOf(flow, row, steps) {
+  const now = steps.findIndex(s => s.id === row[fieldOf(flow)]); if (now >= 0) return now;
+  const usual = FLOWS[flow].steps.map(s => s.id), was = usual.indexOf(row.step_after || row[fieldOf(flow)]);
+  return Math.max(0, steps.findLastIndex(s => (s.does && isDone(flow, row, s.does)) || (usual.includes(s.id) && usual.indexOf(s.id) <= was)));
+}
 /** The step after this one, or null at the end. Work the client moved to an earlier step is caught up first. */
 export function nextStep(flow, row) {
   if (ended(flow, row)) return null;
-  const steps = stepsOf(flow), open = s => !(s.does && isDone(flow, row, s.does)); let now = steps.findIndex(s => s.id === row[fieldOf(flow)]);
-  if (now < 0) {                                                           // its step was removed: go on after the steps it had passed
-    const usual = FLOWS[flow].steps.map(s => s.id), was = usual.indexOf(row.step_after || row[fieldOf(flow)]);
-    now = Math.max(0, steps.findLastIndex(s => (s.does && !open(s)) || (usual.includes(s.id) && usual.indexOf(s.id) <= was)));
-  }
+  const steps = stepsOf(flow), open = s => !(s.does && isDone(flow, row, s.does)), now = placeOf(flow, row, steps);
   return steps.find((s, i) => i <= now && s.does && open(s)) || steps.slice(now + 1).find(open) || null;
 }
-/** What to save on the order when it takes a step. */
+/** What to save on the order when it takes a step. Work that is caught up does not send the order back to that step. */
 export function taken(flow, row, step) {
-  const usual = id => FLOWS[flow].steps.some(s => s.id === id), steps = stepsOf(flow);
+  const usual = id => FLOWS[flow].steps.some(s => s.id === id), steps = stepsOf(flow), at = steps.findIndex(s => s.id === step.id);
+  const did = [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])];
   // The last usual step it passed, for when the client removes the step it is at.
-  const after = usual(step.id) ? null : steps.slice(0, steps.findIndex(s => s.id === step.id)).findLast(s => usual(s.id))?.id || null;
-  const now = { step_after: after, [fieldOf(flow)]: step.id, did: [...new Set([...doneList(flow, row), ...(step.does ? [step.does] : [])])], step_name: FLOWS[flow].steps.some(s => s.id === step.id) ? null : step.name };
+  const after = usual(step.id) ? null : steps.slice(0, at).findLast(s => usual(s.id))?.id || null;
+  const now = at < placeOf(flow, row, steps) ? { step_after: row.step_after ?? null, [fieldOf(flow)]: row[fieldOf(flow)], did, step_name: row.step_name ?? null }
+    : { step_after: after, [fieldOf(flow)]: step.id, did, step_name: usual(step.id) ? null : step.name };
   return { ...now, finished: !nextStep(flow, { ...row, ...now, finished: false }) };
 }
 /** Where the goods of a consignment or shipment are: "way", "here", "customs", "cleared", or nothing before they leave and once they are in stock. */

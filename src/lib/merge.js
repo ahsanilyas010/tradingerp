@@ -22,7 +22,7 @@ const STEPS = new Set(["status", "stage"]);
 // Running totals: both people's additions count.
 const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
-const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "arrived", "cost_gap", "cost_gaps", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
+const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "arrived", "cost_gap", "cost_gaps", "void_was", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
 // What a payment in a foreign currency takes off in the books follows from what it settled (settleRules.js), unless it is divided by hand.
 const isDerived = (table, f, row) => DERIVED.has(f) || (table === "payments" && f === "amount" && row?.amount_fc != null && !row.kind);
 // Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.

@@ -188,6 +188,12 @@ test("two people's rider commission changes both stay in the history", async () 
   setConfig({ settings: { lists: {}, riderRates: [rate(ten, 5)] } }); await settle();
   assert.deepEqual(saved.snapshot.config.settings.riderRates.map(r => [r.since, r.first]), [[ten, 5], [five, 7]]); assert.equal(notes.length, 0);
 });
+test("a void undone while a colleague's payment came in is undone", async () => {
+  await sbPost("upsert_payment", { payment: { id: "PAY-0", date: "2026-12-23", type: "Received", party_id: "C1", amount: 20 } }); saved.snapshot.db = copy(exportDb());
+  const land = await colleague(() => sbPost("upsert_payment", { payment: { id: "PAY-1", date: "2026-12-23", type: "Received", party_id: "C1", amount: 50 } })); start(); land();
+  click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", status: "VOIDED", total: 0 } }); click(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", status: "Partial", total: 200 } }); await settle();
+  const i = get("invoices", "INV-1000"); assert.deepEqual([i.status, i.total, notes], ["Partial", 200, []]); assert.equal(i.void_was, undefined);
+});
 test("many people saving at once all get through", async () => {
   start(); let n = 0; const again = () => { saved = { snapshot: { ...copy(saved.snapshot), db: { ...online(), vendors: [...online().vendors, { id: `V${++n}`, name: "v" }] } }, version: saved.version + 1 }; if (n < 5) fail.before = again; };
   fail.before = again; await sbPost("adjust_stock", { pid: "P-001", delta: -3 }); await settle(400);
