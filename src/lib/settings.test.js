@@ -144,3 +144,25 @@ test("clearing saves over the newest version and leaves the company, settings an
   assert.deepEqual([id, expected, snap.company, snap.config, snap.saves, snap.db.tax_settings, snap.db._profile, snap.db.from_a_newer_version], ["t", 4, was.company, was.config, was.saves, was.db.tax_settings, "exporter", [{ id: 2, note: "theirs" }]]);
   for (const refused of [{ getWorkspace: async () => ({ role: "admin", tenant: { id: "t" } }) }, { saveSnapshot: async () => { throw Object.assign(new Error("A colleague saved"), { conflict: true }); } }]) { const b = store(was, refused); await assert.rejects(clearSamples(b, ws)); assert.equal(b.saved, null); }
 });
+test("a sample the client wrote their own figures in stays, also with an ordinary name", async () => {
+  openWorkspace(workspace("manufacturing", "sample"), null); const db = exportDb(), inv = db.invoices.find(i => i.status === "Unpaid"), bom = db.boms[0], gone = db.invoices.find(i => i.status === "Paid");
+  await sbPost("upsert", { table: "bank_accounts", row: { ...db.bank_accounts.find(a => a.id === "BA-3"), opening_balance: 4321 } });
+  await sbPost("upsert_invoice", { invoice: { id: inv.id, cust_name: "Real Client", total: 231 } });
+  await sbPost("upsert", { table: "boms", row: { ...bom, labour_cost: 99 } });
+  await sbPost("upsert_invoice", { invoice: { id: gone.id, status: "VOIDED", total: 0 } });
+  await sbPost("upsert_setting", { key: "email_notification_recipients", value: JSON.stringify(["admin@tradedesk.demo", "accounts@example.com"]) });
+  const out = withoutSamples(exportDb(), "manufacturing", OWNER);
+  assert.deepEqual([out.bank_accounts.map(a => a.opening_balance), out.invoices.map(i => i.id), out.boms.map(b => b.id)], [[4321], [inv.id], [bom.id]]);
+  assert.ok(bom.components.every(c => out.products.some(p => p.id === c.product_id)), "with the materials it needs");
+  assert.equal(out.app_settings.find(x => x.key === "email_notification_recipients").value, '["accounts@example.com"]');
+});
+test("a payment made from a sample cheque keeps that cheque, so its number is not used again", async () => {
+  openWorkspace(workspace("retail", "sample"), null); const q = exportDb().cheques.find(c => c.type === "Received");
+  await sbPost("upsert_payment", { payment: { id: `PAY-${q.id}`, date: "2026-12-25", type: "Received", party_id: q.party_id, amount: q.amount, method: "Cheque" } });
+  assert.deepEqual(withoutSamples(exportDb(), "retail", OWNER).cheques.map(c => c.id), [q.id]);
+});
+test("a consignment of their own keeps the rate cards its cost is worked out from", () => {
+  const db = copy(buildSeed(PROFILES.exporter)), c = { ...db.consignments[0], id: "CSG-900", doc_no: "AWB mine" }; db.consignments.push(c);
+  const out = withoutSamples(db, "exporter", OWNER), used = c.lines.map(l => l.carrier_id), rates = db.freight_rates.filter(r => used.includes(r.carrier_id) && r.mode === c.mode && r.city === c.arrival_city);
+  assert.ok(rates.length); assert.deepEqual(out.freight_rates, rates); assert.ok(out.local_rates.length && out.local_rates.every(r => r.from === c.arrival_city));
+});

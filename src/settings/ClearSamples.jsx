@@ -37,10 +37,10 @@ export const ClearSamples = ({ ctx }) => {
     <div>This workspace still has the made-up records it was opened with. Clear them to start with your own customers, products and invoices.</div>
     {!open ? <div><Btn onClick={() => setOpen(true)}>Clear sample data</Btn></div> : <>
       <div><b style={{ color: G.red }}>This will be deleted for everyone in your team:</b>
-        <ul style={line}><li>{[...counts.map(([n, w]) => some(n, w)), ...(rest ? [some(rest, "other sample record")] : [])].join(", ")}</li><li>A sample goes even if you changed a detail in it, such as a price or a phone number.</li></ul></div>
+        <ul style={line}><li>{[...counts.map(([n, w]) => some(n, w)), ...(rest ? [some(rest, "other sample record")] : [])].join(", ")}</li></ul></div>
       <div><b>This stays:</b>
         <ul style={line}><li>Your company details, settings, team and logins</li>
-          {own > 0 && <li>{some(own, "record")} that you or your team added or renamed</li>}
+          {own > 0 && <li>{some(own, "record")} that you or your team added or edited</li>}
           {names.length > 0 && <li>{some(names.length, "sample")} that your own records use: {names.slice(0, LISTED).join(", ")}{names.length > LISTED ? ` and ${names.length - LISTED} more` : ""}</li>}</ul></div>
       <div style={{ color: G.red, fontWeight: 700 }}>You cannot undo this yourself.</div>
       <div style={{ display: "flex", gap: 10, alignItems: "end", flexWrap: "wrap" }}>

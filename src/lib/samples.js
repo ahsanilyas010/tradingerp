@@ -1,35 +1,45 @@
 // The sample records of a workspace that was opened with "Sample data": which ones they are, and clearing them so that
 // the client can start with their own.
 //
-// A record is a sample when its number and what identifies it (`MARKS`) are those of the sample data. Everything else is
-// the client's own and stays: what they added, and any sample they turned into a record of their own by renaming it or by
-// saving it again under their name. A sample that one of their own records still uses stays as well (the customer on an
-// invoice they made), because their record would be broken without it. What stayed is remembered in `_samples`, so a
-// number that is used again later is never taken for a sample, and the rest can be cleared once nothing uses it.
+// A record is a sample when its number and everything a person can type in it (`MARKS`) are those of the sample data.
+// Everything else is the client's own and stays: what they added, and any sample they edited, because it may hold their
+// real figures. What the app changes by itself (status, stock, bank account) does not make a sample theirs. A sample that
+// one of their own records still uses stays as well (the customer on an invoice they made), because their record would be
+// broken without it. What stayed is remembered in `_samples`, so a number that is used again later is never taken for a
+// sample, and the rest can be cleared once nothing uses it.
 import { getDb, onDbChange } from "../data/mockApi.js";
 import { buildSeed } from "../data/seed.js";
 import { PROFILES } from "../data/profiles.js";
 import { settleInvoices } from "../data/settleRules.js";
-import { links } from "./merge.js";
+import { canonical, links } from "./merge.js";
 
-const NAME = ["name"];
+// [a, b] means a, or b without it: what a foreign payment is worth in the books is rounded to the currency they are kept in.
 export const MARKS = {
-  customers: NAME, vendors: NAME, products: NAME, bank_accounts: NAME, branches: NAME, price_lists: NAME, staff: NAME, projects: NAME, work_centers: NAME, freight_carriers: NAME, tooling: NAME, stores: NAME, areas: NAME, profiles: ["full_name"],
-  invoices: ["created_by"], vendors_purchases: ["total"], payments: [["amount_fc", "amount"]], expenses: ["category", "amount", "by"], bank_transactions: ["type", "amount"], cheques: ["number", "amount"], orders: [], returns: [],
-  pos_sales: ["total"], shifts: ["cashier"], quotes: ["total"], sales_orders: ["total"], retainers: ["monthly_fee"], timesheets: ["staff", "hours"], boms: ["product_id"], production_orders: ["product_id", "qty"],
-  shipments: ["fob_value"], lcs: ["amount"], consignments: ["doc_no"], batches: ["part_id", "qty"], qc_inspections: ["lot_id", "sample"], complaints: ["lot_id"], freight_rates: ["city", "rate"], local_rates: ["from", "to", "rate"], fx_rates: ["rate"],
+  customers: ["name", "owner_name", "mobile", "email", "city", "area", "category", "open_bal", "credit_limit", "notes"], vendors: ["name", "category", "contact", "mobile", "open_bal", "currency", "country", "notes"],
+  products: ["name", "category", "trade_price", "retail_price", "min_stock", "barcode", "unit"], bank_accounts: ["name", "bank", "account_no", "type", "currency", "opening_balance"],
+  invoices: ["created_by", "total", "cust_name", "pay_terms", "notes"], vendors_purchases: ["total", "vendor_id", "notes"], payments: [["amount_fc", "amount"], "type", "notes"], expenses: ["category", "amount", "by", "notes"],
+  bank_transactions: ["type", "amount", "ref", "notes"], cheques: ["number", "amount", "bank", "party_name"], orders: [], returns: [],
+  branches: ["name", "city", "manager", "tills"], pos_sales: ["total", "cashier"], shifts: ["cashier", "branch_id"], price_lists: ["name", "markup"], quotes: ["total", "cust_name", "notes"], sales_orders: ["total", "cust_name"],
+  staff: ["name", "role", "cost"], projects: ["name", "cust_name", "manager", "budget"], retainers: ["cust_name", "service", "monthly_fee"], timesheets: ["staff", "project_name", "task", "hours", "rate"],
+  boms: ["product_name", "output_qty", "components", "labour_cost", "overhead_cost", "scrap_pct"], production_orders: ["product_name", "qty", "work_center"], work_centers: ["name", "capacity_hrs"], tooling: ["name", "type", "life", "location"],
+  batches: ["part_name", "qty", "heat_no"], qc_inspections: ["lot_id", "inspector", "sample", "rejected"], complaints: ["lot_id", "issue", "qty_rejected", "root_cause", "action"],
+  shipments: ["vendor_name", "container", "fob_value"], lcs: ["bank", "beneficiary", "amount"], fx_rates: ["rate"], freight_carriers: ["name", "hub", "service", "phone"], freight_rates: ["carrier_id", "mode", "city", "goods", "min_kg", "max_kg", "rate"],
+  local_rates: ["from", "to", "transporter", "basis", "rate", "min_charge"], consignments: ["doc_no", "mode", "origin", "arrival_city", "notes", r => (r.lines || []).map(l => [l.product_id, l.qty, l.carrier_id, l.deliver_to])],
+  stores: ["name", "owner_name", "mobile", "payment_terms"], areas: ["name", "city"], profiles: ["full_name", "mobile", "city", "area"],
 };
 // Lines and cards that belong to one record and go or stay with it.
 const PART_OF = {
   invoice_items: ["invoices", "invoice_id"], purchase_items: ["vendors_purchases", "purchase_id"], order_items: ["orders", "order_id"], return_items: ["returns", "return_id"], pos_sale_items: ["pos_sales", "sale_id"],
   loyalty: ["customers", "customer_id"], rider_locations: ["profiles", "rider_id"], rider_payment_permissions: ["profiles", "rider_id"], store_assignments: ["stores", "store_id"], rider_areas: ["profiles", "rider_id"], order_payment_collections: ["orders", "order_id"],
 };
-const PARTY = ["cust_id", "vendor_id", "party_id", "customer_id"];
 const STAFF = /@tradedesk\.demo$/;                              // the made-up colleagues in the sample data
 const idOf = r => r.id ?? r.code;
-// [a, b] means a, or b without it: what a foreign payment is worth in the books is rounded to the currency they are kept in.
-const valueOf = (r, f) => (Array.isArray(f) ? f.map(x => r[x]).find(x => x != null) : r[f]) ?? "";
+const valueOf = (r, f) => { const v = (typeof f === "function" ? f(r) : Array.isArray(f) ? f.map(x => r[x]).find(x => x != null) : r[f]) ?? ""; return typeof v === "object" ? canonical(v) : v; };
 export const mark = (table, r) => [table, idOf(r), ...MARKS[table].map(f => valueOf(r, f))].join("|");
+/** The marks a sample can have: voiding an invoice sets its total to zero. */
+export const marksOf = (table, r) => (table === "invoices" ? [mark(table, r), mark(table, { ...r, total: 0 })] : [mark(table, r)]);
+// The app numbers some records after the one they came from: PAY-CHQ-014 (a cleared cheque), EXP-CSG-001-FREIGHT.
+function* cameFrom(id) { const parts = /^(PAY|EXP)-/.test(id) ? String(id).split("-").slice(1) : []; for (; parts.length > 1; parts.pop()) yield parts.join("-"); }
 
 // Workspaces opened before 25 December 2026 hold an earlier set of samples. Only fingerprints of it are kept, in a file
 // that is loaded for those workspaces alone.
@@ -48,19 +58,25 @@ export async function loadEarlierSamples(tenant) {
 
 const known = {};
 const samplesOf = edition => known[edition] ||= (seed => ({
-  marks: new Set(Object.keys(MARKS).flatMap(t => (seed[t] || []).map(r => mark(t, r)))),
+  marks: new Set(Object.keys(MARKS).flatMap(t => (seed[t] || []).flatMap(r => marksOf(t, r)))),
   parties: new Set([...seed.customers, ...seed.vendors].map(r => r.id)),
 }))(buildSeed(PROFILES[edition] || PROFILES.distribution));
 
 function sampleTest(db, edition) {
-  const now = samplesOf(edition), earlier = before?.[edition], left = Array.isArray(db._samples) ? new Set(db._samples) : null;
+  const now = samplesOf(edition), earlier = before?.[edition], custOf = new Map((db.invoices || []).map(i => [i.id, i.cust_id])), left = Array.isArray(db._samples) ? new Set(db._samples) : null;
   return (t, r) => {
     if (left && !left.has(`${t}|${idOf(r)}`)) return false;
-    if (PARTY.some(f => r[f] && !now.parties.has(r[f]))) return false;    // now for a customer or vendor of their own
+    // Moved to a customer or vendor of their own. Not when its invoice moved along, as when two customers are merged.
+    if (t === "payments" && !now.parties.has(r.party_id) && custOf.get(r.ref_id) !== r.party_id) return false;
     const m = mark(t, r); return now.marks.has(m) || !!earlier?.has(fingerprint(m));
   };
 }
 
+// The cost of a consignment is worked out from the rate cards each time it is shown, so it needs those of its route.
+const ratesFor = (db, c) => {
+  const lines = c.lines || [], carriers = new Set(lines.map(l => l.carrier_id)), to = new Set(lines.map(l => l.deliver_to || c.arrival_city));
+  return [...(db.freight_rates || []).filter(r => carriers.has(r.carrier_id) && r.mode === c.mode && r.city === c.arrival_city), ...(db.local_rates || []).filter(r => r.from === c.arrival_city && to.has(r.to))].map(r => r.id);
+};
 /** Which records would go, which samples would stay because the client's own records use them, and how many are their own. */
 export function planClear(db, edition) {
   const isSample = sampleTest(db, edition), tables = Object.keys(MARKS).filter(t => Array.isArray(db[t]));
@@ -72,11 +88,17 @@ export function planClear(db, edition) {
   // it is cleared instead, and the client chooses one of their own.
   while (queue.length) {
     const [t, r] = queue.pop(), id = idOf(r), named = links([t === "payments" || t === "expenses" ? { ...r, account_id: null } : r, ...(parts.get(`${t}|${id}`) || [])]);
-    const next = [...named, ...(keep.has(id) ? (paidWith.get(id) || []).map(p => p.id) : [])];
+    const next = [...named, ...cameFrom(id), ...(keep.has(id) ? (paidWith.get(id) || []).map(p => p.id) : []), ...(t === "consignments" ? ratesFor(db, r) : [])];
     for (const x of next) if (samples.has(x) && !keep.has(x)) { keep.add(x); queue.push(samples.get(x)); }
   }
   const gone = new Map([...samples].filter(([id]) => !keep.has(id))), count = t => [...gone.values()].filter(([x]) => x === t).length;
   return { gone, kept: [...keep].map(id => samples.get(id)), own, removed: gone.size, count };
+}
+
+function recipients(value, user) {
+  let list; try { list = JSON.parse(value); } catch { return value; }
+  if (!Array.isArray(list) || !list.some(e => STAFF.test(e))) return value;
+  const own = list.filter(e => !STAFF.test(e)); return JSON.stringify(own.length ? own : [user.email]);
 }
 
 /** The workspace without its sample records. Changes nothing in `db`. */
@@ -85,17 +107,18 @@ export function withoutSamples(db, edition, user) {
   for (const t of Object.keys(out).filter(k => Array.isArray(out[k]) && k !== "_samples")) {
     if (t === "users") out[t] = out[t].filter(u => !STAFF.test(u.email || ""));
     else if (t === "audit_log") out[t] = out[t].filter(a => !STAFF.test(a.user || ""));
-    else if (t === "app_settings") out[t] = out[t].map(s => (s.key === "email_notification_recipients" && /@tradedesk\.demo/.test(s.value) ? { ...s, value: JSON.stringify([user.email]) } : s));
+    else if (t === "app_settings") out[t] = out[t].map(s => (s.key === "email_notification_recipients" ? { ...s, value: recipients(s.value, user) } : s));
     else if (t === "push_subscriptions") out[t] = [];
     else if (t === "fx_history") out[t] = out[t].filter(r => r.id);          // the sample rates have no number
     else if (MARKS[t]) out[t] = out[t].filter(r => { const go = lost(t, idOf(r)); if (go) freed.push(...(r.allocations || []).map(a => a.ref), r.ref_id); return !go; });
-    else if (t !== "tax_settings" && !PART_OF[t]) out[t] = out[t].filter(r => !r || ![...links(r)].some(id => gone.has(id)));   // a list this version does not know
+    else if (!["tax_settings", "quick_entries"].includes(t) && !PART_OF[t]) out[t] = out[t].filter(r => !r || ![...links(r)].some(id => gone.has(id)));   // a list this version does not know
   }
   for (const [t, [parent, field]] of Object.entries(PART_OF)) if (out[t]) { const there = new Set((out[parent] || []).map(idOf)); out[t] = out[t].filter(r => there.has(r[field])); }
   if (!out.users.length) out.users = [{ id: "U-1", name: user.name || user.email, email: user.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }];
   for (const r of [...out.payments, ...out.expenses]) if (r.account_id && lost("bank_accounts", r.account_id)) r.account_id = "";
   settleInvoices(out, freed.filter(Boolean));                                 // an invoice of theirs that a sample had paid
   out._samples = kept.map(([t, r]) => `${t}|${idOf(r)}`);
+  out._cleared_at = new Date().toISOString();                                 // numbers start again, see quick/entries.js
   return out;
 }
 

@@ -104,10 +104,14 @@ export function problemWith(kind, d) {
   return d.date ? "" : "Enter the date";
 }
 
+// Clearing the sample data (lib/samples.js) starts the numbers again. An entry made on a phone before that may name a
+// sample whose number now belongs to a record of the client's own, so then the name has to be the same too.
+const meant = (row, name, entry) => row && !(getDb()._cleared_at > entry.at && norm(row.name) !== norm(name));
+
 // The person may have typed a new customer's name with no connection, while a colleague added the same one.
 async function customerFor(party, entry) {
   const db = getDb();
-  if (party.id) { const c = db.customers.find(x => x.id === party.id); if (!c) throw new Error(`${party.name} is no longer in your customer list. Choose another customer.`); return c; }
+  if (party.id) { const c = db.customers.find(x => x.id === party.id); if (!meant(c, party.name, entry)) throw new Error(`${party.name} is no longer in your customer list. Choose another customer.`); return c; }
   const known = db.customers.find(x => norm(x.name) === norm(party.name));
   if (known) return known;
   const customer = { id: `CUST-${entry.id.slice(0, 8)}`, name: party.name.trim(), mobile: party.mobile || "", open_bal: 0 };
@@ -131,19 +135,19 @@ const APPLY = {
   },
   async invoice(e, d, ref) {
     const c = await customerFor(d.party, e), db = getDb(), id = ref || nextInvoiceId(db.invoices);
-    const items = d.items.map(i => ({ product_id: db.products.some(p => p.id === i.product_id) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), notes: "", tax_ids: i.tax_ids }));
+    const items = d.items.map(i => ({ product_id: meant(db.products.find(p => p.id === i.product_id), i.name, e) ? i.product_id : "", product_name: i.name.trim(), qty: num(i.qty), rate: num(i.rate), notes: "", tax_ids: i.tax_ids }));
     await sbPost("upsert_invoice", { invoice: { id, entry_id: e.id, date: d.date, cust_id: c.id, cust_name: c.name, status: "Unpaid", pay_terms: startWith("payTerms", "COD"), created_by: e.by, notes: d.notes, ...sums(d, items) } });
     return id;
   },
   async payment(e, d) {
     const id = `PAY-${e.id}`, made = d.type === "Made";
-    if (made && !getDb().vendors.some(v => v.id === d.party.id)) throw new Error(`${d.party.name} is no longer in your vendor list. Choose another vendor.`);
+    if (made && !meant(getDb().vendors.find(v => v.id === d.party.id), d.party.name, e)) throw new Error(`${d.party.name} is no longer in your vendor list. Choose another vendor.`);
     const party = made ? d.party : await customerFor(d.party, e), { currency, rate } = abroad(d);
     await sbPost("upsert_payment", { payment: { id, date: d.date, type: made ? "Made" : "Received", party_id: party.id, ...(currency ? { currency, amount_fc: roundMoney(d.amount, currency), fx_rate: rate } : { amount: roundMoney(d.amount) }), method: d.method, notes: d.notes } });
     return id;
   },
   async stock(e, d) {
-    if (!getDb().products.some(p => p.id === d.product_id)) throw new Error(`${d.name} is no longer in your product list.`);
+    if (!meant(getDb().products.find(p => p.id === d.product_id), d.name, e)) throw new Error(`${d.name} is no longer in your product list.`);
     await sbPost("adjust_stock", { pid: d.product_id, delta: (d.direction === "out" ? -1 : 1) * num(d.qty), reason: d.reason });
     return d.product_id;
   },
