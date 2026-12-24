@@ -2,6 +2,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { initDb, getDb, sbPost } from "./mockApi.js";
+import { SAMPLE_CURRENCY } from "./seed.js";
 import { bankBook, isTransfer, usualAccount } from "./bankRules.js";
 import { balanceSheet, buildJournal, profitFigures, trialBalance } from "./stockRules.js";
 
@@ -14,10 +15,10 @@ beforeEach(() => {
   db.bank_accounts = [BANK, CASH, RUPIAH].map(a => ({ ...a }));
 });
 // Reads the books the way the Bank & Cash and Ledger screens do, and checks that they agree.
-const books = async () => {
+const books = async (currency = "PKR") => {
   const [invoices, purchases, payments, expenses, stock] = await Promise.all(["invoices", "purchases", "payments", "expenses", "stock_summary"].map(a => sbPost(a)));
-  const accounts = db.bank_accounts, transactions = db.bank_transactions, own = accounts.filter(a => a.currency === "PKR");
-  const book = bankBook({ accounts, transactions, payments, expenses, currency: "PKR" }), profit = profitFigures({ invoices, purchases, expenses, payments });
+  const accounts = db.bank_accounts, transactions = db.bank_transactions, own = accounts.filter(a => a.currency === currency);
+  const book = bankBook({ accounts, transactions, payments, expenses, currency }), profit = profitFigures({ invoices, purchases, expenses, payments });
   const bank = transactions.filter(t => !isTransfer(t) && own.some(a => a.id === t.account_id));
   const bs = balanceSheet({ tb: trialBalance(buildJournal({ invoices, purchases, payments, expenses, bank, accounts: own })), stock });
   near(book.total, bs.cash, "accounts against the ledger"); near(bs.assets, bs.liabilitiesAndEquity, "balance sheet"); near(bs.profit, profit.net, "ledger profit against the profit report");
@@ -61,7 +62,7 @@ test("a foreign payment takes what it really cost, and the difference is an exch
 });
 test("every edition's sample accounts agree with its ledger and are not overdrawn", async () => {
   for (const key of ["distribution", "importer", "retail", "wholesale", "services", "manufacturing", "automotive", "exporter"]) {
-    initDb(key); db = getDb(); const { book } = await books();
+    initDb(key); db = getDb(); const { book } = await books(SAMPLE_CURRENCY);
     Object.entries(book.balance).forEach(([id, v]) => assert.ok(v >= 0, `${key} ${id}: ${v}`));
   }
 });

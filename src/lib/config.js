@@ -8,11 +8,11 @@ export const CONFIG = {
   company: {
     name: "TradeDesk Demo Co.",
     tagline: "Business Management System",
-    address: "Office 12, Blue Area, Islamabad, Pakistan",
-    phone: "+92 300 0000000",
+    address: "12 Market Street, Springfield",
+    phone: "(555) 010-0100",
     email: "hello@tradedesk.demo",
-    ntn: "1234567-8",
-    strn: "32-77-8899-123-45",
+    ntn: "00-0000000",
+    strn: "ST-000000",
   },
   taxRate: 18,
   settings: { lists: {} }, // what the client changed under Company Settings (lib/settings.js)
