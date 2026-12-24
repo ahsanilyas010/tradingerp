@@ -176,19 +176,27 @@ export function releasePayments(db, ref) {
 }
 
 // A voided invoice in the books' own currency gives its money back: to the customer's other invoices, or it waits for the next
-// one. `void_ref` on the payment remembers where it was, so undoing the void puts it back. (Foreign invoices: resettle.)
-export function releaseVoided(db, inv) {
-  if (paidIndex(db, "Received").get(inv.id)) inv.void_paid = true;
-  db.payments.filter(p => refsOf(p).some(r => r.ref === inv.id)).forEach(p => savePayment(db, { ...p, ref_id: null, void_ref: { id: inv.id, named: p.ref_id === inv.id } }));
+// one. `void_was` on the invoice remembers what had settled it, so undoing the void puts it back. (Foreign invoices: resettle.)
+// `was` is the invoice before the void, and `credit` divides a return again (returnRules.js).
+export function releaseVoided(db, inv, credit, was = {}) {
+  const paid = num(paidIndex(db, "Received").get(inv.id)), tied = x => refsOf(x).some(r => r.ref === inv.id), payments = db.payments.filter(tied), returns = db.returns.filter(tied);
+  if (!payments.length && !returns.length) return;
+  inv.void_was = { paid, by_hand: was.status === "Paid" && paid < num(was.total) - 0.5, payments: payments.map(p => ({ id: p.id, named: p.ref_id === inv.id })), returns: returns.map(r => r.id) };
+  payments.forEach(p => savePayment(db, { ...p, ref_id: null }));
+  returns.forEach(r => { credit(r); settleInvoices(db, r.allocations.map(a => a.ref)); });
 }
-export function restoreVoided(db, inv) {
-  if (!inv.void_paid) return;   // marked paid without a payment: it stays as it was
-  delete inv.void_paid; inv.status = "Unpaid";
-  db.payments.filter(p => p.void_ref?.id === inv.id && !p.ref_id && p.party_id === partyOf(inv)).sort(byDay).forEach(p => { const { id, named } = p.void_ref; delete p.void_ref; savePayment(db, { ...p, ref_id: named ? id : null }); });
+export function restoreVoided(db, inv, credit) {
+  const was = inv.void_was; if (!was) return;   // marked paid without a payment: it stays as it was
+  delete inv.void_was; inv.status = "Unpaid";
+  // Payments that were given to another invoice by hand since then stay there.
+  const back = was.payments.map(w => ({ ...w, p: db.payments.find(p => p.id === w.id) })).filter(({ p }) => p && !p.ref_id && p.party_id === partyOf(inv)).sort((a, b) => byDay(a.p, b.p));
+  back.forEach(({ p, named }) => savePayment(db, { ...p, ref_id: named ? inv.id : null }));
+  db.returns.filter(r => was.returns.includes(r.id) && r.counted).forEach(r => { const before = (r.allocations || []).map(a => a.ref); credit(r); settleInvoices(db, [...before, ...r.allocations.map(a => a.ref)]); });
+  if (was.by_hand && num(paidIndex(db, "Received").get(inv.id)) >= was.paid - 0.5) inv.status = "Paid";
 }
-/** Payments still tied to an invoice that was voided before this rule existed. */
-export function freeStuck(db, partyId) {
-  db.invoices.filter(i => i.status === VOID && i.total_fc == null && partyOf(i) === partyId && !i.void_paid).forEach(i => releaseVoided(db, i));
+/** Money still tied to an invoice that was voided before this rule existed. */
+export function freeStuck(db, partyId, credit) {
+  db.invoices.filter(i => i.status === VOID && i.total_fc == null && partyOf(i) === partyId && !i.void_was).forEach(i => releaseVoided(db, i, credit));
 }
 
 // What each customer (or vendor) owes: opening balance + documents - returns - payments.

@@ -2046,7 +2046,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const riderStep = o => CLOSED.includes(o.status) ? o.status : stepName(RIDER_FLOW, o.status, o);
   const stepColor = o => STATUS_CLR[o.status] || STATUS_CLR[o.step_after] || G.muted;
   const canInvoice = o => !CLOSED.includes(o.status) && !o.gas_invoice_id && isDone(RIDER_FLOW, o, "approve");
-  const canCancel = o => ["Pending","Approved"].includes(o.step_after || o.status);
+  const canCancel = o => !CLOSED.includes(o.status) && ["Pending","Approved"].includes(o.step_after || o.status);
   const wasDelivered = o => !CLOSED.includes(o.status) && isDone(RIDER_FLOW, o, "deliver");
   // What an order carries about its step, to put back when a change is undone.
   const stepOf = o => ({ status:o.status, did:o.did ?? null, step_after:o.step_after ?? null, step_name:o.step_name ?? null, finished:o.finished ?? null });

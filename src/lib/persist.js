@@ -23,10 +23,11 @@ export const hasUnsaved = () => current();
 // ── Company settings, one value at a time, so two people can change different ones ──
 const json = canonical;
 function settingsNow() {
-  const { lists = {}, ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
+  const { lists = {}, riderRates = [], ...rest } = CONFIG.settings || {}, m = new Map([["currency", CONFIG.currency], ["taxRate", CONFIG.taxRate]]);
   for (const [k, v] of Object.entries(CONFIG.company)) m.set(`company/${k}`, v);
   for (const [k, v] of Object.entries(rest)) m.set(`settings/${k}`, v);
   for (const [k, v] of Object.entries(lists)) m.set(`lists/${k}`, v);
+  for (const r of riderRates) m.set(`rates/${r.since}`, r);   // a history: both people's changes stay in it
   return m;
 }
 function putSettings(changes) {
@@ -34,6 +35,7 @@ function putSettings(changes) {
   for (const [path, v] of changes) {
     const [where, k] = path.split("/");
     if (where === "company") company[k] = v; else if (!k) top[where] = v;
+    else if (where === "rates") s.riderRates = [...(s.riderRates || []).filter(r => r.since !== k), ...(v ? [v] : [])].sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
     else { const into = where === "lists" ? s.lists : s; if (v === undefined) delete into[k]; else into[k] = v; }
   }
   setCompany(company); setConfig({ ...top, settings: s });

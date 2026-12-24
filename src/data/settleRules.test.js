@@ -129,3 +129,34 @@ test("the unused credit of a return moves on when the invoice it settled is void
   await invoice("INV-2", "2026-12-05", 600); await cancel("INV-1");
   assert.deepEqual(await state("INV-2"), ["Partial", 200, 400]);
 });
+
+const undo = (id, total, status = "Paid") => sbPost("upsert_invoice", { invoice: { id, status, total } });
+
+test("two voids undone one after the other put the payment back where it began", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 1000, { ref_id: "INV-1" }); await invoice("INV-2", "2026-12-05", 1000);
+  await cancel("INV-1"); await cancel("INV-2"); await undo("INV-2", 1000); await undo("INV-1", 1000);
+  assert.deepEqual([await state("INV-1"), await state("INV-2")], [["Paid", 1000, 0], ["Unpaid", 0, 1000]]);
+});
+
+test("undoing a void gives a return's credit back, and lets waiting money settle the invoice that lost its payment", async () => {
+  await sbPost("insert_product", { product: { id: "W", name: "Work", type: "finished", trade_price: 200 } });
+  await invoice("INV-1", "2026-12-01", 1000);
+  await sbPost("admin_create_return", { cust_id: "C1", items: [{ product_id: "W", qty: 1, trade_price: 200 }] });
+  await invoice("INV-2", "2026-12-05", 600); await cancel("INV-1"); await undo("INV-1", 1000, "Partial");
+  assert.deepEqual([await state("INV-1"), await state("INV-2")], [["Partial", 200, 800], ["Unpaid", 0, 600]]);
+  await pay("P1", 800, { ref_id: "INV-1" }); await cancel("INV-1"); await pay("P2", 500);
+  await undo("INV-1", 1000);
+  assert.deepEqual([await state("INV-1"), await state("INV-2")], [["Paid", 1000, 0], ["Partial", 500, 100]]);
+});
+
+test("an invoice marked paid by hand with a smaller payment stays paid after an undone void", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 400, { ref_id: "INV-1" }); getDb().invoices[0].status = "Paid";
+  await cancel("INV-1"); await undo("INV-1", 1000); assert.equal((await get("INV-1")).status, "Paid");
+});
+
+test("a deleted invoice's number, used again, does not pull back its old payment", async () => {
+  await invoice("INV-1", "2026-12-01", 1000); await invoice("INV-2", "2026-12-02", 1000); await pay("P1", 1000, { ref_id: "INV-2" });
+  await cancel("INV-2"); await sbPost("delete_invoice", { id: "INV-2" });
+  await invoice("INV-2", "2026-12-03", 1000); await pay("P2", 1000, { ref_id: "INV-2" }); await cancel("INV-2"); await undo("INV-2", 1000);
+  assert.deepEqual([await state("INV-1"), await state("INV-2")], [["Paid", 1000, 0], ["Paid", 1000, 0]]);
+});

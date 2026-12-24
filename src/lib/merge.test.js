@@ -181,6 +181,13 @@ test("different company settings are both kept, the same one keeps theirs", asyn
   assert.deepEqual([company.phone, config.taxRate, config.settings.lists.units, config.settings.lists.payMethods], ["2", 5, ["kg", "box"], ["Cash"]]);
   assert.equal(notes.length, 1); p.useMine(notes[0]); await settle(); assert.deepEqual(saved.snapshot.config.settings.lists.units, ["ton"]); assert.equal(CONFIG.taxRate, 5);
 });
+test("two people's rider commission changes both stay in the history", async () => {
+  const rate = (since, first) => ({ first, large: 2, small: 1, from: 9, since }), ten = "2026-12-01T10:00:00.000Z", five = "2026-12-01T10:05:00.000Z";
+  openWorkspace({ ...ws, tenant: { ...ws.tenant, edition: "distribution" } }, copy(saved.snapshot));
+  const land = await colleague(async () => {}, { settings: { lists: {}, riderRates: [rate(five, 7)] } }); start(); land();
+  setConfig({ settings: { lists: {}, riderRates: [rate(ten, 5)] } }); await settle();
+  assert.deepEqual(saved.snapshot.config.settings.riderRates.map(r => [r.since, r.first]), [[ten, 5], [five, 7]]); assert.equal(notes.length, 0);
+});
 test("many people saving at once all get through", async () => {
   start(); let n = 0; const again = () => { saved = { snapshot: { ...copy(saved.snapshot), db: { ...online(), vendors: [...online().vendors, { id: `V${++n}`, name: "v" }] } }, version: saved.version + 1 }; if (n < 5) fail.before = again; };
   fail.before = again; await sbPost("adjust_stock", { pid: "P-001", delta: -3 }); await settle(400);
