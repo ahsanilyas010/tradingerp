@@ -20,7 +20,7 @@ import { balances, owedByCurrency } from "../data/settleRules.js";
 import { G } from "./colors.js";
 import { AccountSel } from "./AccountSel.jsx";
 import { ProductTaxes, TaxPick, TaxTotals, linesTaxed } from "./TaxFields.jsx";
-import { asIssued, invoiceSums, lineAsIssued, priceWithTax, withTaxes } from "../data/taxDocs.js";
+import { asIssued, invoiceSums, lineAsIssued, priceWithTax } from "../data/taxDocs.js";
 import { CurrencyFields, InvMoney, OwedIn, invText, useMoneyAbroad } from "./ForeignMoney.jsx";
 import { rememberRate, useRateField } from "../verticals/money.jsx";
 import { moveLine } from "../lib/exportCalc.js";
@@ -463,11 +463,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const unpaidInv       = useMemo(()=>invoices.filter(i=>i.status==="Unpaid"||i.status==="Partial"),[invoices]);
   const lowStock        = useMemo(()=>inventory.filter(p=>p.stock<=p.minStock&&p.stock>=0),[inventory]);
 
+  // The exporter keeps foreign vendor invoices, and what is paid on them, under Vendors (exporter/vendors.jsx).
+  const vendorsApart = vertical.key === "exporter";
   // AR/AP ledgers computed client-side from Supabase data
   const ar = useMemo(()=>balances({parties:customers,documents:invoices,payments,returns:data?.returns,type:"Received",docParty:"custId"})
     .map(r=>({custId:r.party.id,custName:r.party.name,totalBilled:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance,...owedByCurrency({invoices,payments,returns:data?.returns,custId:r.party.id,balance:r.balance})})),[customers,invoices,payments,data?.returns]);
   const ap = useMemo(()=>balances({parties:vendors,documents:purchases,payments,type:"Made",docParty:"vendorId"})
-    .map(r=>({vendorId:r.party.id,vendorName:r.party.name,totalOrdered:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance})),[vendors,purchases,payments]);
+    .map(r=>({vendorId:r.party.id,vendorName:r.party.name,totalOrdered:r.billed,totalPaid:r.paid,opening:r.opening,balance:r.balance,...(vendorsApart?{foreign:[],rest:r.balance}:owedByCurrency({invoices:purchases,payments,custId:r.party.id,balance:r.balance,type:"Made"}))})),[vendors,purchases,payments,vendorsApart]);
   // What customers owe in all, opening balances included; and what is open on the invoices alone.
   const totalAR  = useMemo(()=>ar.reduce((s,r)=>s+Math.max(0,r.balance),0),[ar]);
   const totalDue = useMemo(()=>unpaidInv.reduce((s,i)=>s+i.due,0),[unpaidInv]);
@@ -651,7 +653,9 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   const saveExpense = async (d) => {
     try {
-      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: Number(d.amount) || 0, notes: d.notes, account_id: d.account_id } });
+      const foreign = d.fxRate ? { currency: d.currency, amount_fc: Number(d.amount), fx_rate: d.fxRate } : d.wasForeign ? { currency: null, amount_fc: null, fx_rate: null } : {};
+      if (d.fxRate) await rememberRate(fx, d.currency, d.fxRate);
+      await sbPost("upsert_expense", { expense: { id: d.id || `EXP-${Date.now()}`, date: d.date, category: d.category, amount: d.fxRate ? roundMoney(d.amount * d.fxRate) : Number(d.amount) || 0, notes: d.notes, account_id: d.account_id, ...foreign } });
       notify("✅ Expense saved");
       closeModal();
       await loadData(true);
@@ -681,8 +685,10 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     try {
       const poId = d.id || `PO-${Date.now()}`;
       const items = (d.items || []).map(it => ({ product_id: it.pid || it.product_id || "", product_name: it.pname || it.product_name || "", qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, tax_ids: it.tax_ids, notes: it.notes || "" }));
-      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), ...withTaxes("purchases", items, { before: d.before }) } });
-      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), notes: `Paid with ${poId}`, account_id: d.account_id } });
+      const sums = invoiceSums(items, { before: d.before, currency: d.currency, rate: d.fxRate, side: "purchases" });
+      if (sums.fx_rate) await rememberRate(fx, sums.currency, sums.fx_rate);
+      await sbPost("upsert_purchase", { purchase: { id: poId, date: d.date, vendor_id: d.vendorId || d.vendor, notes: d.notes, ...(d.received==null ? {} : { status: d.received ? "Received" : "Ordered", moves_stock: true }), ...sums } });
+      if (Number(d.paid) > 0) await sbPost("upsert_payment", { payment: { id: `PAY-${Date.now()}`, date: d.date, type: "Made", party_id: d.vendorId, ref_id: poId, amount: Number(d.paid), ...(sums.fx_rate ? { currency: sums.currency, amount_fc: Number(d.paid), fx_rate: sums.fx_rate } : {}), notes: `Paid with ${poId}`, account_id: d.account_id } });
       notify(d.received ? "✅ Purchase saved, goods added to stock" : "✅ Purchase saved");
       closeModal();
       await loadData(true);
@@ -1134,7 +1140,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12,gap:8}}>
         <Btn sm onClick={()=>setModal({t:"newPurchase"})}>+ New Purchase</Btn>
         {showFin&&<Btn sm v="secondary" onClick={()=>setModal({t:"vendorPayment"})}>💳 AP Payment</Btn>}
-        <Btn sm v="secondary" onClick={()=>exportCsv("purchases.csv",purchases,[["id","PO ID"],["date","Date"],["vendor","Vendor"],["total","Total"],...(showFin?[["paid","Paid"]]:[]),["notes","Notes"]])}>⬇ Export</Btn>
+        <Btn sm v="secondary" onClick={()=>exportCsv("purchases.csv",purchases,[["id","PO ID"],["date","Date"],["vendor","Vendor"],["total","Total"],["currency","Currency"],["total_fc","Total in currency"],...(showFin?[["paid","Paid"]]:[]),["notes","Notes"]])}>⬇ Export</Btn>
       </div>
       <div style={{display:"grid",gridTemplateColumns:`repeat(${showFin?3:2},1fr)`,gap:10,marginBottom:12}}>
         {[{l:"Total Purchases",v:fmt(totalPurchases),c:G.dark},...(showFin?[{l:"AP Outstanding",v:fmt(ap.reduce((s,r)=>s+Math.max(0,r.balance),0)),c:G.red}]:[]),{l:"POs Raised",v:purchases.length,c:G.mid}].map(s=>(
@@ -1150,16 +1156,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.id}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.date}</span>,
             <span style={{fontWeight:600,fontSize:11}}>{p.vendor}</span>,
-            <span style={{fontWeight:700,fontSize:11}}>{fmt(p.total)}</span>,
-            ...(showFin?[<span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(p.paid)}</span>,
-            <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{fmt(p.total-p.paid)}</span>]:[]),
+            <span style={{fontWeight:700,fontSize:11}}><InvMoney inv={p}/></span>,
+            ...(showFin?[<span style={{color:G.mid,fontWeight:600,fontSize:11}}><InvMoney inv={p} k="paid"/></span>,
+            <span style={{fontWeight:700,color:p.total-p.paid>0?G.red:G.mid,fontSize:11}}>{p.total_fc!=null?<InvMoney inv={p} k="due"/>:fmt(p.total-p.paid)}</span>]:[]),
             <span style={{fontSize:10,fontWeight:700,color:p.status==="Ordered"?G.amber:G.mid}}>{p.status==="Ordered"?"On order":p.goods_value?"Received":"—"}</span>,
             <span style={{fontSize:10,color:G.muted}}>{p.notes}</span>,
-            // Purchases in a foreign currency are kept under Vendors, and their goods arrive by consignment.
-            p.total_fc?null:<div style={{display:"flex",gap:4}}>
+            // The exporter's foreign purchases are kept under Vendors, and their goods arrive by consignment.
+            vendorsApart&&p.total_fc?null:<div style={{display:"flex",gap:4}}>
               {p.status==="Ordered"&&<Btn sm v="success" onClick={()=>receivePurchase(p)}>Receive goods</Btn>}
               <Btn sm v="ghost" onClick={()=>setModal({t:"editPurchase",d:p})}>✏️</Btn>
-              <Btn sm v="ghost" onClick={()=>deleteEntry("delete_purchase",p.id,`Purchase ${p.id} (${fmt(p.total)})`)}>🗑️</Btn>
+              <Btn sm v="ghost" onClick={()=>deleteEntry("delete_purchase",p.id,`Purchase ${p.id} (${invText(p)})`)}>🗑️</Btn>
             </div>,
           ])}
         />
@@ -1174,7 +1180,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       <div>
         <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12,gap:8}}>
           <Btn sm onClick={()=>setModal({t:"addExpense"})}>+ Add Expense</Btn>
-          <Btn sm v="secondary" onClick={()=>exportCsv("expenses.csv",expenses,[["id","Exp ID"],["date","Date"],["category","Category"],["amount","Amount"],["notes","Notes"],["by","By"]])}>⬇ Export</Btn>
+          <Btn sm v="secondary" onClick={()=>exportCsv("expenses.csv",expenses,[["id","Exp ID"],["date","Date"],["category","Category"],["amount","Amount"],["currency","Currency"],["amount_fc","Amount in currency"],["notes","Notes"],["by","By"]])}>⬇ Export</Btn>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:9,marginBottom:12}}>
           {cats.map(c=>{const ct=expenses.filter(e=>e.category===c).reduce((s,e)=>s+e.amount,0);return(
@@ -1191,7 +1197,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{e.id}</span>,
               <span style={{fontSize:10,color:G.muted}}>{e.date}</span>,
               <Badge text={e.category}/>,
-              <span style={{fontWeight:700,color:G.red,fontSize:11}}>{fmt(e.amount)}</span>,
+              <span style={{fontWeight:700,color:G.red,fontSize:11}}>{e.amount_fc!=null?<>{fmtCur(e.amount_fc,e.currency)}<span style={{display:"block",fontSize:9,fontWeight:500,color:G.muted}}>{fmt(e.amount)}</span></>:fmt(e.amount)}</span>,
               <span style={{fontSize:10,color:G.muted}}>{e.notes}</span>,
               <span style={{fontSize:9,color:G.muted}}>{e.by?.split("@")[0]}</span>,
               <div style={{display:"flex",gap:4}}><Btn sm v="ghost" onClick={()=>setModal({t:"addExpense",d:e})}>✏️</Btn><Btn sm v="ghost" onClick={()=>deleteEntry("delete_expense",e.id,`Expense of ${fmt(e.amount)}`)}>🗑️</Btn></div>,
@@ -1318,7 +1324,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
               <span style={{fontSize:11}}>{fmt(r.opening)}</span>,
               <span style={{fontWeight:600,fontSize:11}}>{fmt(r.totalOrdered)}</span>,
               <span style={{color:G.mid,fontWeight:600,fontSize:11}}>{fmt(r.totalPaid)}</span>,
-              <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}</span>,
+              <span style={{fontWeight:800,color:r.balance>0?G.red:G.mid,fontSize:11}}>{fmt(r.balance)}<OwedIn foreign={r.foreign}/></span>,
               r.balance>0
                 ?<Btn sm v="danger" onClick={()=>setModal({t:"vendorPayment",d:{vendorId:r.vendorId}})}>Pay</Btn>
                 :<Badge text={r.balance<-0.5?"Paid ahead":"Settled"}/>,
@@ -1671,37 +1677,40 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="vendorPayment"){
       const VenPayForm=stable("VenPayForm",()=>()=>{
         const init=modal.d||{};
-        const [f,setF]=useState({date:todayStr(),vendorId:init.vendorId||"",amount:"",method:"Cash",notes:""});
-        const outstanding = ap.find(r=>r.vendorId===f.vendorId)?.balance || 0;
+        // What is owed to a vendor in one currency. It starts with the currency something is open in.
+        const owed=(vid,cur)=>{const r=ap.find(x=>x.vendorId===vid);return !r?0:cur===fx.base?r.rest:r.foreign.find(x=>x.currency===cur)?.fc||0;};
+        const usual=vid=>{const r=ap.find(x=>x.vendorId===vid);return r&&!(r.rest>0.5)&&r.foreign.find(x=>x.fc>0)?.currency||fx.base;};
+        const start=(vendorId,cur)=>{const currency=cur||usual(vendorId),due=owed(vendorId,currency);return{vendorId,currency,account_id:undefined,amount:due>0?String(roundMoney(due,currency)):""};};
+        const [f,setF]=useState(()=>({date:todayStr(),method:"Cash",notes:"",...start(init.vendorId||"")}));
+        const rate=useRateField({...fx,rateOf:c=>fx.rateAt(c,f.date)},f.currency,{label:"Rate paid"}), money=v=>fmtCur(v,f.currency), foreign=f.currency!==fx.base;
+        const outstanding = owed(f.vendorId,f.currency);
         const remaining   = Math.max(0, outstanding - parseFloat(f.amount||0));
-        const overpaid    = parseFloat(f.amount||0) > outstanding && outstanding > 0;
+        const overpaid    = parseFloat(f.amount||0) > outstanding+0.005 && outstanding > 0;
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
               <Inp label="Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
-              <Sel label="Vendor" value={f.vendorId} onChange={e=>{
-                const vid=e.target.value;
-                const bal=ap.find(r=>r.vendorId===vid)?.balance||0;
-                setF(p=>({...p,vendorId:vid,amount:bal>0?String(roundMoney(bal)):""}));
-              }}>
+              <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,...start(e.target.value)}))}>
                 <option value="">— Select Vendor —</option>
                 {vendors.map(v=><option key={v.id} value={v.id}>{v.name}{ap.find(r=>r.vendorId===v.id)?.balance>0?" ⚠":""}</option>)}
               </Sel>
               {f.vendorId&&<div style={{gridColumn:"1/-1",background:outstanding>0?G.pink:G.pale,borderRadius:8,padding:"8px 12px",fontSize:11}}>
-                <span style={{fontWeight:700,color:outstanding>0?G.red:G.mid}}>AP Outstanding: {fmt(outstanding)}</span>
-                {f.amount&&outstanding>0&&<span style={{marginLeft:14,color:remaining>0?G.amber:G.mid,fontWeight:600}}> → After payment: {fmt(remaining)}</span>}
-                {overpaid&&<span style={{marginLeft:10,color:G.red,fontWeight:700}}>⚠ Overpayment of {fmt(parseFloat(f.amount||0)-outstanding)}</span>}
+                <span style={{fontWeight:700,color:outstanding>0?G.red:G.mid}}>AP Outstanding{foreign?` in ${f.currency}`:""}: {money(outstanding)}</span>
+                {f.amount&&outstanding>0&&<span style={{marginLeft:14,color:remaining>0?G.amber:G.mid,fontWeight:600}}> → After payment: {money(remaining)}</span>}
+                {overpaid&&<span style={{marginLeft:10,color:G.red,fontWeight:700}}>⚠ Overpayment of {money(parseFloat(f.amount||0)-outstanding)}</span>}
+                {!foreign&&<OwedIn foreign={ap.find(r=>r.vendorId===f.vendorId)?.foreign}/>}
               </div>}
-              <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
+              <Inp label={`Amount (${f.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
+              {!vendorsApart&&<CurrencyFields fx={fx} currency={f.currency} onCurrency={c=>setF(p=>({...p,...start(p.vendorId,c)}))} rate={rate} amount={parseFloat(f.amount||0)} what="Paid"/>}
               <Sel label="Method" value={f.method} onChange={e=>setF(p=>({...p,method:e.target.value}))}>
                 {options("payMethods", f.method).map(m=><option key={m}>{m}</option>)}
               </Sel>
-              <AccountSel label="Paid from" method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
+              <AccountSel label="Paid from" currency={f.currency} method={f.method} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             </div>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Reference or memo"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
-              <Btn v="success" onClick={()=>{if(!f.vendorId){notify("Select a vendor","err");return;}if(!validNum(f.amount)||+f.amount<=0){notify("Enter a valid amount","err");return;}savePayment({...f,type:"Made",vendorId:f.vendorId});}}>💾 Save Payment</Btn>
+              <Btn v="success" onClick={()=>{if(!f.vendorId){notify("Select a vendor","err");return;}if(!validNum(f.amount)||+f.amount<=0){notify("Enter a valid amount","err");return;}if(!(rate.rate>0)){notify(`Enter the exchange rate for ${f.currency}`,"err");return;}savePayment({...f,type:"Made",fxRate:foreign?rate.rate:undefined});}}>💾 Save Payment</Btn>
             </div>
           </div>
         );
@@ -1713,7 +1722,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
     if(modal.t==="addExpense"){
       const ExpForm=stable("ExpForm",()=>()=>{
         const old=modal.d;
-        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount),notes:old.notes||"",account_id:old.account_id||""}:{date:todayStr(),category:startWith("expenseCats"),amount:"",notes:""});
+        const [f,setF]=useState(old?{id:old.id,date:old.date,category:old.category,amount:String(old.amount_fc??old.amount),notes:old.notes||"",account_id:old.account_id||"",currency:old.amount_fc!=null?old.currency:fx.base,wasForeign:old.amount_fc!=null}:{date:todayStr(),category:startWith("expenseCats"),amount:"",notes:"",currency:fx.base});
+        const rate=useRateField({...fx,rateOf:c=>fx.rateAt(c,f.date)},f.currency,{initial:old?.amount_fc!=null?{currency:old.currency,rate:old.fx_rate}:undefined});
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -1722,12 +1732,13 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 {options("expenseCats", f.category).map(c=><option key={c}>{c}</option>)}
               </Sel>
             </div>
-            <Inp label={`Amount (${CONFIG.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
-            <AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
+            <Inp label={`Amount (${f.currency})`} type="number" value={f.amount} onChange={e=>setF(p=>({...p,amount:e.target.value}))} placeholder="0"/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}><CurrencyFields fx={fx} currency={f.currency} onCurrency={c=>setF(p=>({...p,currency:c,account_id:undefined}))} rate={rate} amount={parseFloat(f.amount||0)}/></div>
+            <AccountSel label="Paid from" currency={f.currency} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>
             <Inp label="Notes" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="What is this for?"/>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
               <Btn v="secondary" onClick={closeModal}>Cancel</Btn>
-              <Btn onClick={()=>{if(!validNum(f.amount)||+f.amount<=0){notify("Enter a valid amount","err");return;}saveExpense(f);}}>💾 Save Expense</Btn>
+              <Btn onClick={()=>{if(!validNum(f.amount)||+f.amount<=0){notify("Enter a valid amount","err");return;}if(!(rate.rate>0)){notify(`Enter the exchange rate for ${f.currency}`,"err");return;}saveExpense({...f,fxRate:f.currency!==fx.base?rate.rate:undefined});}}>💾 Save Expense</Btn>
             </div>
           </div>
         );
@@ -1773,8 +1784,14 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
       const editing = modal.t==="editPurchase" ? modal.d : null;
       const PurForm=stable("PurForm",()=>()=>{
         const blank={pid:"",pname:"",qty:1,rate:""};
-        const [f,setF]=useState({vendorId:editing?.vendorId||"",date:editing?.date||todayStr(),paid:"",notes:editing?.notes||"",received:editing?editing.status!=="Ordered":true,items:editing?[]:[blank]});
+        const [f,setF]=useState({vendorId:editing?.vendorId||"",date:editing?.date||todayStr(),paid:"",notes:editing?.notes||"",received:editing?editing.status!=="Ordered":true,currency:editing?.total_fc!=null?editing.currency:fx.base,items:editing?[]:[blank]});
         const [ready,setReady]=useState(!editing); const [old,setOld]=useState(false); const [busy,setBusy]=useState(false);
+        const onDay=c=>fx.rateAt(c,f.date), rate=useRateField({...fx,rateOf:onDay},f.currency,{initial:editing?.total_fc!=null?{currency:editing.currency,rate:editing.fx_rate}:undefined}), foreign=f.currency!==fx.base, money=v=>fmtCur(v,f.currency);
+        // A cost that cannot be converted yet is left empty, so it has to be filled in: 0 would bring the goods in for nothing.
+        const move=(line,from,to)=>{if(line.rate===""&&!line.typed)return line;const m=moveLine(line,from,to,c=>c===f.currency?rate.rate:onDay(c));return m.rate||!m.typed.amount?m:{...m,rate:""};};
+        const pickCurrency=to=>setF(p=>({...p,currency:to,paid:"",account_id:undefined,items:p.items.map(i=>move(i,p.currency,to))}));
+        // A vendor usually bills in the same currency as last time.
+        const pickVendor=id=>{const last=purchases.find(x=>x.vendorId===id),to=last?.total_fc!=null?last.currency:fx.base;setF(p=>({...p,vendorId:id}));if(!editing&&!vendorsApart&&last&&to!==f.currency)pickCurrency(to);};
         useEffect(()=>{
           if(!editing) return;
           let on=true;
@@ -1782,36 +1799,38 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             if(!on) return;
             // A purchase from before stock was tracked: its goods are already in the stock count, so leave stock alone.
             setOld(!editing.moves_stock&&editing.status!=="Ordered"&&d.some(i=>i.product_id));
-            setF(p=>({...p,items:d.length?d.map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate,tax_ids:i.tax_ids})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:editing.total}]}));
+            setF(p=>({...p,items:d.length?d.map(i=>lineAsIssued(editing,i)).map(i=>({pid:i.product_id||"other",pname:i.product_name,qty:i.qty,rate:i.rate,tax_ids:i.tax_ids})):[{pid:"other",pname:editing.notes||"Purchase",qty:1,rate:asIssued(editing).total}]}));
             setReady(true);
           }).catch(e=>{ if(on) notify("❌ Could not load items: "+e.message,"err"); });
           return ()=>{on=false;};
         },[]);
-        const doc=withTaxes("purchases",f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing}), total=doc.total;
+        const sums=invoiceSums(f.items.map(i=>({product_id:i.pid,qty:+i.qty||0,rate:+i.rate||0,tax_ids:i.tax_ids})),{before:editing,currency:f.currency,rate:rate.rate||1,side:"purchases"}), doc={...asIssued({...sums,status:"Received"}),items:sums.items.map(i=>lineAsIssued(sums,i))}, total=doc.total;
         const setLine=(i,patch)=>setF(p=>({...p,items:p.items.map((x,j)=>j===i?{...x,...patch}:x)}));
-        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,{tax_ids:undefined,...(pr?{pid:v,pname:pr.name,rate:pr.cost||""}:{pid:v,pname:"",rate:""})});};
+        const pick=(i,v)=>{const pr=prodMap[v];setLine(i,{tax_ids:undefined,...(pr?{pid:v,pname:pr.name,typed:undefined,...(pr.cost?move({rate:pr.cost},fx.base,f.currency):{rate:""})}:{pid:v,pname:"",rate:""})});};
         const save=async()=>{
           if(!f.vendorId){notify("Select a vendor","err");return;}
           if(!f.items.length||f.items.some(i=>!i.pid)){notify("Select a product on every line","err");return;}
           if(f.items.some(i=>i.pid==="other"&&!i.pname.trim())){notify("Describe what you bought","err");return;}
-          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||!validNum(i.rate)||+i.rate<0)){notify("Enter a quantity and a cost on every line","err");return;}
+          if(f.items.some(i=>!validNum(i.qty)||+i.qty<=0||i.rate===""||!validNum(i.rate))){notify("Enter a quantity and a cost on every line","err");return;}
           if(total<=0){notify("Enter the cost","err");return;}
+          if(!(rate.rate>0)){notify(`Enter the exchange rate for ${f.currency}`,"err");return;}
           if(f.paid!==""&&(!validNum(f.paid)||+f.paid<0)){notify("Paid amount is invalid","err");return;}
           if(+f.paid>total){notify("Paid cannot exceed total","err");return;}
           setBusy(true);
-          await savePurchase({...f,id:editing?.id,before:editing,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
+          await savePurchase({...f,fxRate:foreign?rate.rate:undefined,id:editing?.id,before:editing,received:old?null:f.received,items:f.items.map(i=>({...i,pid:i.pid==="other"?"":i.pid}))});
           setBusy(false);
         };
         return(
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <Sel label="Vendor" value={f.vendorId} onChange={e=>setF(p=>({...p,vendorId:e.target.value}))}>
+              <Sel label="Vendor" value={f.vendorId} onChange={e=>pickVendor(e.target.value)}>
                 <option value="">— Select Vendor —</option>
                 {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
               </Sel>
               <Inp label="PO Date" type="date" value={f.date} onChange={e=>setF(p=>({...p,date:e.target.value}))}/>
-              {!editing&&showFin&&<Inp label="Amount Paid Now" type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
-              {!editing&&showFin&&+f.paid>0&&<AccountSel label="Paid from" value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>}
+              {!vendorsApart&&<CurrencyFields fx={fx} currency={f.currency} onCurrency={pickCurrency} rate={rate} disabled={editing?.paid>0} amount={total}/>}
+              {!editing&&showFin&&<Inp label={foreign?`Amount Paid Now (${f.currency})`:"Amount Paid Now"} type="number" value={f.paid} onChange={e=>setF(p=>({...p,paid:e.target.value}))} placeholder="0"/>}
+              {!editing&&showFin&&+f.paid>0&&<AccountSel label="Paid from" currency={f.currency} value={f.account_id} onChange={v=>setF(p=>({...p,account_id:v}))}/>}
               <Inp label="Notes / Vendor Invoice Ref" value={f.notes} onChange={e=>setF(p=>({...p,notes:e.target.value}))} placeholder="Invoice #"/>
             </div>
             <div style={{fontWeight:700,color:G.dark,fontSize:10,textTransform:"uppercase",letterSpacing:"0.07em"}}>What you bought (quantity, cost of one)</div>
@@ -1829,7 +1848,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
                 </div>
                 <Inp type="number" value={it.qty} onChange={e=>setLine(i,{qty:e.target.value})} placeholder="Qty"/>
                 <Inp type="number" value={it.rate} onChange={e=>setLine(i,{rate:e.target.value})} placeholder="Cost each"/>
-                <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark}}>{fmt((+it.qty||0)*(+it.rate||0))}</div>
+                <div style={{background:G.pale,borderRadius:8,padding:"8px 10px",fontSize:12,fontWeight:700,color:G.dark}}>{money((+it.qty||0)*(+it.rate||0))}</div>
                 <button aria-label="Remove line" onClick={()=>setF(p=>({...p,items:p.items.filter((_,j)=>j!==i)}))} style={{background:G.pink,border:"none",borderRadius:7,padding:"8px 9px",cursor:"pointer",color:G.red,fontWeight:800}}>✕</button>
                 {linesTaxed(editing)&&<TaxPick side="purchases" productId={it.pid} value={it.tax_ids} before={editing} onChange={v=>setLine(i,{tax_ids:v})}/>}
               </div>

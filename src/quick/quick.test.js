@@ -217,6 +217,13 @@ test("the same number on both keeps both invoices", async () => {
   land(); await sbPost("upsert_invoice", { invoice: { id: "INV-1000", total: 9, cust_id: "C1", status: "Unpaid" } }); await settle(); p.stop();
   assert.ok(!seen.includes("conflict")); assert.deepEqual(online().invoices.map(i => [i.id, i.total]).sort(), [["INV-1000", 100], ["INV-1001", 9]]);
 });
+test("a foreign phone quotation and one made on a computer with the same number are both kept in their own currency", async () => {
+  const land = await phoneSaves(() => abroadInv({}, "quote")); const { p, seen } = await computer();
+  land(); await sbPost("upsert", { table: "quotes", prefix: "QT", label: "Quotation", row: { date: "2026-12-23", cust_id: "C1", cust_name: "Ali Traders", total: 500, status: "Draft", items: [] } }); await settle(); p.stop();
+  assert.ok(!seen.includes("conflict"), seen.join()); assert.equal(new Set(online().quotes.map(q => q.id)).size, 2);
+  assert.deepEqual(online().quotes.map(q => [q.currency, q.total_fc, q.total]).sort((x, y) => x[2] - y[2]), [[undefined, undefined, 500], ["USD", 31.65, 8862]]);
+  assert.deepEqual(online().fx_rates.map(r => [r.code, r.rate]), [["USD", 280]]);
+});
 test("a dropped connection while catching up is retried, not reported as a conflict", async () => {
   const land = await phoneSaves(() => inv()); const { p, seen } = await computer(); land(); fail.load = true;
   await sbPost("upsert_customer", { customer: { id: "C2", name: "Second" } }); await settle();
