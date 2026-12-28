@@ -32,6 +32,7 @@ import { hasSamples, SamplesNote } from "../settings/ClearSamples.jsx";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
+import { Catch, Draw, FormFailed } from "../ui/Failure.jsx";
 
 const KNOWN_DUPLICATE_GROUPS = [];
 
@@ -342,9 +343,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const [invSf, setInvSf]     = useState("All"); // Invoices status filter — lives here so it survives re-renders
   const [storeAssignRider, setStoreAssignRider] = useState(""); // Store Assign tab's selected rider — lives here so it survives the re-render triggered by loadSupabase() after each assignment
   const [areaAssignRider, setAreaAssignRider] = useState(""); // Areas tab's selected rider — same reason
-  // Customers() is called as a plain function (see note above it), so it must have zero hooks of
-  // its own — otherwise it registers new hooks on CrmApp the first render after the loading
-  // screen's early return, which React rejects. Its local state lives here instead.
+  // Customers and Invoices are plain functions that <Draw> calls (see the note above Invoices), so they
+  // have no hooks of their own. Their local state lives here instead.
   const [custHideDupes, setCustHideDupes] = useState(true);
   const [custMerging, setCustMerging] = useState(false);
   const [custImportingSb, setCustImportingSb] = useState(false);
@@ -422,14 +422,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         returns: returns || [],
       }));
       setLastSync(new Date());
-      if (showSync) notify("✅ Synced");
+      return true;
     } catch(err) { notify("❌ "+err.message, "err"); }
     finally { setLoading(false); setSyncing(false); }
   }, [notify]);
+  // Not part of loadData: after an action it would at once replace the message that says what was done.
+  const sync = useCallback(() => loadData(true).then(done => { if (done) notify("✅ Synced"); }), [loadData, notify]);
 
   useEffect(() => { loadData(); }, [loadData]);
   // A colleague's or a phone's changes came in. Undo and stored PDFs belong to the numbers and values from before.
-  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); loadData(true).then(() => setDataVersion(v=>v+1)); } }, [refresh, loadData, loadSupabase]);
+  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); sync().then(() => setDataVersion(v=>v+1)); } }, [refresh, sync, loadSupabase]);
   useEffect(() => { if (tab === "customers" || tab === "payments" || RIDER_HUB_TABS.has(tab)) loadSupabase(true); }, [tab, loadSupabase]);
 
   // ── Maps ──────────────────────────────────────────────────
@@ -817,7 +819,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         </div>
         <div style={{display:"flex",gap:6}}>
           {!CONFIG.tenant&&<Btn sm v="ghost" onClick={resetDemo}>↺ Reset demo data</Btn>}
-          <Btn sm v="secondary" onClick={()=>loadData(true)}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
+          <Btn sm v="secondary" onClick={sync}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
         </div>
       </div>
       {hasSamples()&&<SamplesNote onOpen={()=>setTab("settings")}/>}
@@ -896,7 +898,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   );
 
   // ── INVOICES PAGE ─────────────────────────────────────────
-  // Called as Invoices(), not <Invoices/>: a component defined inside App gets a
+  // Drawn by <Draw it={Invoices}/>, not <Invoices/>: a component defined inside App gets a
   // new identity every render, so React would remount it and the search input
   // would lose focus after each keystroke.
   const Invoices = () => {
@@ -3187,8 +3189,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   // ── PAGES ─────────────────────────────────────────────────
   const PAGES={
-    dashboard:<Dashboard/>,customers:Customers(),invoices:Invoices(),
-    payments:(()=>{
+    dashboard:<Dashboard/>,customers:<Draw it={Customers}/>,invoices:<Draw it={Invoices}/>,
+    payments:<Draw it={()=>{
       const riderCols = (sbData.riderCollections||[]).map(c=>({
         _isRider:true,
         id:"RC-"+c.id.slice(0,8),
@@ -3227,7 +3229,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           </div>
         </div>
       );
-    })(),
+    }}/>,
     purchases:<Purchases/>,vendors:<Vendors/>,expenses:<Expenses/>,
     pnl:<PnL/>,arap:<ARAp/>,inventory:<Inventory/>,reports:<Reports/>,
     "rider-orders":<RiderOrdersTab/>,"rider-stores":<RiderStoresTab/>,
@@ -3288,7 +3290,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             {(syncing||sbSyncing)&&<span style={{fontSize:10,color:G.muted,fontWeight:600,display:"inline-flex",alignItems:"center",gap:4}}><RefreshCw size={11} style={{animation:"spin 1s linear infinite"}}/>{!isMobile&&"Syncing…"}</span>}
             {RIDER_HUB_TABS.has(tab)
               ?<button onClick={()=>loadSupabase()} style={{background:"#E3F2FD",border:`1px solid ${G.blue}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.blue,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Rider Sync"}</button>
-              :<button onClick={()=>loadData(true)} style={{background:G.pale,border:`1px solid ${G.mid}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.dark,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Sync"}</button>}
+              :<button onClick={sync} style={{background:G.pale,border:`1px solid ${G.mid}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.dark,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Sync"}</button>}
           </div>
         </div>
 
@@ -3300,7 +3302,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={showSales?customers:[]} invoices={showSales?invoices:[]} products={showSales||canDo(role,"stock")?products:[]} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
       </div>
 
-      {renderModal()}
+      <Catch key={modal?.t||"none"} part={`form ${modal?.t}`} instead={FormFailed} onClose={closeModal}><Draw it={renderModal}/></Catch>
     </div>
   );
 }

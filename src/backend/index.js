@@ -21,12 +21,14 @@
 //   siteSettings() -> what the founder changed (lib/site.js); works signed out
 //   founderSiteSettings() -> { public, private, updated_at } · founderSaveSiteSettings(public, private)
 //   founderOverview() -> { tenants, members } · founderSetTenant(id, { status, plan, trial_ends_at, notes })
+//   reportFailure(failure) (lib/failures.js); works signed out, and throws when it did not arrive
+//   founderFailures() -> what failed for whom, newest first · founderClearFailure(kind)
 export const NOT_SET_UP = "Accounts are not set up on this site yet. The site owner needs to connect the database (see the README).";
 
 function createUnconfiguredBackend() {
   const no = async () => { throw new Error(NOT_SET_UP); };
   return { mode: "unconfigured", siteSettings: async () => ({}), getWorkspace: async () => null, onChange: () => () => {}, inviteInfo: async () => ({ valid: false }),
-    signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, openResetLink: no, updatePassword: no, sendVerifyEmail: no, confirmEmail: no, acceptInvite: no };
+    signUp: no, signIn: no, signOut: async () => {}, resetPassword: no, openResetLink: no, updatePassword: no, sendVerifyEmail: no, confirmEmail: no, acceptInvite: no, reportFailure: no };
 }
 
 // Chooses and loads the backend for a given environment (kept separate from import.meta.env so it can be tested).

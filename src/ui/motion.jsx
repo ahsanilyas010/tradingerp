@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import confetti from "canvas-confetti";
 import { linkTo, screenPath } from "../lib/router.js";
+import { Catch, ScreenFailed } from "./Failure.jsx";
 import { Search, Plus, Bell, ChevronDown, Command, X, Sparkles, FileText, CreditCard, Receipt, UserPlus, ShoppingCart } from "lucide-react";
 
 export const celebrate = () => {
@@ -33,9 +34,10 @@ export const CountUp = ({ value, duration = 900 }) => {
   return <>{str.slice(0, m.index)}{out}{str.slice(m.index + m[0].length)}</>;
 };
 
+// One screen. When it fails, the menu around it stays, and another screen starts afresh.
 export const PageTransition = ({ id, children }) => {
   const reduce = useReducedMotion();
-  return <motion.div key={id} initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>{children}</motion.div>;
+  return <motion.div key={id} initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}><Catch part="screen" instead={ScreenFailed}>{children}</Catch></motion.div>;
 };
 
 export const NavGroup = ({ section, base, tab, G, NAV_ICONS, onPick }) => {

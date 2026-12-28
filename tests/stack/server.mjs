@@ -28,6 +28,8 @@ const mail = req => handle(req, {
   env,
   claim: async (kind, who) => { const { data, error } = await admin.rpc("claim_auth_mail", { p_kind: kind, p_email: who.email ?? null, p_user: who.userId ?? null }); if (error) throw new Error(error.message); return data; },
   release: async id => { await admin.rpc("release_auth_mail", { p_id: id }); },
+  record: async (userId, failure) => { const { data, error } = await admin.rpc("tradedesk_record_failure", { p_user: userId, p_failure: failure }); if (error) throw new Error(error.message); return data; },
+  notMailed: async id => { await admin.rpc("tradedesk_failure_not_mailed", { p_id: id }); },
   recoveryToken: async email => { const { data, error } = await admin.auth.admin.generateLink({ type: "recovery", email }); if (error) throw new Error(error.message); return data.properties.hashed_token; },
   userId: async auth => { const { data, error } = await admin.auth.getUser(auth.replace(/^Bearer\s+/i, "")); return error ? null : data.user?.id ?? null; },
   fetch: keep,
@@ -58,7 +60,7 @@ http.createServer(async (req, res) => {
     res.writeHead(r.status, Object.fromEntries(r.headers)); return res.end(await r.text());
   }
   if (url.pathname.startsWith("/functions/")) { res.writeHead(404, { "Content-Type": "application/json" }); return res.end('{"code":"NOT_FOUND"}'); }
-  if (url.pathname === "/__outbox") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(outbox.filter(m => m.to[0] === url.searchParams.get("to")))); }
+  if (url.pathname === "/__outbox") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(outbox.filter(m => m.to.includes(url.searchParams.get("to"))))); }
   const path = join(OUT, normalize(decodeURIComponent(url.pathname)));
   const file = path.startsWith(OUT) && existsSync(path) && statSync(path).isFile() ? path : join(OUT, "index.html");
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream" }); res.end(readFileSync(file));

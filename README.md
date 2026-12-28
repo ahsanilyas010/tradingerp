@@ -62,7 +62,7 @@ Set up Supabase:
 The live site uses the Supabase project of APT CRM, which also runs Kamai. **Never run `supabase/standalone` (001 to 007) there:** `001_multitenant.sql` would replace APT CRM's own `handle_new_user()` and new riders would lose their profile and role, so it stops with an error if it finds other apps. Use these instead:
 
 - `supabase/shared/tradedesk_shared_project.sql` adds TradeDesk's tables, functions and its own sign-up trigger, `tradedesk_on_signup`, which only acts on sign-ups carrying `app = 'tradedesk'` (set in `src/backend/supabase.js`). TradeDesk logins get no APT CRM profile or role, a restrictive policy keeps them out of the APT CRM tables that any signed-in user could otherwise read, and a trigger refuses orders and returns from them.
-- `supabase/migrations/008_auth_mail_and_copies.sql`, `009_my_settings.sql` and `010_site_settings.sql` are written to be safe there too. Run them after the shared file, in that order.
+- `supabase/migrations/008_auth_mail_and_copies.sql`, `009_my_settings.sql`, `010_site_settings.sql` and `013_failures.sql` are written to be safe there too. Run them after the shared file, in that order.
 - `supabase/shared/tradedesk_shared_project_undo.sql` removes all of it, including every TradeDesk workspace.
 
 Do not use `supabase db push`, `db pull`, `migration repair` or `migration fetch` with that project. Its migration history belongs to all of its apps, so the CLI reports versions that are missing here; that is expected. `repair` would erase the other apps' history, and `pull` and `fetch` would copy their database design into this public repository. Run each new TradeDesk file on its own instead.
@@ -90,6 +90,16 @@ supabase secrets set TRADEDESK_RESEND_API_KEY=re_xxx
 ```
 
 A new account works straight away; until the emailed link is opened, the workspace shows a reminder and the founder dashboard says "not confirmed". Limits are in the database: one email a minute and five a day per person and kind, 40 an hour in total. Without the function or its key, "Forgot password?" says that email is not available and nothing else is affected.
+
+When a part of TradeDesk fails, the person sees an error screen for that part and the rest goes on working (`src/ui/Failure.jsx`). The app also sends a report through `tradedesk-mail`, which needs `013_failures.sql`: which screen, the kind of error, its place in the built code, the version, the browser, the business and the person's role. **Never add anything a client typed to a report;** `src/lib/failures.js` leaves it out, also where an error quotes it. A report is made only of the words in `supabase/functions/tradedesk-mail/words.js`, and the server leaves out any others, because anyone can send one. After a change there, deploy `tradedesk-mail` again. The founder dashboard lists what failed in the last 30 days, and founders get an email about a new failure: one a day for the same one, and at most two a day about one business, five about all of them and one about visitors. Without the migration or the function, the error screen asks the person to tell you instead.
+
+"Copy details" on the founder dashboard gives places such as `index-Ab12.js:45:1234` (file, line, column): where it failed, then what called that, and after "in" the components around it. For a `Minified React error`, look at the components. This shows the code around a place:
+
+```bash
+curl -s https://<your site>/assets/index-Ab12.js | sed -n 45p | cut -c1034-1434     # 200 characters on each side
+```
+
+If a newer version is live by now, use the address of the older deployment in Vercel; the details name its commit.
 
 Daily copies: `copy_tenant_data()` runs every night at 20:15 UTC through `pg_cron` and stores each workspace that changed in `tenant_data_copies`, kept for 30 days. `008_auth_mail_and_copies.sql` shows how to restore one. **They sit in the same database, so they do not replace real database backups** (a paid Supabase plan).
 
@@ -148,7 +158,7 @@ Run `npm run check` before every push. It finds a button whose code no longer ex
 
 `npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, the founder's site settings, and one customer never reaching another's data.
 
-Two of them cover new work without being changed: `editions.spec.js` opens every screen in the menu of every edition, empty and with sample data, and the last test in `isolation.spec.js` reads the database itself and fails on a table, view or function that lets in more people than it should. If something must be open to everyone, add it to `ON_PURPOSE` there and say why.
+Two of them cover new work without being changed: `editions.spec.js` opens every screen in the menu of every edition, empty and with sample data, and fails when one of them shows an error screen; the last test in `isolation.spec.js` reads the database itself and fails on a table, view or function that lets in more people than it should. If something must be open to everyone, add it to `ON_PURPOSE` there and say why.
 
 GitHub runs them on every pull request (`.github/workflows/tests.yml`): the quick checks on one machine and the browser tests on four at once. "Acceptance tests" is the one result that sums them up. Pushes to working branches and `staging` are never held up; only a merge into `main` needs it to pass. The rules for stock and profit are in `src/data/stockRules.js`. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
 
@@ -163,6 +173,8 @@ src/
   data/seedExporter.js    Exporter edition sample data (rupiah invoices, rate cards, consignments)
   backend/                Supabase backend + local demo backend (same interface)
   lib/router.js           page addresses
+  ui/Failure.jsx          what people see when a part of the app fails
+  lib/failures.js         tells the founder about it, without anything a client typed
   auth/AuthPage.jsx       sign in, register, reset password, confirm email
   settings/MySettings.jsx each person's own settings
   founder/SiteSettings.jsx  what the founder changes without code

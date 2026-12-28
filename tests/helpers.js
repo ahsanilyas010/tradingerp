@@ -9,10 +9,11 @@ export const PASSWORD = "first-password-1";
 export const newEmail = who => `${who}-${randomUUID().slice(0, 8)}@example.com`;
 
 export const test = base.extend({
-  // Nothing leaves this computer, and a page error fails the test.
+  // Nothing leaves this computer, and a page error fails the test, also one that only showed an error screen (src/ui/Failure.jsx).
   page: async ({ page, context }, use) => {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => { if (m.text().startsWith("TradeDesk failure")) errors.push(m.text()); });
     await context.route(u => u.hostname !== "localhost", r => r.abort());
     await use(page);
     expect(errors, "errors on the page").toEqual([]);

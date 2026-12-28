@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { execSync } from 'node:child_process'
 
 // Writes /sw.js with the list of files this build is made of (see src/sw.js).
 const offline = () => ({
@@ -16,7 +17,11 @@ const offline = () => ({
   },
 })
 
+// The commit this is built from, so a failure report says which version it came from (src/lib/failures.js).
+const commit = () => { try { return process.env.VERCEL_GIT_COMMIT_SHA || execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString() } catch { return '' } }
+
 export default defineConfig({
   plugins: [react(), offline()],
+  define: { 'import.meta.env.BUILD': JSON.stringify(commit().slice(0, 7)) },
   server: { port: 5173 },
 })
