@@ -422,14 +422,16 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         returns: returns || [],
       }));
       setLastSync(new Date());
-      if (showSync) notify("✅ Synced");
+      return true;
     } catch(err) { notify("❌ "+err.message, "err"); }
     finally { setLoading(false); setSyncing(false); }
   }, [notify]);
+  // Not part of loadData: after an action it would at once replace the message that says what was done.
+  const sync = useCallback(() => loadData(true).then(done => { if (done) notify("✅ Synced"); }), [loadData, notify]);
 
   useEffect(() => { loadData(); }, [loadData]);
   // A colleague's or a phone's changes came in. Undo and stored PDFs belong to the numbers and values from before.
-  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); loadData(true).then(() => setDataVersion(v=>v+1)); } }, [refresh, loadData, loadSupabase]);
+  useEffect(() => { if (refresh) { undoRef.current?.clear(); setPdfCache({}); loadSupabase(true); sync().then(() => setDataVersion(v=>v+1)); } }, [refresh, sync, loadSupabase]);
   useEffect(() => { if (tab === "customers" || tab === "payments" || RIDER_HUB_TABS.has(tab)) loadSupabase(true); }, [tab, loadSupabase]);
 
   // ── Maps ──────────────────────────────────────────────────
@@ -817,7 +819,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         </div>
         <div style={{display:"flex",gap:6}}>
           {!CONFIG.tenant&&<Btn sm v="ghost" onClick={resetDemo}>↺ Reset demo data</Btn>}
-          <Btn sm v="secondary" onClick={()=>loadData(true)}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
+          <Btn sm v="secondary" onClick={sync}>{syncing?"⏳ Syncing…":"↻ Sync"}</Btn>
         </div>
       </div>
       {hasSamples()&&<SamplesNote onOpen={()=>setTab("settings")}/>}
@@ -3288,7 +3290,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
             {(syncing||sbSyncing)&&<span style={{fontSize:10,color:G.muted,fontWeight:600,display:"inline-flex",alignItems:"center",gap:4}}><RefreshCw size={11} style={{animation:"spin 1s linear infinite"}}/>{!isMobile&&"Syncing…"}</span>}
             {RIDER_HUB_TABS.has(tab)
               ?<button onClick={()=>loadSupabase()} style={{background:"#E3F2FD",border:`1px solid ${G.blue}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.blue,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Rider Sync"}</button>
-              :<button onClick={()=>loadData(true)} style={{background:G.pale,border:`1px solid ${G.mid}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.dark,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Sync"}</button>}
+              :<button onClick={sync} style={{background:G.pale,border:`1px solid ${G.mid}`,borderRadius:7,padding:"5px 11px",fontSize:10,fontWeight:700,color:G.dark,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}><RefreshCw size={12}/>{!isMobile&&"Sync"}</button>}
           </div>
         </div>
 

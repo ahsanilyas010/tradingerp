@@ -9,4 +9,6 @@ test("given a store a rider added, its card adds it to the customers", async ({ 
   await page.getByText("Station Snack Bar").first().click();
   await page.getByRole("button", { name: "Import to Customers" }).click();
   await expect(page.getByText(/1 imported, 0 linked/)).toBeVisible();
+  await page.getByRole("button", { name: "Sync", exact: true }).click();
+  await expect(page.getByText("✅ Synced")).toBeVisible();
 });
