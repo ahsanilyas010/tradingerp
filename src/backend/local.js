@@ -172,6 +172,9 @@ export async function createLocalBackend() {
       if (t) throw new Error(`${t.name} is on a plan you removed. Move them to another plan first.`);
       write(K.site, { public: pub, private: priv, updated_at: new Date().toISOString() });
     },
+    async reportFailure() { throw new Error("Demo mode: nobody is told."); },
+    async founderFailures() { needFounder(); return []; },
+    async founderClearFailure() { needFounder(); },
     async founderOverview() {
       needFounder();
       const members = read(K.members, []);

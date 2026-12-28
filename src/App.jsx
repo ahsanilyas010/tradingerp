@@ -30,6 +30,8 @@ import { useRoute, navigate } from "./lib/router.js";
 import { readPrefs } from "./lib/prefs.js";
 import { useSite, setSite } from "./lib/site.js";
 import MySettings from "./settings/MySettings.jsx";
+import { Catch, PageFailed } from "./ui/Failure.jsx";
+import { hear } from "./lib/failures.js";
 
 const DEMO_USER = { email: "admin@tradedesk.demo", displayName: "Demo Admin" };
 const isEdition = h => VERTICAL_LIST.some(v => v.key === h);
@@ -80,7 +82,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
         backend.touch().catch(() => {});
         const vertical = getVertical(t.edition); vertical.pages = { ...vertical.pages, team: TeamPage, "my-settings": MySettings };
         setState({ phase: "ready", vertical });
-      } catch (e) { if (!dead) setState({ phase: "error", msg: e.message }); }
+      } catch (e) { if (!dead) { setState({ phase: "error", msg: e.message }); hear(e, "opening"); } }
     })();
     return () => { dead = true; persist.current?.stop(); persist.current = null; };
   }, [backend, t.id]); // eslint-disable-line
@@ -116,7 +118,7 @@ function TenantApp({ backend, ws, screen, unread, onProfileSaved, onSignOut, onS
         <button onClick={() => window.location.reload()} style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: "11px 22px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Reload now</button>
       </div></div>}
     {ws.emailVerified === false && <VerifyReminder backend={backend} email={ws.user.email} />}
-    {app}
+    <Catch part="workspace" instead={PageFailed} onSignOut={() => out.current()}>{app}</Catch>
     {mergeNotes}
     <button onClick={onChip} title={blockedUi ? "Reload the latest data" : "Click to save now"} style={{ position: "fixed", right: 14, bottom: 10, zIndex: 900, background: "#fff", border: `1.5px solid ${ro ? "#64748B" : chip[1]}`, color: ro ? "#64748B" : chip[1], borderRadius: 20, padding: "4px 11px", fontSize: 10, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 10px rgba(15,23,42,0.12)", maxWidth: 300 }}>{ro ? `${ROLES[ws.role].label}: read-only access` : chip[0]}</button>
   </>;

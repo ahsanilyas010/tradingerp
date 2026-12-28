@@ -32,6 +32,7 @@ import { hasSamples, SamplesNote } from "../settings/ClearSamples.jsx";
 import { canHide } from "../lib/prefs.js";
 import { motion } from "motion/react";
 import { CountUp, PageTransition, NavGroup, CommandPalette, TopSearch, QuickNew, BellButton, QUICK_ICONS, WelcomeBanner, TrendChart, celebrate } from "../ui/motion.jsx";
+import { Catch, Draw, FormFailed } from "../ui/Failure.jsx";
 
 const KNOWN_DUPLICATE_GROUPS = [];
 
@@ -342,9 +343,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   const [invSf, setInvSf]     = useState("All"); // Invoices status filter — lives here so it survives re-renders
   const [storeAssignRider, setStoreAssignRider] = useState(""); // Store Assign tab's selected rider — lives here so it survives the re-render triggered by loadSupabase() after each assignment
   const [areaAssignRider, setAreaAssignRider] = useState(""); // Areas tab's selected rider — same reason
-  // Customers() is called as a plain function (see note above it), so it must have zero hooks of
-  // its own — otherwise it registers new hooks on CrmApp the first render after the loading
-  // screen's early return, which React rejects. Its local state lives here instead.
+  // Customers and Invoices are plain functions that <Draw> calls (see the note above Invoices), so they
+  // have no hooks of their own. Their local state lives here instead.
   const [custHideDupes, setCustHideDupes] = useState(true);
   const [custMerging, setCustMerging] = useState(false);
   const [custImportingSb, setCustImportingSb] = useState(false);
@@ -898,7 +898,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
   );
 
   // ── INVOICES PAGE ─────────────────────────────────────────
-  // Called as Invoices(), not <Invoices/>: a component defined inside App gets a
+  // Drawn by <Draw it={Invoices}/>, not <Invoices/>: a component defined inside App gets a
   // new identity every render, so React would remount it and the search input
   // would lose focus after each keystroke.
   const Invoices = () => {
@@ -3189,8 +3189,8 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
 
   // ── PAGES ─────────────────────────────────────────────────
   const PAGES={
-    dashboard:<Dashboard/>,customers:Customers(),invoices:Invoices(),
-    payments:(()=>{
+    dashboard:<Dashboard/>,customers:<Draw it={Customers}/>,invoices:<Draw it={Invoices}/>,
+    payments:<Draw it={()=>{
       const riderCols = (sbData.riderCollections||[]).map(c=>({
         _isRider:true,
         id:"RC-"+c.id.slice(0,8),
@@ -3229,7 +3229,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
           </div>
         </div>
       );
-    })(),
+    }}/>,
     purchases:<Purchases/>,vendors:<Vendors/>,expenses:<Expenses/>,
     pnl:<PnL/>,arap:<ARAp/>,inventory:<Inventory/>,reports:<Reports/>,
     "rider-orders":<RiderOrdersTab/>,"rider-stores":<RiderStoresTab/>,
@@ -3302,7 +3302,7 @@ function CrmApp({ user, onLogout, vertical, base, screen, prefs, refresh }) {
         <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} G={G} navItems={NAV_FLAT} customers={showSales?customers:[]} invoices={showSales?invoices:[]} products={showSales||canDo(role,"stock")?products:[]} actions={QUICK_ACTIONS} onNav={id=>{setTab(id);setSearch("");}} onCustomer={c=>setModal({t:"viewCustomer",d:c})} onInvoice={i=>setModal({t:"viewInvoice",d:i})}/>
       </div>
 
-      {renderModal()}
+      <Catch key={modal?.t||"none"} part={`form ${modal?.t}`} instead={FormFailed} onClose={closeModal}><Draw it={renderModal}/></Catch>
     </div>
   );
 }

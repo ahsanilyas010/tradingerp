@@ -11,6 +11,7 @@ import { CONFIG, onConfigChange, setCompany, setConfig } from "./config.js";
 import { settingsOf, settingsTable } from "./settings.js";
 import { currencyUse } from "./currency.js";
 import { canonical, record, recordIn, replay } from "./merge.js";
+import { hear, report } from "./failures.js";
 
 export const makeSnapshot = () => ({ v: 1, db: { ...exportDb(), tax_settings: settingsTable(CONFIG.settings) }, company: { ...CONFIG.company }, config: { currency: CONFIG.currency, taxRate: CONFIG.taxRate, settings: CONFIG.settings } });
 
@@ -126,6 +127,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
   const failed = e => {
     dirty = true; onStatus("error", e.message);
     if (!PERMANENT.test(String(e.message)) && tries < 4) { clearTimeout(timer); timer = setTimeout(run, 5000 * 2 ** tries++); }
+    else if (!/not authorized|read-only|not open for writing/i.test(String(e.message))) hear(e, "saving");      // those three are answers, not faults
   };
   // One try. True when there is more to save at once.
   const attempt = async () => {
@@ -151,7 +153,7 @@ export function startPersistence(backend, tenantId, version0, onStatus = () => {
     try { latest = await backend.loadSnapshot(tenantId); if (!latest?.snapshot?.db) throw new Error("the newest data could not be loaded"); } catch (err) { failed(err); return false; }
     if (stopped) return false;
     if (!clear()) return later();
-    try { dirty = merge(latest); behind = false; } catch (err) { console.error("Could not combine changes", err); dirty = false; blocked = true; onStatus("conflict"); return false; }
+    try { dirty = merge(latest); behind = false; } catch (err) { report(err, "saving"); dirty = false; blocked = true; onStatus("conflict"); return false; }
     if (!dirty) onStatus("saved");
     return dirty;
   };

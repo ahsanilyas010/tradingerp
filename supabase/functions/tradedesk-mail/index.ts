@@ -22,6 +22,12 @@ Deno.serve(req => handle(req, {
     return data;
   },
   release: async id => { await admin.rpc("release_auth_mail", { p_id: id }); },
+  record: async (userId, failure) => {
+    const { data, error } = await admin.rpc("tradedesk_record_failure", { p_user: userId, p_failure: failure });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+  notMailed: async id => { await admin.rpc("tradedesk_failure_not_mailed", { p_id: id }); },
   recoveryToken: async email => {
     const { data, error } = await admin.auth.admin.generateLink({ type: "recovery", email });
     if (error || !data?.properties?.hashed_token) throw new Error(error?.message || "no recovery token");

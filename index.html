@@ -13,9 +13,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <!-- Shown when the app has not started after 6 seconds. The app replaces it, so it needs no script to work. -->
+    <style>
+      .slow { visibility: hidden; animation: slow 0s 6s forwards; max-width: 420px; margin: 30vh auto 0; padding: 0 16px; text-align: center; font: 500 16px/1.6 system-ui, sans-serif; color: #334155 }
+      @keyframes slow { to { visibility: visible } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><p class="slow">TradeDesk is taking longer than usual to open. Check your connection, then <a href="" onclick="location.reload(); return false">reload the page</a>. If that does not help, update your browser.</p></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

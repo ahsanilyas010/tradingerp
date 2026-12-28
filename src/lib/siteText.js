@@ -36,6 +36,7 @@ We may update these terms. The date at the top shows the latest version, and we 
 Your account: name, email address, company name, business type and, if you give it, phone number. Your password is stored only in scrambled form, so we cannot read it.
 Your business records: whatever you and your team enter, such as customers, suppliers, invoices, stock and payments.
 Activity: when your account was created and when each person last used it.
+Failures: when a part of TradeDesk stops working, which screen it was, the kind of error, your browser, and your business and role. Never what you had entered.
 
 # What we use it for
 To run your workspace, keep it secure, send you account emails such as password resets, and help you when you contact us.
@@ -203,7 +204,7 @@ WhatsApp invoices & reminders`,
   homeEndTitle: `Ready to see your own numbers in TradeDesk?`,
   homeEndText: `Open the demo for your business type, or book a free walkthrough and we will show it with your products and customers.`,
 };
-export const TEXTS_DATE = "2026-12-24";     // when the terms and the privacy policy above were last changed
+export const TEXTS_DATE = "2026-12-28";     // when the terms and the privacy policy above were last changed
 
 /** Splits a text into [heading, paragraphs] pairs. Text before the first heading gets an empty heading. */
 export function sections(text, values = {}) {

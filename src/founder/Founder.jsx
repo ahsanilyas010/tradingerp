@@ -10,6 +10,7 @@ import { applyTheme } from "../lib/theme.js";
 import { fmt } from "../lib/config.js";
 import { readPlans } from "../lib/site.js";
 import SiteSettings from "./SiteSettings.jsx";
+import Failures from "./Failures.jsx";
 
 const DAY = 864e5;
 const STATUSES = ["trial", "active", "suspended", "cancelled"];
@@ -81,6 +82,7 @@ export default function Founder({ backend, ws, tab, onTab, onSignOut, onWorkspac
             : <div style={{ padding: 40, textAlign: "center", color: G.muted }}>{!settingsErr ? "Loading site settings…" : /schema cache|does not exist/i.test(settingsErr) ? "Site settings are not in the database yet. Apply supabase/migrations/010_site_settings.sql first." : `Could not load the site settings: ${settingsErr}`}</div>}
         </div>
         <div hidden={tab === "settings"}>
+        <Failures backend={backend} refreshed={data} />
         {!data && !err && <div style={{ padding: 40, textAlign: "center", color: G.muted }}>Loading customers…</div>}
         {data && <>
           <Grid cols={4}>
