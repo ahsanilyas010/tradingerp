@@ -136,15 +136,21 @@ Anything that records for the user later, such as an assistant, can create the s
 ## Tests
 
 ```bash
-npm run test:rules         # stock, cost, profit and quick-entry rules only; takes seconds, no Docker
+npm run check              # code mistakes (.oxlintrc.json) and the money, stock and quick-entry rules; seconds, no Docker
+npm run test:rules         # the rules only
 npm test                   # everything; needs Docker, and once: npx playwright install chromium
+npm run test:browser       # everything but the rules; add "-- --shard=1/4" for a quarter of it
 npx playwright test pages  # only tests/pages.spec.js, once the test copy is running
 npm run test:stop          # removes the test copy
 ```
 
+Run `npm run check` before every push. It finds a button whose code no longer exists, or a wrong balance, before anyone waits for the browser tests.
+
 `npm test` starts a throwaway copy of the accounts service and database in Docker, installs TradeDesk in it the way it is installed live (`tests/stack/start.mjs`), builds the site against it and drives it in a browser. Nothing reaches the live site, and emails stay in memory. The tests cover what customers depend on: sign-up for a manufacturer and an exporter, finding saved work again, password reset, the trial lock, page addresses and who may open them, personal settings, the founder's site settings, and one customer never reaching another's data.
 
-GitHub runs them on every pull request (`.github/workflows/tests.yml`). Pushes to working branches and `staging` are never held up; only a merge into `main` needs them to pass. The rules for stock and profit are in `src/data/stockRules.js`. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
+Two of them cover new work without being changed: `editions.spec.js` opens every screen in the menu of every edition, empty and with sample data, and the last test in `isolation.spec.js` reads the database itself and fails on a table, view or function that lets in more people than it should. If something must be open to everyone, add it to `ON_PURPOSE` there and say why.
+
+GitHub runs them on every pull request (`.github/workflows/tests.yml`): the quick checks on one machine and the browser tests on four at once. "Acceptance tests" is the one result that sums them up. Pushes to working branches and `staging` are never held up; only a merge into `main` needs it to pass. The rules for stock and profit are in `src/data/stockRules.js`. For a new feature, write the failing acceptance test first; for money rules, test the calculation first; layouts need none.
 
 ## Structure
 

@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "env": { "browser": true, "node": true, "es2024": true },
+  "plugins": ["react"],
+  "categories": { "correctness": "off" },
+  "rules": {
+    "no-undef": "error", "react/jsx-no-undef": "error",
+    "no-const-assign": "error", "no-import-assign": "error", "no-func-assign": "error", "no-self-assign": "error",
+    "no-dupe-keys": "error", "no-dupe-else-if": "error", "no-duplicate-case": "error", "no-dupe-class-members": "error",
+    "no-unreachable": "error", "no-unreachable-loop": "error", "no-unsafe-negation": "error", "no-unsafe-optional-chaining": "error", "no-unsafe-finally": "error",
+    "no-cond-assign": "error", "no-self-compare": "error", "no-sparse-arrays": "error", "use-isnan": "error", "valid-typeof": "error", "no-loss-of-precision": "error"
+  },
+  "overrides": [
+    { "files": ["src/sw.js"], "env": { "serviceworker": true }, "globals": { "__FILES__": "readonly", "__VERSION__": "readonly" } },
+    { "files": ["supabase/functions/**"], "globals": { "Deno": "readonly" } }
+  ]
+}

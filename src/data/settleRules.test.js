@@ -44,6 +44,21 @@ test("a payment on account settles the opening balance first, then the oldest in
   assert.deepEqual([(await get("INV-2")).status, await owes()], ["Paid", 0]);
 });
 
+test("a customer's opening balance is settled only by that customer's own payments", async () => {
+  await sbPost("upsert_customer", { customer: { id: "C1", open_bal: 500 } });
+  await sbPost("upsert_customer", { customer: { id: "C2", name: "Other", mobile: "0301", open_bal: 500 } });
+  await invoice("INV-1", "2026-12-01", 300);
+  await pay("P1", 500, { party_id: "C2" }); await pay("P2", 500);
+  const i = await get("INV-1"); assert.deepEqual([i.status, i.due], ["Unpaid", 300]);
+});
+
+test("money on account pays only what is left of a supplier's bill, then the next bill", async () => {
+  await sbPost("upsert_vendor", { vendor: { id: "V1", name: "Supplier", open_bal: 0 } });
+  for (const [id, date] of [["PO-1", "2026-12-01"], ["PO-2", "2026-12-02"]]) await sbPost("upsert_purchase", { purchase: { id, date, vendor_id: "V1", total: 300, items: [] } });
+  for (const [id, amount] of [["P1", 200], ["P2", 250]]) await sbPost("upsert_payment", { payment: { id, date: "2026-12-03", type: "Made", party_id: "V1", amount } });
+  assert.deepEqual((await sbPost("purchases")).map(p => [p.id, p.paid]).sort(), [["PO-1", 300], ["PO-2", 150]]);
+});
+
 test("changing the total of a part-paid invoice changes what is due", async () => {
   await invoice("INV-1", "2026-12-01", 1000); await pay("P1", 400, { ref_id: "INV-1" });
   await sbPost("upsert_invoice", { invoice: { id: "INV-1", total: 400 } });

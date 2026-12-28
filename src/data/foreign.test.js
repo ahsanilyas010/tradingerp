@@ -67,6 +67,11 @@ test("more than the invoice goes to the customer's other invoices in that curren
   await sbPost("upsert_payment", { payment: { id: "P2", date: "2026-01-21", type: "Received", party_id: "C1", amount: 50000 } });
   assert.deepEqual([(await get("I3")).status, (await get("I4")).status], ["Unpaid", "Paid"], "rupees never settle a foreign invoice"); await books();
 });
+test("a receipt pays the invoice it names first, even when an older one is open", async () => {
+  for (const [id, day] of [["I1", "05"], ["I2", "06"], ["I3", "07"]]) await invoice(id, 100, { date: `2026-01-${day}` });
+  await pay("P1", 150, 280, { ref_id: "I2" });
+  assert.deepEqual([(await get("I1")).due_fc, (await get("I2")).due_fc, (await get("I3")).due_fc], [50, 0, 100]);
+});
 test("an invoice and its payment must be in one currency", async () => {
   await invoice("I1", 100);
   await assert.rejects(sbPost("upsert_payment", { payment: { id: "P1", type: "Received", party_id: "C1", ref_id: "I1", amount: 100 } }), /in USD/);

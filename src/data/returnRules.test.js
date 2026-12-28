@@ -33,6 +33,13 @@ test("goods come back at the cost they left with, and sales, cost and debt go do
   const r = await books(); assert.equal(r.stock, 7); near(r.profit.revenue, 600); near(r.profit.returned, 200); near(r.profit.net, 300); near(r.owed, 600); near(r.bs.adjustments, 0);
   const i = await inv("I1"); near(i.due, 600); near(i.returned, 200); assert.equal(i.status, "Partial");
 });
+test("each product comes back at the cost it was sold at, even when it costs more by now", async () => {
+  db.products.push({ id: "G", name: "Gadget", type: "finished", category: "Goods", trade_price: 500, cost_price: 0, current_stock: 0 });
+  const gadgets = (qty, rate) => ({ product_id: "G", product_name: "Gadget", qty, rate, total: qty * rate }), buy = (id, item) => sbPost("upsert_purchase", { purchase: { id, date: "2026-01-01", vendor_id: "V", total: item.total, items: [item] } });
+  await buy("PO2", gadgets(10, 300)); await sell("I1", 1, { total: 700, items: [line(1), gadgets(1, 500)] }); await buy("PO3", gadgets(10, 600));
+  await sbPost("admin_create_return", { cust_id: "C", gas_invoice_id: "I1", items: [{ product_id: "G", qty: 1, trade_price: 500 }] });
+  near(db.returns[0].cost, 300);
+});
 test("damaged goods stay out of stock and remain a cost", async () => {
   await sell("I1", 4); await back(1, { gas_invoice_id: "I1", restocked: false });
   const r = await books(); assert.equal(r.stock, 6); near(r.profit.net, 200); near(r.bs.adjustments, 0);
