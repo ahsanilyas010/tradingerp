@@ -1,6 +1,7 @@
 // Exporter edition: buy abroad in any currency, ship, deliver. Vendor invoices and advances, freight companies with per-kg
 // rates, consignments, local delivery, landed cost per unit and exchange rates. Amounts are shown in the document's own
 // currency and in the currency the books are kept in. Countries, cities and currencies are the client's (lib/settings.js).
+import { phaseOf } from "../lib/flows.js";
 import { G, Kpi } from "../apt/AptCrm.jsx";
 import { useTable } from "./shared.jsx";
 import { useFx } from "./money.jsx";
@@ -19,7 +20,7 @@ const DashboardExtra = ({ ctx }) => {
   if (!fx.ready) return null;
   const payable = byCurrency(ledger.flatMap(l => l.payable)), open = ledger.flatMap(l => l.openAdvances), list = parts => parts.map(x => fmtCur(x.fc, x.currency)).join(" + ");
   const costed = cons.map(c => ({ c, t: costConsignment(c, { freightRates: fr, localRates: lr, rateOf: fx.rateOf }).totals }));
-  const moving = costed.filter(x => ["With Cargo Co.", "In Transit", "Arrived", "Local Delivery"].includes(x.c.status));
+  const moving = costed.filter(x => phaseOf("consignment", x.c));
   const kg = costed.reduce((s, x) => s + x.t.kg, 0), perKg = kg ? costed.reduce((s, x) => s + x.t.freightBase, 0) / kg : 0;
   const [unit, worth] = fx.text().split(" = ");
   return (

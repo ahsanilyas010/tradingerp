@@ -1,4 +1,5 @@
 // Exporter edition: today's exchange rates, converter, rate history and the rate at each stage.
+import { isDone, stepName } from "../../lib/flows.js";
 import { useState, useMemo } from "react";
 import { G, Sel, TblWrap } from "../../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Pill, useTable } from "../shared.jsx";
@@ -40,7 +41,7 @@ export const RatesPage = ({ ctx }) => {
       l.openAdvances.forEach(a => out.push({ stage: "Advance paid, invoice awaited", ref: a.id, who: l.vendor.name, date: a.date, currency: a.currency, fc: a.fc, then: a.rate, paid: true }));
     });
     ctx.invoices.filter(i => i.due_fc > 0).forEach(i => out.push({ stage: "Customer invoice to collect", ref: i.id, who: i.custName, date: i.date, currency: i.currency, fc: i.due_fc, then: i.fx_rate, paid: true }));
-    cons.filter(c => c.status !== "Delivered").forEach(c => { const r = costConsignment(c, { freightRates: fr, localRates: lr, rateOf: fx.rateOf }); out.push({ stage: `Consignment · ${c.status}`, ref: c.id, who: `${c.mode} → ${c.arrival_city}`, date: c.booked_on, currency: r.currency, fc: r.totals.purchaseFc + r.totals.freightFc, then: r.rate, paid: false }); });
+    cons.filter(c => !isDone("consignment", c, "stock_in")).forEach(c => { const r = costConsignment(c, { freightRates: fr, localRates: lr, rateOf: fx.rateOf }); out.push({ stage: `Consignment · ${stepName("consignment", c.status, c)}`, ref: c.id, who: `${c.mode} → ${c.arrival_city}`, date: c.booked_on, currency: r.currency, fc: r.totals.purchaseFc + r.totals.freightFc, then: r.rate, paid: false }); });
     return out.filter(s => s.currency !== fx.base).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }, [ledger, cons, fr, lr, fx, ctx.invoices]);
   if (!fx.ready) return <Loading />;

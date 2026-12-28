@@ -9,6 +9,10 @@ import { currencyName, currencyUse } from "../lib/currency.js";
 import { COUNTRY_NAMES } from "../lib/countries.js";
 import { cleanTaxes, KINDS, newTax, pricesInclude, SIDES, splitLine } from "../lib/taxes.js";
 import { TAX_NUMBERS, taxNumberLabel, importCharges, COUNTRIES, country, LISTS, listsOf, listOf, originalList, cleanSettings, cleanPrefix, validOverdue, overdueDays, invoicePrefix, fiscalMonth, fiscalYear, nextInvoiceId } from "../lib/settings.js";
+import { costing } from "../data/stockRules.js";
+import { cleanSteps, FLOWS, flowsOf, stepsOf } from "../lib/flows.js";
+import { cleanRates, ratesNow, withRates } from "../lib/commission.js";
+import { FlowEditor } from "./flowEditor.jsx";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const grid = min => ({ padding: 16, display: "grid", gridTemplateColumns: `repeat(auto-fit,minmax(${min}px,1fr))`, gap: 12 });
@@ -73,6 +77,8 @@ export const SettingsPage = ({ ctx }) => {
   const [cur, setCur] = useState(CONFIG.currency), [tax, setTax] = useState(CONFIG.taxRate);
   const [prefix, setPrefix] = useState(invoicePrefix()), [month, setMonth] = useState(fiscalMonth()), [days, setDays] = useState(overdueDays().map(String));
   const [lists, setLists] = useState(() => allLists(edition));
+  const [how, setHow] = useState(costing()), [flows, setFlows] = useState(() => Object.fromEntries(flowsOf(edition).map(f => [f, stepsOf(f).map(({ id, name }) => ({ id, name }))])));
+  const [earn, setEarn] = useState(ratesNow);
   const [places, setPlaces] = useState(() => Object.fromEntries(countriesOf(edition).map(k => [k, country(k)])));
   // Null until the client sets taxes up. Then every new document records its taxes.
   const [taxes, setTaxes] = useState(CONFIG.settings.taxes || null), [included, setIncluded] = useState({ sales: pricesInclude("sales"), purchases: pricesInclude("purchases") });
@@ -93,13 +99,17 @@ export const SettingsPage = ({ ctx }) => {
     if (!validOverdue(overdue)) return ctx.notify("Overdue days must be whole numbers, each higher than the one before", "err");
     const empty = Object.keys(lists).find(name => !lists[name].trim());
     if (empty) return ctx.notify(`"${LISTS[empty].label}" needs at least one entry`, "err");
+    const wrong = Object.keys(flows).find(f => cleanSteps(f, flows[f]) === null);
+    if (wrong) return ctx.notify(`Check the steps of your ${FLOWS[wrong].label.toLowerCase()}`, "err");
+    const rates = edition === "distribution" ? cleanRates(earn) : null;
+    if (edition === "distribution" && !rates) return ctx.notify("Every rider commission amount must be 0 or more", "err");
     const old = CONFIG.currency;
     if (cur !== old && currencyUse(getDb()).locked) return ctx.notify(`The books already have entries in ${old}, so the currency can no longer change`, "err");
     if (cur !== old && use.prices.length && !confirm(`Keep your books in ${cur}?\n\nThe amounts in ${counted(use.prices)} are not converted. They will count as ${cur}, so check them afterwards.`)) return;
-    const settings = cleanSettings({ defaults: CONFIG.settings.defaults, lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
+    const settings = cleanSettings({ ...CONFIG.settings, costing: how, flows, ...(rates ? { riderRates: withRates(rates) } : {}), lists: Object.fromEntries(Object.entries(lists).map(([name, text]) => [name, text.split("\n")])), overdue, fiscalMonth: Number(month), invoicePrefix: prefix, ...places, ...numbers, ...(taxes ? { taxes, salesPricesIncludeTax: included.sales, purchasePricesIncludeTax: included.purchases } : {}), importCharges: charges }, edition);
     setCompany(c); setConfig({ currency: cur, taxRate: rate, settings });
     if (cur !== old) await moveToCurrency(old, cur);
-    setLists(allLists(edition)); setPrefix(invoicePrefix());
+    setLists(allLists(edition)); setPrefix(invoicePrefix()); setEarn(ratesNow());
     ctx.bump(); ctx.notify(CONFIG.tenant ? "✅ Company settings saved" : "✅ Settings saved for this session");
   };
   const F = (k, label, ph) => <Inp label={label} value={c[k] || ""} placeholder={ph} onChange={e => setC(p => ({ ...p, [k]: e.target.value }))} />;
@@ -125,6 +135,16 @@ export const SettingsPage = ({ ctx }) => {
         </>}
       </div></Card>
       {edition === "importer" && <Card title="Customs charges" color={G.purple}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}><div style={note}>What customs charges when a shipment arrives. New shipments start with these; shipments already saved keep their amounts.</div><TaxRows customs rows={charges} onChange={setCharges} /></div></Card>}
+      {edition !== "services" && <Card title="Cost of your stock" color={G.dark}><div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        {[["average", "Average cost", "Every unit costs the average of what you paid. The usual choice."], ["fifo", "First in, first out (FIFO)", "The goods you bought first are sold first, each at the price you paid for it."], ["standard", "Standard cost", "Every unit costs the cost price you enter for the product. Paying more or less than that is shown under cost of sales."]].map(([id, name, text]) =>
+          <label key={id} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}><input type="radio" name="costing" checked={how === id} onChange={() => setHow(id)} style={{ marginTop: 3 }} /><span><b style={{ fontSize: 13, color: G.ink }}>{name}</b><div style={note}>{text}</div></span></label>)}
+        {how !== costing() && <div style={{ ...note, color: G.amber, fontWeight: 700 }}>This applies from the moment you save. Sales, profit and stock value up to now stay as they are. Ask your accountant first, because tax rules may limit changes.</div>}
+      </div></Card>}
+      {Object.keys(flows).map(f => <FlowEditor key={f} flow={f} steps={flows[f]} onChange={s => setFlows(x => ({ ...x, [f]: s }))} />)}
+      {edition === "distribution" && <Card title="Rider commission" color={G.dark}><div style={grid(180)}>
+        {[["first", "A store's first order"], ["large", "A large repeat order"], ["small", "Any other repeat order"], ["from", "A repeat order is large from"]].map(([k, l]) => <Inp key={k} label={`${l} (${cur})`} aria-label={l} type="number" min="0" value={earn[k]} onChange={e => setEarn(x => ({ ...x, [k]: e.target.value }))} />)}
+        <div style={{ ...note, gridColumn: "1/-1" }}>Counts for orders placed after you save. Earlier orders keep what they earned.</div>
+      </div></Card>}
       <Card title="Unpaid invoices" color={G.amber}><div style={grid(180)}>
         {["Caution after (days)", "Overdue after (days)", "Critical after (days)"].map((l, i) => <Inp key={l} label={l} aria-label={l} type="number" min="1" value={days[i]} onChange={e => setDays(d => d.map((x, k) => (k === i ? e.target.value : x)))} />)}
         <div style={{ ...note, gridColumn: "1/-1" }}>Counted from the invoice date. Overdue and critical invoices appear under Alerts.</div>

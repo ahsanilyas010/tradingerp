@@ -22,7 +22,7 @@ const STEPS = new Set(["status", "stage"]);
 // Running totals: both people's additions count.
 const COUNTERS = { products: ["current_stock"], loyalty: ["points", "visits"], projects: ["hours_logged"], tooling: ["shots", "life_shots"] };
 // Worked out or stamped by the app, never typed by a person.
-const DERIVED = new Set(["allocations", "stock_out", "stock_in", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
+const DERIVED = new Set(["allocations", "stock_out", "stock_in", "price_gap", "arrived", "cost_gap", "cost_gaps", "void_was", "material_value", "return_no", "last_visit", "updated_at", "created_at"]);
 // What a payment in a foreign currency takes off in the books follows from what it settled (settleRules.js), unless it is divided by hand.
 const isDerived = (table, f, row) => DERIVED.has(f) || (table === "payments" && f === "amount" && row?.amount_fc != null && !row.kind);
 // Simple cards, where two people can each correct something. Money, stock and steps depend on the whole of any other record.
@@ -132,8 +132,11 @@ export function rebase(action, params, was, names, { group = false } = {}) {
   for (const [f, v] of Object.entries(mine)) {
     if (f === t.key) continue;
     const lines = f === "items" && Array.isArray(v), eq = lines ? linesEq : same;
+    // The dispatch of a sales order writes what the goods cost on its lines, which nobody types.
+    if (lines && t.table === "sales_orders" && eq(v, was[f]) && eq(was[f], now[f]) && !same(v.map(l => l.unit_cost), (was[f] || []).map(l => l.unit_cost))) { keep[f] = v; continue; }
     if (v === undefined || eq(v, was[f])) continue;                               // not changed by this person
     if (eq(was[f], now[f]) || isDerived(t.table, f, now)) { keep[f] = v; continue; }          // only changed by this person
+    if (f === "did") { keep[f] = [...new Set([...(now[f] || []), ...(v || [])])]; continue; }   // steps done (lib/flows.js)
     if (COUNTERS[t.table]?.includes(f)) {
       keep[f] = (Number(now[f]) || 0) + (Number(v) || 0) - (Number(was[f]) || 0);
       if (t.table === "loyalty" && keep[f] < 0) throw new AlreadyChanged(`A colleague used points of ${label(now, id)} at the same time, and only ${now[f]} are left. What you did there was not saved.`);
@@ -166,24 +169,27 @@ const createdBy = (action, params, out) => { const t = targetOf(action, params);
 /** Runs one action now and returns it with everything needed to run it again later. */
 export function record(action, params, was, extra) {
   const kept = clone(params), uses = usesOf(action, params), usedIn = usedBy(action, params).map(u => u.id), due = owed(action, params), r = performTracked(action, params);
+  if (action === "adjust_stock" && params.sale && r.out?.unit_cost > 0) kept.unit_cost = r.out.unit_cost;   // the invoice says this cost, so it stays the same when this is done again
   return { out: r.out, entry: { action, params: kept, was, uses, usedIn, due, at: r.at, by: r.by, ids: r.ids, made: createdBy(action, kept, r.out), ...extra } };
 }
 
-/** Runs the remembered actions again on the workspace that is open now. Returns them as they ended up, with notes. */
-export function replay(entries) {
+/** Runs the remembered actions again on the workspace that is open now. Returns them as they ended up, with notes.
+ *  Settings changed in between go to `applySettings` in their turn, because they can decide what an action does. */
+export function replay(entries, applySettings = () => {}) {
   const names = new Map(), refused = new Set(), done = [], notes = [], groups = [];
   for (const e of entries) { const g = groups.at(-1); if (g && g[0].group === e.group) g.push(e); else groups.push([e]); }
   for (const g of groups) {
     const before = exportDb(), keptNames = new Map(names), its = [], itsNotes = [];
     try {
       for (const e of g) {
+        if (e.settings) { applySettings(e.settings); continue; }
         const params = renamed(e.params, names), was = renamed(e.was, names);
         if (e.restored && recordIn(getDb(), e.action, params)) continue;
         // Nothing is done to a record of ours that was not saved: a colleague may have one with the same number.
         const own = targetOf(e.action, e.params), about = own ? (own.gone ? own.id : e.was && e.made) : e.params.id, lost = [about, ...links(e.params)].find(id => refused.has(id));
         if (lost) throw new AlreadyChanged(`What you did with ${lost} was not saved, because ${lost} itself was not saved.`);
         if (e.action === "merge_customers" && (params.groups || []).some(x => [x.keepId, ...(x.mergeIds || [])].some(id => !getDb().customers.some(c => c.id === id)))) throw new AlreadyChanged("A colleague deleted or merged some of the same customers, so your merge was not made. Please look for duplicates again.");
-        const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored).length > 1 });
+        const r = rebase(e.action, params, was, names, { group: g.filter(x => !x.restored && !x.settings).length > 1 });
         if (r.skip) { itsNotes.push(...r.notes); continue; }
         // What it belongs to was deleted: a customer or product comes back, but nothing is added to a deleted invoice.
         // An edit counts only for what it changed: the rest of a form repeats links that a colleague may have replaced.
@@ -199,7 +205,7 @@ export function replay(entries) {
         const isNew = usedBy(e.action, params).filter(u => !(e.usedIn || []).some(id => (names.get(id) ?? id) === u.id));
         if (isNew.length) throw new AlreadyChanged(`${label(was, r.now?.id)} was not deleted, because a colleague used it at the same time (${isNew[0].name}).`);
         if (!e.was && covers(e.due ?? null, params) && !covers(owed(e.action, params), params))
-          throw new AlreadyChanged(`A colleague recorded a payment for ${params.payment.ref_id} at the same time, and less than your ${params.payment.amount_fc ?? params.payment.amount} is still owed. Your payment was not added.`, g.length === 1 && { action: e.action, params });
+          throw new AlreadyChanged(`A colleague recorded a payment for ${params.payment.ref_id} at the same time, and less than your ${params.payment.amount_fc ?? params.payment.amount} is still owed. Your payment was not added.`, g.filter(x => !x.settings).length === 1 && { action: e.action, params });
         itsNotes.push(...r.notes);
         const p = clone(r.params), run = performTracked(e.action, r.params, e), now = createdBy(e.action, p, run.out);
         if (e.made && now && e.made !== now) { names.set(e.made, now); if (!r.notes.length) itsNotes.push(numberNote(label(createdRow(e.action, p, run.out)), e.made, now)); }

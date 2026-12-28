@@ -3,6 +3,7 @@
 // Only what differs from the edition's own list is stored (CONFIG.settings, saved with the workspace), so a client who
 // never touched a list also gets later improvements to it. Records keep the wording they were saved with.
 //
+// How stock is valued is in data/stockRules.js, and the steps an order goes through in flows.js.
 // Taxes and import charges are the client's own too (lib/taxes.js). Without `taxes` they have not set them up yet.
 //
 // `defaults` says which starting settings a workspace has. Every workspace since December 2026 starts with "world"; one
@@ -11,6 +12,8 @@ import { PROFILES, BEFORE } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
 import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
 import { decimals, isCurrency } from "./currency.js";
+import { cleanRateHistory } from "./commission.js";
+import { cleanFlows } from "./flows.js";
 import { cleanTaxes } from "./taxes.js";
 
 const only = (edition, older, world = older) => (key, isWorld) => (key === edition ? (isWorld ? world : older) : null);
@@ -73,13 +76,16 @@ export function cleanSettings(s, edition = CONFIG.vertical) {
   if (taxes) Object.assign(out, { taxes, salesPricesIncludeTax: !!s.salesPricesIncludeTax, purchasePricesIncludeTax: !!s.purchasePricesIncludeTax });
   if (charges && edition === "importer" && JSON.stringify(charges) !== JSON.stringify(isWorld ? WORLD_IMPORT_CHARGES : IMPORT_CHARGES)) out.importCharges = charges;
   for (const name of Object.keys(TAX_NUMBERS)) { const label = String(s?.[name] || "").trim().slice(0, 40); if (label && label !== numbers[name]) out[name] = label; }
+  if (["fifo", "standard"].includes(s?.costing)) out.costing = s.costing;
+  const flows = cleanFlows(s?.flows, edition); if (flows) out.flows = flows;
+  const rates = edition === "distribution" && cleanRateHistory(s?.riderRates); if (rates) out.riderRates = rates;
   if (s?.invoicePrefix) out.invoicePrefix = cleanPrefix(s.invoicePrefix);
   return out;
 }
 
 // A phone can still run the version from before taxes for one last save. That version drops settings it does not know,
 // but passes on every table, so these also travel as a table of their own (`tax_settings`), which wins when reading.
-const WITH_DATA = ["defaults", "taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", ...Object.keys(TAX_NUMBERS)];
+const WITH_DATA = ["defaults", "taxes", "salesPricesIncludeTax", "purchasePricesIncludeTax", "importCharges", "costing", "flows", "riderRates", ...Object.keys(TAX_NUMBERS)];
 export const settingsTable = s => [Object.fromEntries(WITH_DATA.filter(k => s?.[k] !== undefined).map(k => [k, s[k]]))];
 export const settingsOf = (snap, edition) => cleanSettings({ ...snap?.config?.settings, ...snap?.db?.tax_settings?.[0] }, edition);
 

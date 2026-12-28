@@ -115,7 +115,7 @@ test("production uses exact quantities and gives the good units the cost of the 
   await sbPost("issue_materials", { id: "MO" });
   assert.equal(P("R").current_stock, 95.05); near((await books()).stock.in_production, 49.5);
   await assert.rejects(sbPost("issue_materials", { id: "MO" }), /already started/);
-  await assert.rejects(sbPost("complete_production", { id: "MO", scrap: 0 }), /quality check/);
+  await assert.rejects(sbPost("complete_production", { id: "MO", scrap: 0 }), /through QC first/);
   await sbPost("upsert", { table: "production_orders", row: { id: "MO", status: "QC" } });
   await assert.rejects(sbPost("complete_production", { id: "MO", scrap: 91 }), /Scrap/);
   await sbPost("complete_production", { id: "MO", scrap: 10 });
