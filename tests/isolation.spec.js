@@ -62,17 +62,19 @@ test("given the other app in the same database, TradeDesk clients stay out of it
 });
 
 // Looks at every table and function there is, so a new one that was left open fails here without a test of its own.
+// `asks` holds the ways to look at who is asking: auth.uid(), or a function that uses it.
 const LEFT_OPEN = `
   with t as (select oid, relname as name, relkind in ('v', 'm') as is_view, relrowsecurity, reloptions::text as options from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p', 'v', 'm')),
-       f as (select oid, proname as name, prosrc, prosecdef, proconfig::text as config from pg_proc where pronamespace = 'public'::regnamespace and prorettype <> 'trigger'::regtype and not exists (select from pg_depend where objid = pg_proc.oid and deptype = 'e'))
+       f as (select oid, proname as name, prosrc, prosecdef, prorettype = 'trigger'::regtype as is_trigger, proconfig::text as config from pg_proc where pronamespace = 'public'::regnamespace and not exists (select from pg_depend where objid = pg_proc.oid and deptype = 'e')),
+       asks as (select concat('auth\\.uid|\\m(', string_agg(name, '|'), ')\\M') as who from f where prosrc ~ 'auth\\.uid')
   select name || ': row security is off' from t where not is_view and not relrowsecurity
   union all select name || ': a view that skips row security' from t where is_view and coalesce(options, '') !~ 'security_invoker=(true|on)'
-  union all select name || ': open without signing in' from t where has_table_privilege('anon', oid, 'select, insert, update, delete')
-  union all select name || ': can be written to directly' from t where has_table_privilege('authenticated', oid, 'insert, update, delete')
-  union all select tablename || ': a policy that does not look at who is asking' from pg_policies where schemaname = 'public' and concat(qual, with_check) !~ 'my_tenant_ids|auth\\.uid'
+  union all select name || ': open without signing in' from t where has_any_column_privilege('anon', oid, 'select, insert, update') or has_table_privilege('anon', oid, 'delete, truncate')
+  union all select name || ': can be written to directly' from t where has_any_column_privilege('authenticated', oid, 'insert, update') or has_table_privilege('authenticated', oid, 'delete, truncate')
+  union all select distinct tablename || ': a policy that does not look at who is asking' from pg_policies, asks, unnest(array[qual, with_check]) as rule where schemaname = 'public' and rule !~ who
   union all select name || ': full rights without a fixed search_path' from f where prosecdef and coalesce(config, '') !~ 'search_path='
-  union all select name || ': runs without signing in' from f where has_function_privilege('anon', oid, 'execute')
-  union all select name || ': does not look at who is asking' from f where has_function_privilege('authenticated', oid, 'execute') and prosrc !~ 'auth\\.uid|is_platform_admin|my_tenant_ids'`;
+  union all select name || ': runs without signing in' from f where not is_trigger and has_function_privilege('anon', oid, 'execute')
+  union all select name || ': does not look at who is asking' from f, asks where not is_trigger and has_function_privilege('authenticated', oid, 'execute') and prosrc !~ who`;
 // On purpose: a one-use token is the key to the first two, the third is the text of the public pages, the last says only yes or no.
 const ON_PURPOSE = { confirm_email: ["runs without signing in", "does not look at who is asking"], invite_info: ["runs without signing in", "does not look at who is asking"], site_settings: ["runs without signing in", "does not look at who is asking"], tenant_is_open: ["does not look at who is asking"] };
 
