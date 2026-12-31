@@ -8,6 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import { build } from "vite";
 import { handle } from "../../supabase/functions/tradedesk-mail/handler.ts";
 import { handle as handleInvite } from "../../supabase/functions/tradedesk-invite/handler.ts";
+import { handle as handleWelcome } from "../../supabase/functions/tradedesk-welcome/handler.ts";
 import { SITE, AUTH, REST, ANON_KEY, SERVICE_KEY, ROOT } from "./env.mjs";
 
 const OUT = join(ROOT, "tests/.site");
@@ -38,7 +39,11 @@ const invite = req => handleInvite(req, {
   env, fetch: keep, log: (...a) => console.error("tradedesk-invite:", ...a),
   rpcFor: authorization => { const c = createClient(SITE, ANON_KEY, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } }); return (fn, args) => c.rpc(fn, args); },
 });
-const FUNCTIONS = { "/functions/v1/tradedesk-mail": mail, "/functions/v1/tradedesk-invite": invite };
+const welcome = req => handleWelcome(req, {
+  env, fetch: keep, log: (...a) => console.error("tradedesk-welcome:", ...a),
+  rpcFor: authorization => { const c = createClient(SITE, ANON_KEY, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } }); return (fn, args) => c.rpc(fn, args); },
+});
+const FUNCTIONS = { "/functions/v1/tradedesk-mail": mail, "/functions/v1/tradedesk-invite": invite, "/functions/v1/tradedesk-welcome": welcome };
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
 const proxy = (req, res, target) => {

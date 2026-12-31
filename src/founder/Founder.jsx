@@ -2,7 +2,7 @@
 // Only reachable by accounts listed in platform_admins; the data comes from founder_overview() which
 // the database refuses to anyone else.
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { RefreshCw, LogOut, Building2, Users, TrendingUp, Clock, AlertTriangle, Mail, MessageCircle, Download, Rocket } from "lucide-react";
+import { RefreshCw, LogOut, Building2, Users, TrendingUp, Clock, AlertTriangle, Mail, MessageCircle, Download, Rocket, Send } from "lucide-react";
 import { G, Btn, Sel, Modal, TblWrap } from "../apt/AptCrm.jsx";
 import { Card, Stat, Grid, Toolbar, Search, Pill } from "../verticals/shared.jsx";
 import { VERTICAL_LIST } from "../verticals/index.js";
@@ -10,6 +10,7 @@ import { applyTheme } from "../lib/theme.js";
 import { fmt } from "../lib/config.js";
 import { readPlans } from "../lib/site.js";
 import SiteSettings from "./SiteSettings.jsx";
+import Welcome from "./Welcome.jsx";
 
 const DAY = 864e5;
 const STATUSES = ["trial", "active", "suspended", "cancelled"];
@@ -134,7 +135,7 @@ export default function Founder({ backend, ws, tab, onTab, onSignOut, onWorkspac
 
 function TenantPanel({ t, plans, members, backend, onClose, onSaved }) {
   const [f, setF] = useState({ status: t.status, plan: t.plan, notes: t.notes || "", trial: t.trial_ends_at });
-  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [welcome, setWelcome] = useState(false);
   const dirty = f.status !== t.status || f.plan !== t.plan || (f.notes || "") !== (t.notes || "") || f.trial !== t.trial_ends_at;
   const extend = n => setF(s => ({ ...s, trial: new Date(Math.max(Date.now(), new Date(s.trial).getTime()) + n * DAY).toISOString() }));
   const save = async () => { setBusy(true); setMsg(""); try { await backend.founderSetTenant(t.id, { status: f.status, plan: f.plan, trial_ends_at: f.trial, notes: f.notes }); await onSaved(); setMsg("Saved."); } catch (e) { setMsg(`Could not save: ${e.message}`); } finally { setBusy(false); } };
@@ -148,6 +149,7 @@ function TenantPanel({ t, plans, members, backend, onClose, onSaved }) {
           {row("Joined", day(t.created_at))}{row("Last active", ago(t.last_seen_at))}{row("Starting data", t.seed_mode)}{row("Invoices / customers", `${t.invoices.toLocaleString()} / ${t.customers}`)}{row("Data stored", `${t.data_kb} KB`)}
           <div style={{ display: "flex", gap: 8, margin: "12px 0", flexWrap: "wrap" }}>
             {t.owner_email && <a href={`mailto:${t.owner_email}`} style={{ textDecoration: "none" }}><Btn sm v="secondary"><span style={{ display: "inline-flex", gap: 5, alignItems: "center" }}><Mail size={12} /> Email</span></Btn></a>}
+            {t.owner_email && <Btn sm v="secondary" onClick={() => setWelcome(true)}><span style={{ display: "inline-flex", gap: 5, alignItems: "center" }}><Send size={12} /> Welcome email</span></Btn>}
             {phone && <a href={`https://wa.me/${phone}`} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}><Btn sm v="secondary"><span style={{ display: "inline-flex", gap: 5, alignItems: "center" }}><MessageCircle size={12} /> WhatsApp</span></Btn></a>}
           </div>
           <div style={{ fontSize: 10, fontWeight: 800, color: G.muted, textTransform: "uppercase", margin: "12px 0 4px" }}>Users ({members.length})</div>
@@ -165,6 +167,7 @@ function TenantPanel({ t, plans, members, backend, onClose, onSaved }) {
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}><Btn v="secondary" onClick={onClose}>Close</Btn><Btn disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</Btn></div>
         </div>
       </div>
+      {welcome && <Welcome t={t} backend={backend} onClose={() => setWelcome(false)} />}
     </Modal>
   );
 }
