@@ -27,6 +27,13 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     let payload = null; if (error.name === "FunctionsHttpError") { try { payload = await error.context.clone().json(); } catch { /* not JSON */ } }
     throw new Error(payload?.error || NO_MAIL);
   };
+  // The welcome email of the founder dashboard (tradedesk-welcome edge function).
+  const callWelcome = async body => {
+    const { data, error } = await sb.functions.invoke("tradedesk-welcome", { body });
+    if (!error) return data;
+    let payload = null; if (error.name === "FunctionsHttpError") { try { payload = await error.context.clone().json(); } catch { /* not JSON */ } }
+    throw new Error(payload?.error || (error.context?.status === 404 ? "The welcome email is not set up on the server yet." : "We could not reach the server. Please try again."));
+  };
   return {
     mode: "supabase",
     async getWorkspace() {
@@ -96,6 +103,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
     async founderSiteSettings() { return rpc("founder_site_settings"); },
     async founderSaveSiteSettings(pub, priv) { await rpc("founder_save_site_settings", { p_public: pub, p_private: priv }); },
     async founderOverview() { return rpc("founder_overview"); },
+    async founderWelcome(action, tenant, to) { return callWelcome({ action, tenant, to }); },
     async founderSetTenant(id, p) { await rpc("founder_set_tenant", { p_tenant: id, p_status: p.status ?? null, p_plan: p.plan ?? null, p_trial_ends: p.trial_ends_at ?? null, p_notes: p.notes ?? null }); },
   };
 }

@@ -29,7 +29,7 @@ test("given two clients, neither can read, change or delete the other's data", a
 test("given nobody signed in, no TradeDesk table can be read", async () => {
   await createAccount({ email: newEmail("x"), company: "X Co" });
   const anyone = createClient(SITE, ANON_KEY, { auth: { persistSession: false } });
-  for (const table of ["tenants", "tenant_members", "tenant_data", "tenant_invites", "tenant_data_copies", "platform_admins", "auth_mail"]) expect((await anyone.from(table).select("*")).data ?? [], table).toEqual([]);
+  for (const table of ["tenants", "tenant_members", "tenant_data", "tenant_invites", "tenant_data_copies", "platform_admins", "auth_mail", "tenant_welcome_emails"]) expect((await anyone.from(table).select("*")).data ?? [], table).toEqual([]);
 });
 
 test("given two people saving at once, the second is told instead of overwriting the first", async () => {

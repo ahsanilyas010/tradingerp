@@ -20,6 +20,7 @@
 //   createInvite(email, role) · revokeInvite(id) · removeMember(userId) · setMemberRole(userId, role)
 //   siteSettings() -> what the founder changed (lib/site.js); works signed out
 //   founderSiteSettings() -> { public, private, updated_at } · founderSaveSiteSettings(public, private)
+//   founderWelcome("preview" | "send", tenantId, to) -> the welcome email for one customer; only "send" sends it
 //   founderOverview() -> { tenants, members } · founderSetTenant(id, { status, plan, trial_ends_at, notes })
 export const NOT_SET_UP = "Accounts are not set up on this site yet. The site owner needs to connect the database (see the README).";
 
