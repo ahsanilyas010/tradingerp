@@ -67,6 +67,18 @@ test("a new workspace starts in dollars, with nothing in its settings that belon
   }
   openWorkspace(workspace("retail"), null); assert.equal(smallMoney(500), 5); setConfig({ currency: "PKR" }); assert.equal(smallMoney(500), 500);
 });
+test("a new workspace in Pakistan that starts empty has rupees and local settings, in every edition, and keeps them", () => {
+  const inCountry = (edition, seed, country) => { const ws = workspace(edition, seed); return { ...ws, user: { ...ws.user, country } }; };
+  const now = () => [CONFIG.currency, CONFIG.taxRate, fiscalMonth(), taxNumberLabel("taxNumberLabel")];
+  for (const edition of Object.keys(PROFILES)) {
+    openWorkspace(inCountry(edition, "blank", "Pakistan"), null); assert.deepEqual(now(), ["PKR", 18, 7, "NTN"], edition);
+    assert.ok(listOf("payMethods").includes("JazzCash")); assert.equal(CONFIG.company.address, "");
+    const saved = JSON.parse(JSON.stringify(makeSnapshot())); openWorkspace(workspace(edition), saved); assert.deepEqual(makeSnapshot().config, saved.config, "the same for a colleague who opens it later");
+    for (const [seed, country] of [["sample", "Pakistan"], ["blank", "Germany"], ["blank", ""], ["blank", undefined]]) { openWorkspace(inCountry(edition, seed, country), null); assert.deepEqual(now(), ["USD", 0, 1, "Tax ID"], `${edition} ${seed} ${country}`); }
+  }
+  const dollars = { v: 1, db: {}, config: { currency: "USD", taxRate: 0, settings: START.settings } };
+  openWorkspace(inCountry("distribution", "blank", "Pakistan"), dollars); assert.deepEqual(now(), ["USD", 0, 1, "Tax ID"], "one that was saved in dollars stays in dollars");
+});
 test("an older workspace keeps everything it started with", () => {
   for (const config of [undefined, {}, { currency: "PKR", taxRate: 18, settings: { lists: {} } }]) {
     openWorkspace(workspace("importer"), { v: 1, db: {}, company: { name: "Old Co", ...BEFORE.importer.company, phone: "0300 1112223" }, config });

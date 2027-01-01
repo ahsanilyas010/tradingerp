@@ -3,7 +3,7 @@ import { loadDb, setCurrentUser } from "../data/mockApi.js";
 import { buildSeed, buildBlank } from "../data/seed.js";
 import { PROFILES, BEFORE } from "../data/profiles.js";
 import { setCompany, setConfig } from "./config.js";
-import { START, cleanSettings, settingsOf } from "./settings.js";
+import { startFor, cleanSettings, settingsOf } from "./settings.js";
 
 const daysLeft = t => Math.ceil((new Date(t).getTime() - Date.now()) / 864e5);
 
@@ -22,9 +22,10 @@ export function openWorkspace(ws, snap) {
   const sample = () => { const s = buildSeed(profile); return { ...s, users: [{ id: "U-0", name: owner.name, email: owner.email, role: "Owner / Admin", status: "Active", last_login: new Date().toISOString(), modules: "All" }, ...s.users.slice(1)] }; };
   loadDb(snap?.db ? { ...base, ...snap.db } : t.seed_mode === "blank" ? base : sample(), t.edition);
   setCompany(ownCompany([profile.company, BEFORE[profile.key].company], snap?.company, t.name));
-  // A workspace that was saved before keeps the currency and the settings it has. Only a new one starts with today's.
-  const start = snap ? { currency: "PKR", taxRate: 18 } : START;
-  setConfig({ currency: snap?.config?.currency || start.currency, taxRate: snap?.config?.taxRate ?? start.taxRate, settings: snap ? settingsOf(snap, t.edition) : cleanSettings(START.settings, t.edition), vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
+  // A workspace that was saved before keeps the currency and the settings it has. Only a new one goes by the country
+  // that was chosen at sign-up.
+  const start = snap ? { currency: "PKR", taxRate: 18 } : startFor(ws.user.country, t.seed_mode);
+  setConfig({ currency: snap?.config?.currency || start.currency, taxRate: snap?.config?.taxRate ?? start.taxRate, settings: snap ? settingsOf(snap, t.edition) : cleanSettings(start.settings, t.edition), vertical: t.edition, tenant: { id: t.id, role: ws.role, plan: t.plan, status: t.status, daysLeft: t.status === "trial" ? daysLeft(t.trial_ends_at) : null } });
   setCurrentUser({ email: owner.email, displayName: owner.name });
 }
 
