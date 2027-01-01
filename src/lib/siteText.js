@@ -33,7 +33,7 @@ Tax, currency, cost and profit figures are worked out from what you enter. Check
 We may update these terms. The date at the top shows the latest version, and we will tell account owners by email about important changes.`,
 
   privacy: `# What we collect
-Your account: name, email address, company name, business type and, if you give it, phone number. Your password is stored only in scrambled form, so we cannot read it.
+Your account: name, email address, company name, business type and, if you give them, phone number and country. Your password is stored only in scrambled form, so we cannot read it.
 Your business records: whatever you and your team enter, such as customers, suppliers, invoices, stock and payments.
 Activity: when your account was created and when each person last used it.
 

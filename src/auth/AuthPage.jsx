@@ -5,6 +5,7 @@ import { VERTICAL_LIST } from "../verticals/index.js";
 import { THEMES } from "../lib/theme.js";
 import { LOCAL_FOUNDER } from "../backend/local.js";
 import { useSite } from "../lib/site.js";
+import { COUNTRY_NAMES } from "../lib/countries.js";
 
 export const wrap = { minHeight: "100vh", background: "radial-gradient(1200px 600px at 20% -10%, #1E1B4B 0%, #0B1020 55%, #060912 100%)", color: "#fff", fontFamily: "'DM Sans',system-ui,sans-serif", display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 16px 48px", position: "relative", overflow: "hidden" };
 export const card = { width: "100%", maxWidth: 520, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 20, padding: 26, backdropFilter: "blur(10px)", position: "relative" };
@@ -12,6 +13,10 @@ const lbl = { fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransf
 export const inp = { width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.08)", border: "1.5px solid rgba(255,255,255,0.16)", borderRadius: 10, padding: "11px 13px", fontSize: 14, color: "#fff", outline: "none", fontFamily: "inherit" };
 export const btn = { width: "100%", background: "linear-gradient(135deg,#22D3EE,#6366F1)", border: "none", color: "#fff", fontWeight: 800, fontSize: 15, padding: "13px 18px", borderRadius: 12, cursor: "pointer", fontFamily: "inherit" };
 export const link = { background: "none", border: "none", color: "#67E8F9", cursor: "pointer", fontWeight: 700, fontSize: 13, padding: 0, fontFamily: "inherit" };
+// Filled in for a visitor whose own clock is set to Pakistan; everyone else chooses, or leaves it open.
+const likelyCountry = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Karachi" ? "Pakistan" : ""; } catch { return ""; } };
+const startingIn = (country, seedMode) => (country !== "Pakistan" ? "Your books start in US dollars. You can change the currency in Company Settings before your first entry."
+  : seedMode === "blank" ? "Your books start in Pakistani rupees, with local banks, payment methods and tax labels." : "The sample data is in US dollars. Choose Start empty to begin in Pakistani rupees.");
 const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
 
 export const Field = ({ label, children, hint }) => <div style={{ marginBottom: 14 }}><label style={lbl}>{label}</label>{children}{hint && <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>{hint}</div>}</div>;
@@ -41,7 +46,7 @@ export const Shell = ({ backend, onHome, children }) => (
 
 export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) {
   const { trialDays } = useSite();
-  const [f, setF] = useState({ fullName: "", company: "", email: "", phone: "", password: "", edition: "distribution", seedMode: "sample", agree: false });
+  const [f, setF] = useState({ fullName: "", company: "", email: "", phone: "", password: "", edition: "distribution", country: likelyCountry(), seedMode: likelyCountry() ? "blank" : "sample", agree: false });
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const go = m => { setErr(""); setDone(null); onMode(m); };
@@ -56,7 +61,7 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
         if (f.password.length < 8) throw new Error("Use a password of at least 8 characters.");
         if (!f.agree) throw new Error("Please accept the terms to continue.");
         setBusy(true);
-        const r = await backend.signUp({ email: f.email.trim(), password: f.password, fullName: f.fullName.trim(), company: f.company.trim(), edition: f.edition, phone: f.phone.trim(), seedMode: f.seedMode });
+        const r = await backend.signUp({ email: f.email.trim(), password: f.password, fullName: f.fullName.trim(), company: f.company.trim(), edition: f.edition, phone: f.phone.trim(), country: f.country, seedMode: f.seedMode });
         if (r.needsConfirm) setDone("confirm");
       } else if (mode === "forgot") {
         if (!emailOk(f.email)) throw new Error("Please enter a valid email address.");
@@ -91,6 +96,9 @@ export default function AuthPage({ backend, mode, onMode, onHome, forFounder }) 
         {mode === "register" && <>
           <Field label="Your business type" hint={ed?.blurb}>
             <select style={{ ...inp, appearance: "auto" }} value={f.edition} onChange={e => set("edition", e.target.value)}>{VERTICAL_LIST.map(v => <option key={v.key} value={v.key} style={{ color: "#0F172A" }}>{v.title}</option>)}</select>
+          </Field>
+          <Field label="Country (optional)" hint={startingIn(f.country, f.seedMode)}>
+            <select aria-label="Country" style={{ ...inp, appearance: "auto" }} value={f.country} onChange={e => setF(s => ({ ...s, country: e.target.value, seedMode: e.target.value === "Pakistan" ? "blank" : s.seedMode }))}><option value="" style={{ color: "#0F172A" }}>Choose your country</option>{COUNTRY_NAMES.map(c => <option key={c} value={c} style={{ color: "#0F172A" }}>{c}</option>)}</select>
           </Field>
           <Field label="Starting data">
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>

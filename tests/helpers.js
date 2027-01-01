@@ -27,14 +27,15 @@ export const test = base.extend({
 });
 
 /** Fills in the public sign-up form, as a new client would. */
-export async function register(page, { email, company, edition, start = "Start empty", password = PASSWORD }) {
+export async function register(page, { email, company, edition, country, start = "Start empty", password = PASSWORD }) {
   await page.goto("/register");
   const form = page.locator("form");
   await form.locator("input").nth(0).fill("Test Owner");
   await form.locator("input").nth(1).fill(company);
   await form.locator("input[type=email]").fill(email);
   await form.locator("input[type=password]").fill(password);
-  await form.locator("select").selectOption(edition);
+  await form.locator("select").first().selectOption(edition);
+  if (country) await form.getByLabel("Country").selectOption(country);
   await form.getByText(start).click();
   await form.locator("input[type=checkbox]").check();
   await form.locator("button[type=submit]").click();
