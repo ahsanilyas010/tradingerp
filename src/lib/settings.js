@@ -5,8 +5,8 @@
 //
 // Taxes and import charges are the client's own too (lib/taxes.js). Without `taxes` they have not set them up yet.
 //
-// `defaults` says which starting settings a workspace has. Every workspace since December 2026 starts with "world"; one
-// without it is older, and keeps the Pakistani banks, tax labels and financial year that it started with.
+// `defaults` says which starting settings a workspace has. Since December 2026 they are "world", unless the business said
+// at sign-up that it is in Pakistan. Without it, a workspace has the Pakistani banks, tax labels and financial year.
 import { PROFILES, BEFORE } from "../data/profiles.js";
 import { CONFIG } from "./config.js";
 import { GOODS_TYPES, ARRIVAL_CITIES, DELIVERY_CITIES } from "./exportCalc.js";
@@ -17,6 +17,10 @@ const only = (edition, older, world = older) => (key, isWorld) => (key === editi
 const either = (older, world) => (key, isWorld) => (isWorld ? world : older);
 const ofProfile = field => (key, isWorld) => (!isWorld && BEFORE[key]?.[field]) || profile(key)[field];
 export const START = { currency: "USD", taxRate: 0, settings: { lists: {}, defaults: "world" } };
+// A business in Pakistan starts as the clients before December 2026 did. The sample records are priced in dollars, so a
+// workspace that opens with them is in dollars wherever the business is.
+const START_PAKISTAN = { currency: "PKR", taxRate: 18, settings: { lists: {} } };
+export const startFor = (country, seedMode) => (country === "Pakistan" && seedMode === "blank" ? START_PAKISTAN : START);
 const perEdition = lists => key => lists[key] || null;
 const profile = key => PROFILES[key] || PROFILES.distribution;
 // `keep` is an entry the software itself relies on, so it cannot be removed.

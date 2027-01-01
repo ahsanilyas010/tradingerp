@@ -37,7 +37,7 @@ export async function createSupabaseBackend(url, anonKey, clientFactory) {
       if (!session) return null;
       const w = await rpc("my_workspace");
       const u = session.user;
-      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder, emailVerified: w?.email_verified !== false, settings: w?.settings || {} };
+      return { user: { id: u.id, email: u.email, name: w?.full_name || u.user_metadata?.full_name || u.email, country: u.user_metadata?.country || "" }, tenant: w?.tenant || null, role: w?.role || null, isFounder: !!w?.is_founder, emailVerified: w?.email_verified !== false, settings: w?.settings || {} };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, data: { app: "tradedesk", full_name: fullName, company, edition, phone, country, seed_mode: seedMode, invite_token: inviteToken || undefined } } });

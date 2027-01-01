@@ -65,7 +65,7 @@ export async function createLocalBackend() {
       const m = read(K.members, []).find(x => x.user_id === u.id);
       const t = m ? read(K.tenants, []).find(x => x.id === m.tenant_id) : null;
       const { notes, stats, demo, last_seen_hours, ...pub } = t || {};
-      return { user: { id: u.id, email: u.email, name: m?.full_name || u.name || u.email }, tenant: t ? { ...pub, open: isOpen(t) } : null, role: m?.role || null, isFounder: read(K.founders, []).includes(u.id), emailVerified: true, settings: m?.settings || {} };
+      return { user: { id: u.id, email: u.email, name: m?.full_name || u.name || u.email, country: t?.country || "" }, tenant: t ? { ...pub, open: isOpen(t) } : null, role: m?.role || null, isFounder: read(K.founders, []).includes(u.id), emailVerified: true, settings: m?.settings || {} };
     },
     async signUp({ email, password, fullName, company, edition, phone, country, seedMode, inviteToken }) {
       email = norm(email); const users = read(K.users, []);

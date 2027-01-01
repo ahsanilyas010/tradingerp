@@ -20,6 +20,33 @@ for (const { edition, word, plural } of [{ edition: "manufacturing", word: "cust
   });
 }
 
+const configOf = email => JSON.parse(sql(`select d.snapshot->'config' from public.tenant_data d join public.tenant_members m using (tenant_id) where m.email = '${email}'`));
+test("given a new client in Pakistan starting empty, their books are in rupees and stay so", async ({ page }) => {
+  const email = newEmail("karachi");
+  await register(page, { email, company: "Rupee Traders", edition: "distribution", country: "Pakistan" });
+  await expect(page).toHaveURL("/app/dashboard"); await expectSaved(page);
+  expect(configOf(email)).toMatchObject({ currency: "PKR", taxRate: 18, settings: { lists: {} } }); expect(configOf(email).settings.defaults).toBeUndefined();
+  expect(sql(`select t.country from public.tenants t join public.tenant_members m on m.tenant_id = t.id where m.email = '${email}'`)).toBe("Pakistan");
+  await signOut(page); await signIn(page, email); await page.goto("/app/settings");
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("PKR"); await expect(page.getByLabel("Payment methods", { exact: true })).toHaveValue(/JazzCash/);
+});
+test("given a new client in another country, or in Pakistan with the sample data, their books are in dollars", async ({ page, otherPage }) => {
+  const abroad = newEmail("abroad"), sample = newEmail("sample-pk");
+  await register(page, { email: abroad, company: "Dollar Traders", edition: "distribution", country: "United Arab Emirates" });
+  await expect(page).toHaveURL("/app/dashboard"); await expectSaved(page); expect(configOf(abroad)).toMatchObject({ currency: "USD", taxRate: 0, settings: { defaults: "world" } });
+  await register(otherPage, { email: sample, company: "Sample Traders", edition: "distribution", country: "Pakistan", start: "Sample data" });
+  await expect(otherPage).toHaveURL("/app/dashboard"); await expectSaved(otherPage); expect(configOf(sample)).toMatchObject({ currency: "USD", settings: { defaults: "world" } });
+});
+test.describe("with a clock set to Pakistan", () => {
+  test.use({ timezoneId: "Asia/Karachi" });
+  test("the sign-up form offers Pakistan, rupees and an empty start, and another country can be chosen", async ({ page }) => {
+    await page.goto("/register"); const country = page.getByLabel("Country");
+    await expect(country).toHaveValue("Pakistan"); await expect(page.getByText("Your books start in Pakistani rupees")).toBeVisible(); await expect(page.getByRole("button", { name: /Start empty/ })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /Sample data/ }).click(); await expect(page.getByText("The sample data is in US dollars.")).toBeVisible();
+    await country.selectOption("Germany"); await expect(page.getByText("Your books start in US dollars.")).toBeVisible();
+  });
+});
+
 for (const edition of ["manufacturing", "exporter"]) {
   test(`given a new ${edition} client starting empty, they can add their first product and it is kept`, async ({ page }) => {
     const email = newEmail(edition); await createAccount({ email, company: "Empty Co", edition }); await signIn(page, email);
